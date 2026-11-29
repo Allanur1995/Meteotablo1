@@ -617,6 +617,46 @@ class DesktopSmokeTest {
     assertFalse(com.example.data.RadarSourceMode.LIBREWXR.requiresKey)
     assertFalse(com.example.data.RadarSourceMode.NASA_GIBS.requiresKey)
   }
+
+  @Test
+  fun `desktop controller persists 4 independent units and filters aviation glossary`() {
+    val prefsFile = File.createTempFile("meteotablo_win_prefs", ".properties")
+    prefsFile.deleteOnExit()
+    prefsFile.delete()
+
+    val prefsStorage = DesktopUnitPreferencesStorage(prefsFile)
+    val controller1 = DesktopController(unitPreferencesStorage = prefsStorage, autoFetch = false)
+    try {
+      controller1.applyUnitSystem(com.example.model.UnitSystem.METRIC)
+      controller1.setCloudAltitudeUnit(com.example.model.CloudAltitudeUnit.FEET)
+      controller1.setVisibilityUnit(com.example.model.VisibilityUnit.STATUTE_MILES)
+      assertEquals(WindSpeedUnit.MPS, controller1.state.windUnit)
+      assertEquals(PressureUnit.HPA, controller1.state.pressureUnit)
+      assertEquals(com.example.model.CloudAltitudeUnit.FEET, controller1.state.cloudAltitudeUnit)
+      assertEquals(com.example.model.VisibilityUnit.STATUTE_MILES, controller1.state.visibilityUnit)
+    } finally {
+      controller1.shutdown()
+    }
+
+    val controller2 = DesktopController(
+      unitPreferencesStorage = DesktopUnitPreferencesStorage(prefsFile),
+      autoFetch = false,
+    )
+    try {
+      assertEquals(WindSpeedUnit.MPS, controller2.state.windUnit)
+      assertEquals(PressureUnit.HPA, controller2.state.pressureUnit)
+      assertEquals(com.example.model.CloudAltitudeUnit.FEET, controller2.state.cloudAltitudeUnit)
+      assertEquals(com.example.model.VisibilityUnit.STATUTE_MILES, controller2.state.visibilityUnit)
+    } finally {
+      controller2.shutdown()
+    }
+
+    val glossaryMatches = com.example.domain.AviationWeatherGlossary.filter(
+      query = "FZRA",
+      category = com.example.domain.GlossaryCategory.ALL,
+    )
+    assertTrue(glossaryMatches.any { it.code == "FZ" || it.example.contains("FZRA") })
+  }
 }
 
 

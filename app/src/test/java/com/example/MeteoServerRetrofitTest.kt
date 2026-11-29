@@ -229,4 +229,68 @@ class MeteoServerRetrofitTest {
     assertTrue(icyFogMetrics.icingRiskWarning)
     assertTrue((icyFogMetrics.relativeHumidityPercent ?: 0) >= 90)
   }
+
+  @Test
+  fun `aviation weather gov service and repository fetch and decode metar and taf for icao`() = runTest {
+    val moshi = com.example.network.AviationWeatherGovServiceFactory.createMoshi()
+    val client = OkHttpClient.Builder()
+      .addInterceptor { chain ->
+        val req = chain.request()
+        val path = req.url.encodedPath
+        val ids = req.url.queryParameter("ids")
+        assertEquals("UTAA", ids)
+        val bodyJson = when {
+          path.endsWith("api/data/metar") -> """
+            [{
+              "icaoId": "UTAA",
+              "rawOb": "METAR UTAA 290900Z 12014G22KT 9999 SCT040 24/06 Q1016 NOSIG",
+              "obsTime": 1764406800,
+              "temp": 24.0,
+              "dewp": 6.0,
+              "lat": 37.9868,
+              "lon": 58.361,
+              "elev": 211,
+              "name": "Ashgabat Intl"
+            }]
+          """.trimIndent()
+          path.endsWith("api/data/taf") -> """
+            [{
+              "icaoId": "UTAA",
+              "rawTAF": "TAF UTAA 290800Z 2909/3009 12012KT 9999 SCT040",
+              "issueTime": 1764403200
+            }]
+          """.trimIndent()
+          else -> "[]"
+        }
+        Response.Builder()
+          .request(req)
+          .protocol(Protocol.HTTP_1_1)
+          .code(200)
+          .message("OK")
+          .body(bodyJson.toResponseBody("application/json".toMediaType()))
+          .build()
+      }
+      .build()
+
+    val service = com.example.network.AviationWeatherGovServiceFactory.create(
+      baseUrl = "https://aviationweather.gov/",
+      okHttpClient = client,
+      moshi = moshi,
+    )
+    val repo = com.example.data.AviationWeatherGovRepository(service = service)
+
+    val invalidRes = repo.fetchMetarAndTaf("BAD")
+    assertTrue(invalidRes.isFailure)
+
+    val result = repo.fetchMetarAndTaf("utaa")
+    assertTrue(result.isSuccess)
+    val data = result.getOrThrow()
+    assertEquals("UTAA", data.icao)
+    assertEquals("METAR UTAA 290900Z 12014G22KT 9999 SCT040 24/06 Q1016 NOSIG", data.rawMetar)
+    assertEquals("TAF UTAA 290800Z 2909/3009 12012KT 9999 SCT040", data.rawTaf)
+    assertNotNull(data.decodedWeather)
+    assertEquals(120, data.decodedWeather?.wind?.directionDeg)
+    assertEquals(14, data.decodedWeather?.wind?.speedKt)
+    assertEquals(1016, data.decodedWeather?.qnhHpa)
+  }
 }

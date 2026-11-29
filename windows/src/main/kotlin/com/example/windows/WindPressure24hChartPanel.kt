@@ -172,8 +172,12 @@ class WindPressure24hChartPanel(
       if (sel in airportTabs) sel else airportTabs.firstOrNull() ?: state.station.icao
     }
     currentActiveIcao = activeIcao
-    currentUnitSystem = UnitConverter.resolveUnitSystem(state.windUnit, state.pressureUnit)
-      ?: UnitSystem.IMPERIAL
+    currentUnitSystem = UnitConverter.resolveUnitSystem(
+      state.windUnit,
+      state.pressureUnit,
+      state.cloudAltitudeUnit,
+      state.visibilityUnit,
+    ) ?: UnitSystem.IMPERIAL
 
     val targetStation = if (activeIcao.equals(state.station.icao, ignoreCase = true)) {
       state.station

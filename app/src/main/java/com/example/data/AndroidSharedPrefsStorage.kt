@@ -197,10 +197,24 @@ class SharedPreferencesUnitPreferencesStorage(
   override fun loadPreferences(): UnitPreferences {
     val rawWind = prefs.getString(KEY_WIND_UNIT, null)
     val rawPressure = prefs.getString(KEY_PRESSURE_UNIT, null)
+    val rawCloudAlt = prefs.getString(KEY_CLOUD_ALTITUDE_UNIT, null)
+    val rawVis = prefs.getString(KEY_VISIBILITY_UNIT, null)
     val wind = com.example.model.WindSpeedUnit.entries.firstOrNull { it.name == rawWind }
       ?: com.example.model.WindSpeedUnit.KT
     val pressure = com.example.model.PressureUnit.entries.firstOrNull { it.name == rawPressure }
       ?: com.example.model.PressureUnit.HPA
+    val cloudAlt = com.example.model.CloudAltitudeUnit.entries.firstOrNull { it.name == rawCloudAlt }
+      ?: if (pressure == com.example.model.PressureUnit.INHG) {
+        com.example.model.CloudAltitudeUnit.FEET
+      } else {
+        com.example.model.CloudAltitudeUnit.METERS
+      }
+    val vis = com.example.model.VisibilityUnit.entries.firstOrNull { it.name == rawVis }
+      ?: if (pressure == com.example.model.PressureUnit.INHG) {
+        com.example.model.VisibilityUnit.STATUTE_MILES
+      } else {
+        com.example.model.VisibilityUnit.METERS
+      }
     val autoRefreshEnabled = prefs.getBoolean(KEY_AUTO_REFRESH_ENABLED, true)
     val rawInterval = prefs.getInt(
       KEY_AUTO_REFRESH_INTERVAL_MINUTES,
@@ -214,6 +228,8 @@ class SharedPreferencesUnitPreferencesStorage(
       autoRefreshEnabled = autoRefreshEnabled,
       autoRefreshIntervalMinutes = autoRefreshInterval,
       isNightMode = isNightMode,
+      cloudAltitudeUnit = cloudAlt,
+      visibilityUnit = vis,
     )
   }
 
@@ -222,6 +238,8 @@ class SharedPreferencesUnitPreferencesStorage(
     prefs.edit()
       .putString(KEY_WIND_UNIT, preferences.windUnit.name)
       .putString(KEY_PRESSURE_UNIT, preferences.pressureUnit.name)
+      .putString(KEY_CLOUD_ALTITUDE_UNIT, preferences.cloudAltitudeUnit.name)
+      .putString(KEY_VISIBILITY_UNIT, preferences.visibilityUnit.name)
       .putBoolean(KEY_AUTO_REFRESH_ENABLED, preferences.autoRefreshEnabled)
       .putInt(KEY_AUTO_REFRESH_INTERVAL_MINUTES, validInterval)
       .putBoolean(KEY_IS_NIGHT_MODE, preferences.isNightMode)
@@ -232,6 +250,8 @@ class SharedPreferencesUnitPreferencesStorage(
     const val PREFS_NAME = "meteotablo_prefs"
     const val KEY_WIND_UNIT = "preferred_wind_unit"
     const val KEY_PRESSURE_UNIT = "preferred_pressure_unit"
+    const val KEY_CLOUD_ALTITUDE_UNIT = "preferred_cloud_altitude_unit"
+    const val KEY_VISIBILITY_UNIT = "preferred_visibility_unit"
     const val KEY_AUTO_REFRESH_ENABLED = "auto_refresh_enabled"
     const val KEY_AUTO_REFRESH_INTERVAL_MINUTES = "auto_refresh_interval_minutes"
     const val KEY_IS_NIGHT_MODE = "is_night_mode"

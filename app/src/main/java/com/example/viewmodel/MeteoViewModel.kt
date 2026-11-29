@@ -38,6 +38,7 @@ import com.example.domain.WeatherChangeDetector
 import com.example.domain.WeatherHistoryAnalyzer
 import com.example.domain.WindTrendAnalyzer
 import com.example.model.AirportStation
+import com.example.model.CloudAltitudeUnit
 import com.example.model.DecodedWeather
 import com.example.model.FavoriteWeatherSnapshot
 import com.example.model.LogEntry
@@ -48,6 +49,7 @@ import com.example.model.RunwayPair
 import com.example.model.SavedWeatherPreset
 import com.example.model.SigmetAlert
 import com.example.model.UnitSystem
+import com.example.model.VisibilityUnit
 import com.example.model.WeatherAlertConfig
 import com.example.model.WeatherChangeAlert
 import com.example.model.WeatherHistoryEntry
@@ -79,6 +81,8 @@ data class MeteoUiState(
   val isFullscreen: Boolean = false,
   val windUnit: WindSpeedUnit = WindSpeedUnit.KT,
   val pressureUnit: PressureUnit = PressureUnit.HPA,
+  val cloudAltitudeUnit: CloudAltitudeUnit = CloudAltitudeUnit.METERS,
+  val visibilityUnit: VisibilityUnit = VisibilityUnit.METERS,
   val autoRefreshEnabled: Boolean = true,
   val autoRefreshIntervalMinutes: Int = AutoRefreshInterval.ONE_MIN.minutes,
   val favoriteIcaos: List<String> = emptyList(),
@@ -195,6 +199,8 @@ class MeteoViewModel(
         isNightMode = initialUnitPrefs.isNightMode,
         windUnit = initialUnitPrefs.windUnit,
         pressureUnit = initialUnitPrefs.pressureUnit,
+        cloudAltitudeUnit = initialUnitPrefs.cloudAltitudeUnit,
+        visibilityUnit = initialUnitPrefs.visibilityUnit,
         autoRefreshEnabled = initialUnitPrefs.autoRefreshEnabled,
         autoRefreshIntervalMinutes = AutoRefreshInterval.fromMinutes(initialUnitPrefs.autoRefreshIntervalMinutes).minutes,
         favoriteIcaos = initialFavorites,
@@ -323,6 +329,8 @@ class MeteoViewModel(
         state.autoRefreshEnabled,
         state.autoRefreshIntervalMinutes,
         next,
+        state.cloudAltitudeUnit,
+        state.visibilityUnit,
       )
       state.copy(
         isNightMode = next,
@@ -344,6 +352,8 @@ class MeteoViewModel(
         state.autoRefreshEnabled,
         state.autoRefreshIntervalMinutes,
         nightMode,
+        state.cloudAltitudeUnit,
+        state.visibilityUnit,
       )
       state.copy(
         isNightMode = nightMode,
@@ -368,6 +378,8 @@ class MeteoViewModel(
     autoRefreshEnabled: Boolean,
     autoRefreshIntervalMinutes: Int,
     isNightMode: Boolean = _uiState.value.isNightMode,
+    cloudAltitudeUnit: CloudAltitudeUnit = _uiState.value.cloudAltitudeUnit,
+    visibilityUnit: VisibilityUnit = _uiState.value.visibilityUnit,
   ) {
     unitPreferencesStorage.savePreferences(
       UnitPreferences(
@@ -376,6 +388,8 @@ class MeteoViewModel(
         autoRefreshEnabled = autoRefreshEnabled,
         autoRefreshIntervalMinutes = AutoRefreshInterval.fromMinutes(autoRefreshIntervalMinutes).minutes,
         isNightMode = isNightMode,
+        cloudAltitudeUnit = cloudAltitudeUnit,
+        visibilityUnit = visibilityUnit,
       ),
     )
   }
@@ -383,7 +397,15 @@ class MeteoViewModel(
   fun toggleWindUnit() {
     _uiState.update { state ->
       val next = UnitConverter.cycleWindUnit(state.windUnit)
-      persistPreferences(next, state.pressureUnit, state.autoRefreshEnabled, state.autoRefreshIntervalMinutes)
+      persistPreferences(
+        next,
+        state.pressureUnit,
+        state.autoRefreshEnabled,
+        state.autoRefreshIntervalMinutes,
+        state.isNightMode,
+        state.cloudAltitudeUnit,
+        state.visibilityUnit,
+      )
       state.copy(
         windUnit = next,
         logs = appendLog(state.logs, "UI", "Единицы ветра: ${next.label}"),
@@ -394,7 +416,15 @@ class MeteoViewModel(
   fun setWindUnit(unit: WindSpeedUnit) {
     _uiState.update { state ->
       if (state.windUnit == unit) return@update state
-      persistPreferences(unit, state.pressureUnit, state.autoRefreshEnabled, state.autoRefreshIntervalMinutes)
+      persistPreferences(
+        unit,
+        state.pressureUnit,
+        state.autoRefreshEnabled,
+        state.autoRefreshIntervalMinutes,
+        state.isNightMode,
+        state.cloudAltitudeUnit,
+        state.visibilityUnit,
+      )
       state.copy(
         windUnit = unit,
         logs = appendLog(state.logs, "UI", "Единицы ветра: ${unit.label}"),
@@ -405,7 +435,15 @@ class MeteoViewModel(
   fun togglePressureUnit() {
     _uiState.update { state ->
       val next = UnitConverter.cyclePressureUnit(state.pressureUnit)
-      persistPreferences(state.windUnit, next, state.autoRefreshEnabled, state.autoRefreshIntervalMinutes)
+      persistPreferences(
+        state.windUnit,
+        next,
+        state.autoRefreshEnabled,
+        state.autoRefreshIntervalMinutes,
+        state.isNightMode,
+        state.cloudAltitudeUnit,
+        state.visibilityUnit,
+      )
       state.copy(
         pressureUnit = next,
         logs = appendLog(state.logs, "UI", "Единицы давления: ${next.label}"),
@@ -413,9 +451,89 @@ class MeteoViewModel(
     }
   }
 
+  fun toggleCloudAltitudeUnit() {
+    _uiState.update { state ->
+      val next = UnitConverter.cycleCloudAltitudeUnit(state.cloudAltitudeUnit)
+      persistPreferences(
+        state.windUnit,
+        state.pressureUnit,
+        state.autoRefreshEnabled,
+        state.autoRefreshIntervalMinutes,
+        state.isNightMode,
+        next,
+        state.visibilityUnit,
+      )
+      state.copy(
+        cloudAltitudeUnit = next,
+        logs = appendLog(state.logs, "UI", "Высота облаков: ${next.label}"),
+      )
+    }
+  }
+
+  fun setCloudAltitudeUnit(unit: CloudAltitudeUnit) {
+    _uiState.update { state ->
+      if (state.cloudAltitudeUnit == unit) return@update state
+      persistPreferences(
+        state.windUnit,
+        state.pressureUnit,
+        state.autoRefreshEnabled,
+        state.autoRefreshIntervalMinutes,
+        state.isNightMode,
+        unit,
+        state.visibilityUnit,
+      )
+      state.copy(
+        cloudAltitudeUnit = unit,
+        logs = appendLog(state.logs, "UI", "Высота облаков: ${unit.label}"),
+      )
+    }
+  }
+
+  fun toggleVisibilityUnit() {
+    _uiState.update { state ->
+      val next = UnitConverter.cycleVisibilityUnit(state.visibilityUnit)
+      persistPreferences(
+        state.windUnit,
+        state.pressureUnit,
+        state.autoRefreshEnabled,
+        state.autoRefreshIntervalMinutes,
+        state.isNightMode,
+        state.cloudAltitudeUnit,
+        next,
+      )
+      state.copy(
+        visibilityUnit = next,
+        logs = appendLog(state.logs, "UI", "Единицы видимости: ${next.label}"),
+      )
+    }
+  }
+
+  fun setVisibilityUnit(unit: VisibilityUnit) {
+    _uiState.update { state ->
+      if (state.visibilityUnit == unit) return@update state
+      persistPreferences(
+        state.windUnit,
+        state.pressureUnit,
+        state.autoRefreshEnabled,
+        state.autoRefreshIntervalMinutes,
+        state.isNightMode,
+        state.cloudAltitudeUnit,
+        unit,
+      )
+      state.copy(
+        visibilityUnit = unit,
+        logs = appendLog(state.logs, "UI", "Единицы видимости: ${unit.label}"),
+      )
+    }
+  }
+
   fun applyUnitSystem(system: UnitSystem) {
     _uiState.update { state ->
-      if (state.windUnit == system.windUnit && state.pressureUnit == system.pressureUnit) {
+      if (state.windUnit == system.windUnit &&
+        state.pressureUnit == system.pressureUnit &&
+        state.cloudAltitudeUnit == system.cloudAltitudeUnit &&
+        state.visibilityUnit == system.visibilityUnit
+      ) {
         return@update state
       }
       persistPreferences(
@@ -423,11 +541,16 @@ class MeteoViewModel(
         system.pressureUnit,
         state.autoRefreshEnabled,
         state.autoRefreshIntervalMinutes,
+        state.isNightMode,
+        system.cloudAltitudeUnit,
+        system.visibilityUnit,
       )
       CrashReporter.log("UnitSystem changed to ${system.name}")
       state.copy(
         windUnit = system.windUnit,
         pressureUnit = system.pressureUnit,
+        cloudAltitudeUnit = system.cloudAltitudeUnit,
+        visibilityUnit = system.visibilityUnit,
         logs = appendLog(state.logs, "UI", "Система единиц: ${system.displayName}"),
       )
     }
@@ -441,6 +564,9 @@ class MeteoViewModel(
         state.pressureUnit,
         enabled,
         state.autoRefreshIntervalMinutes,
+        state.isNightMode,
+        state.cloudAltitudeUnit,
+        state.visibilityUnit,
       )
       val intervalLabel = AutoRefreshInterval.fromMinutes(state.autoRefreshIntervalMinutes).descriptionLabel
       val msg = if (enabled) {
@@ -466,6 +592,9 @@ class MeteoViewModel(
         state.pressureUnit,
         state.autoRefreshEnabled,
         valid,
+        state.isNightMode,
+        state.cloudAltitudeUnit,
+        state.visibilityUnit,
       )
       state.copy(
         autoRefreshIntervalMinutes = valid,
@@ -637,7 +766,15 @@ class MeteoViewModel(
   fun setPressureUnit(unit: PressureUnit) {
     _uiState.update { state ->
       if (state.pressureUnit == unit) return@update state
-      persistPreferences(state.windUnit, unit, state.autoRefreshEnabled, state.autoRefreshIntervalMinutes)
+      persistPreferences(
+        state.windUnit,
+        unit,
+        state.autoRefreshEnabled,
+        state.autoRefreshIntervalMinutes,
+        state.isNightMode,
+        state.cloudAltitudeUnit,
+        state.visibilityUnit,
+      )
       state.copy(
         pressureUnit = unit,
         logs = appendLog(state.logs, "UI", "Единицы давления: ${unit.label}"),

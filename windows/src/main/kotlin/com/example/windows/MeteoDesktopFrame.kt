@@ -11,9 +11,11 @@ import com.example.domain.WeatherReportFormatter
 import com.example.domain.WindTrendAnalyzer
 import com.example.model.AirportStation
 import com.example.model.AuthorBrand
+import com.example.model.CloudAltitudeUnit
 import com.example.model.PressureUnit
 import com.example.model.RunwayCalculation
 import com.example.model.UnitSystem
+import com.example.model.VisibilityUnit
 import com.example.model.WindSpeedUnit
 import com.example.model.WindTrendDirection
 import com.example.model.WindTrendSummary
@@ -90,6 +92,8 @@ class MeteoDesktopFrame(
   private val unitSystemButton = JButton("Imperial")
   private val windUnitButton = JButton("kt")
   private val pressureUnitButton = JButton("гПа")
+  private val cloudUnitButton = JButton("Обл: м")
+  private val visUnitButton = JButton("Вид: м")
   private val myAirportsButton = JButton("Мои")
   private val mapButton = JButton("Карта")
   private val radarButton = JButton("Радар")
@@ -99,6 +103,7 @@ class MeteoDesktopFrame(
   private val crosswindButton = JButton("Бок. ветер")
   private val sigmetButton = JButton("SIGMET")
   private val decoderButton = JButton("Декодер")
+  private val abbreviationsButton = JButton("Сокр. METAR")
   private val pressureConvButton = JButton("QNH/QFE")
   private val tableButton = JButton("Таблица")
   private val shareButton = JButton("Поделиться")
@@ -276,6 +281,8 @@ class MeteoDesktopFrame(
     toolsStripPanel.add(unitSystemButton)
     toolsStripPanel.add(windUnitButton)
     toolsStripPanel.add(pressureUnitButton)
+    toolsStripPanel.add(cloudUnitButton)
+    toolsStripPanel.add(visUnitButton)
     toolsStripPanel.add(myAirportsButton)
     toolsStripPanel.add(mapButton)
     toolsStripPanel.add(radarButton)
@@ -285,6 +292,7 @@ class MeteoDesktopFrame(
     toolsStripPanel.add(crosswindButton)
     toolsStripPanel.add(sigmetButton)
     toolsStripPanel.add(decoderButton)
+    toolsStripPanel.add(abbreviationsButton)
     toolsStripPanel.add(pressureConvButton)
     toolsStripPanel.add(tableButton)
     toolsStripPanel.add(shareButton)
@@ -602,12 +610,19 @@ class MeteoDesktopFrame(
     nightButton.addActionListener { controller.toggleNightMode() }
 
     unitSystemButton.addActionListener {
-      val currentSys = UnitConverter.resolveUnitSystem(controller.state.windUnit, controller.state.pressureUnit)
+      val currentSys = UnitConverter.resolveUnitSystem(
+        controller.state.windUnit,
+        controller.state.pressureUnit,
+        controller.state.cloudAltitudeUnit,
+        controller.state.visibilityUnit,
+      )
       val nextSys = if (currentSys == UnitSystem.METRIC) UnitSystem.IMPERIAL else UnitSystem.METRIC
       controller.applyUnitSystem(nextSys)
     }
     windUnitButton.addActionListener { controller.toggleWindUnit() }
     pressureUnitButton.addActionListener { controller.togglePressureUnit() }
+    cloudUnitButton.addActionListener { controller.toggleCloudAltitudeUnit() }
+    visUnitButton.addActionListener { controller.toggleVisibilityUnit() }
     myAirportsButton.addActionListener {
       setCenterView(
         if (currentCenterView == DesktopCenterView.MY_AIRPORTS) DesktopCenterView.BOARD
@@ -649,6 +664,7 @@ class MeteoDesktopFrame(
       DesktopDialogs.showSigmetsAndBriefingDialog(this, controller)
     }
     decoderButton.addActionListener { DesktopDialogs.showDecoderDialog(this, controller) }
+    abbreviationsButton.addActionListener { DesktopDialogs.showAbbreviationsDialog(this, controller) }
     pressureConvButton.addActionListener { DesktopDialogs.showPressureConverterDialog(this, controller) }
     tableButton.addActionListener { DesktopDialogs.showMetarTableDialog(this, controller) }
     shareButton.addActionListener {
@@ -715,9 +731,31 @@ class MeteoDesktopFrame(
     }
 
     qnhField.cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
+    qnhField.toolTipText = "Нажмите для смены единиц QNH (гПа ↔ дм)"
     qnhField.addMouseListener(object : MouseAdapter() {
       override fun mouseClicked(e: MouseEvent?) {
         controller.togglePressureUnit()
+      }
+    })
+    visField.cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
+    visField.toolTipText = "Нажмите для смены единиц видимости (м ↔ SM)"
+    visField.addMouseListener(object : MouseAdapter() {
+      override fun mouseClicked(e: MouseEvent?) {
+        controller.toggleVisibilityUnit()
+      }
+    })
+    cloudsField.cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
+    cloudsField.toolTipText = "Нажмите для смены единиц облачности (м ↔ ft)"
+    cloudsField.addMouseListener(object : MouseAdapter() {
+      override fun mouseClicked(e: MouseEvent?) {
+        controller.toggleCloudAltitudeUnit()
+      }
+    })
+    ceilingField.cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
+    ceilingField.toolTipText = "Нажмите для смены единиц ВНГО (м ↔ ft)"
+    ceilingField.addMouseListener(object : MouseAdapter() {
+      override fun mouseClicked(e: MouseEvent?) {
+        controller.toggleCloudAltitudeUnit()
       }
     })
     footerPanel.addMouseListener(object : MouseAdapter() {
@@ -1029,14 +1067,21 @@ class MeteoDesktopFrame(
       refreshButton.isEnabled = !state.isLoading
       nightButton.text = if (state.isNightMode) "День" else "Ночь"
 
-      val curUnitSys = UnitConverter.resolveUnitSystem(state.windUnit, state.pressureUnit)
+      val curUnitSys = UnitConverter.resolveUnitSystem(
+        state.windUnit,
+        state.pressureUnit,
+        state.cloudAltitudeUnit,
+        state.visibilityUnit,
+      )
       unitSystemButton.text = when (curUnitSys) {
-        UnitSystem.METRIC -> "Metric (м/с)"
-        UnitSystem.IMPERIAL -> "Imperial (kt)"
-        else -> "Ед.: Смеш."
+        UnitSystem.METRIC -> "Metric (Всё)"
+        UnitSystem.IMPERIAL -> "Imperial (Всё)"
+        else -> "Ед.: Свои"
       }
       windUnitButton.text = state.windUnit.label
       pressureUnitButton.text = state.pressureUnit.label
+      cloudUnitButton.text = "Обл: ${state.cloudAltitudeUnit.label}"
+      visUnitButton.text = "Вид: ${if (state.visibilityUnit == VisibilityUnit.METERS) "м" else "SM"}"
       sigmetButton.text = if (state.activeSigmets.isNotEmpty()) "SIGMET (${state.activeSigmets.size})" else "SIGMET"
       alertsButton.text = if (state.unreadAlertCount > 0) "Тревога (${state.unreadAlertCount})" else "Оповещ."
       presetsButton.text = if (state.savedPresets.isEmpty()) "Профили" else "Профили (${state.savedPresets.size})"
@@ -1070,7 +1115,7 @@ class MeteoDesktopFrame(
         calc = state.reciprocalRunwayCalc,
         state = state,
       )
-      rightRunwaySpacer.text = "${state.station.icao} · ${UnitConverter.formatElevation(state.station.elevationMeters, state.pressureUnit)}"
+      rightRunwaySpacer.text = "${state.station.icao} · ${UnitConverter.formatElevation(state.station.elevationMeters, state.cloudAltitudeUnit)}"
       rightRunwaySpacer.foreground = pal.textSecondary
 
       // Center Telemetry
@@ -1094,9 +1139,9 @@ class MeteoDesktopFrame(
       stationSubtitleLabel.text = "${state.station.icao} · ${state.station.city} (UTC)"
       stationSubtitleLabel.foreground = pal.textSecondary
 
-      val (visVal, visUnit) = UnitConverter.formatVisibility(w.visibilityMeters, w.isCavok, state.pressureUnit)
+      val (visVal, visUnit) = UnitConverter.formatVisibility(w.visibilityMeters, w.isCavok, state.visibilityUnit)
       visField.text = when {
-        w.isCavok -> if (state.pressureUnit == PressureUnit.HPA) "CAVOK (> 10 км)" else "CAVOK (≥ 6 SM)"
+        w.isCavok -> if (state.visibilityUnit == VisibilityUnit.METERS) "CAVOK (> 10 км)" else "CAVOK (≥ 6 SM)"
         visVal == "----" -> "--"
         else -> "$visVal $visUnit"
       }
@@ -1104,7 +1149,7 @@ class MeteoDesktopFrame(
         if (w.isCavok) "Нет значимой" else "--"
       } else {
         w.clouds.joinToString(" ") { c ->
-          if (state.pressureUnit == PressureUnit.HPA) {
+          if (state.cloudAltitudeUnit == CloudAltitudeUnit.METERS) {
             "${c.cover} ${UnitConverter.feetToMeters(c.baseFeet)}м"
           } else {
             "${c.cover} ${c.baseFeet}ft"
@@ -1115,7 +1160,7 @@ class MeteoDesktopFrame(
         w.ceilingMeters,
         w.ceilingFeet,
         w.isCavok,
-        state.pressureUnit,
+        state.cloudAltitudeUnit,
       )
       val ceilCodeSuffix = w.ceilingCode?.let { " ($it)" }.orEmpty()
       ceilingField.text = if (ceilVal == "---") "--" else "$ceilVal $ceilUnit$ceilCodeSuffix"
@@ -1169,8 +1214,9 @@ class MeteoDesktopFrame(
     val pal = state.palette
     val standardButtons = listOf(
       titleButton, favoriteButton, autoRefreshBadgeButton, refreshButton, nightButton,
-      unitSystemButton, windUnitButton, pressureUnitButton, myAirportsButton, mapButton, radarButton, trendsButton,
-      runwaysButton, dualRoseButton, crosswindButton, sigmetButton, decoderButton, pressureConvButton,
+      unitSystemButton, windUnitButton, pressureUnitButton, cloudUnitButton, visUnitButton,
+      myAirportsButton, mapButton, radarButton, trendsButton,
+      runwaysButton, dualRoseButton, crosswindButton, sigmetButton, decoderButton, abbreviationsButton, pressureConvButton,
       tableButton, shareButton, exportButton, alertsButton, logButton, presetsButton, serverButton,
       coordToggleBtn, coordFetchBtn,
       searchClearBtn, recentSearchesClearBtn, alertBannerOpenBtn, alertBannerOkBtn, bannerOkBtn,
@@ -1260,7 +1306,7 @@ class MeteoDesktopFrame(
       )
     }
 
-    val (rvrVal, rvrUnit) = UnitConverter.formatRvrValueAndUnit(calc.rvrMeters, state.pressureUnit)
+    val (rvrVal, rvrUnit) = UnitConverter.formatRvrValueAndUnit(calc.rvrMeters, state.visibilityUnit)
     rvrLabel.text = "RVR: $rvrVal $rvrUnit"
     rvrLabel.foreground = pal.textSecondary
 

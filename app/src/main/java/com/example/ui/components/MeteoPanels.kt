@@ -71,14 +71,17 @@ import com.example.data.DataSourceMode
 import com.example.data.ServerConfig
 import com.example.domain.UnitConverter
 import com.example.model.AirportStation
+import com.example.model.CloudAltitudeUnit
 import com.example.model.DecodedWeather
 import com.example.model.PressureUnit
 import com.example.model.RunwayCalculation
 import com.example.model.SavedWeatherPreset
+import com.example.model.VisibilityUnit
 import com.example.model.WindSpeedUnit
 import com.example.model.WindTrendSummary
 import com.example.ui.theme.LocalMeteoPalette
 import java.util.Locale
+import androidx.compose.material.icons.automirrored.filled.MenuBook
 
 @Composable
 fun MeteoTopToolbar(
@@ -91,6 +94,8 @@ fun MeteoTopToolbar(
   pressureUnit: PressureUnit,
   isFavorite: Boolean,
   serverConfig: ServerConfig,
+  cloudAltitudeUnit: CloudAltitudeUnit = CloudAltitudeUnit.METERS,
+  visibilityUnit: VisibilityUnit = VisibilityUnit.METERS,
   autoRefreshEnabled: Boolean = true,
   autoRefreshIntervalMinutes: Int = AutoRefreshInterval.ONE_MIN.minutes,
   onRefresh: () -> Unit,
@@ -100,6 +105,8 @@ fun MeteoTopToolbar(
   onToggleFullscreen: () -> Unit,
   onToggleWindUnit: () -> Unit,
   onTogglePressureUnit: () -> Unit,
+  onToggleCloudAltitudeUnit: () -> Unit = {},
+  onToggleVisibilityUnit: () -> Unit = {},
   onToggleFavorite: () -> Unit,
   onSelectStation: (String) -> Unit,
   onSelectSourceMode: (DataSourceMode) -> Unit,
@@ -115,6 +122,7 @@ fun MeteoTopToolbar(
   onOpenServerDialog: () -> Unit,
   onOpenAboutDialog: () -> Unit = {},
   onOpenSettings: () -> Unit = {},
+  onOpenAbbreviations: () -> Unit = {},
   onOpenMap: () -> Unit = {},
   onOpenRadar: () -> Unit = {},
   onOpenSigmetDialog: () -> Unit = {},
@@ -449,6 +457,20 @@ fun MeteoTopToolbar(
         )
 
         ToolbarButton(
+          label = "Обл:${cloudAltitudeUnit.label}",
+          isActive = cloudAltitudeUnit != CloudAltitudeUnit.METERS,
+          testTag = "toolbar_cloud_unit_toggle",
+          onClick = onToggleCloudAltitudeUnit,
+        )
+
+        ToolbarButton(
+          label = "Вид:${if (visibilityUnit == VisibilityUnit.METERS) "м" else "SM"}",
+          isActive = visibilityUnit != VisibilityUnit.METERS,
+          testTag = "toolbar_visibility_unit_toggle",
+          onClick = onToggleVisibilityUnit,
+        )
+
+        ToolbarButton(
           label = "Таблица",
           icon = {
             Icon(
@@ -474,6 +496,20 @@ fun MeteoTopToolbar(
           },
           testTag = "toolbar_decoder_button",
           onClick = onOpenDecoder,
+        )
+
+        ToolbarButton(
+          label = "Коды",
+          icon = {
+            Icon(
+              imageVector = Icons.AutoMirrored.Filled.MenuBook,
+              contentDescription = "Справочник сокращений METAR и TAF",
+              tint = palette.metarAmber,
+              modifier = Modifier.size(14.dp),
+            )
+          },
+          testTag = "toolbar_abbreviations_button",
+          onClick = onOpenAbbreviations,
         )
 
         ToolbarButton(
@@ -766,6 +802,8 @@ fun RunwayColumnPanel(
   onOpenStationDialog: () -> Unit,
   onToggleUnit: () -> Unit,
   onTogglePressureUnit: () -> Unit,
+  visibilityUnit: VisibilityUnit = VisibilityUnit.METERS,
+  onToggleVisibilityUnit: (() -> Unit)? = null,
   onOpenManageRunways: (() -> Unit)? = null,
   maxCrosswindKt: Int? = null,
   compactMode: Boolean = false,
@@ -912,14 +950,23 @@ fun RunwayColumnPanel(
       verticalArrangement = Arrangement.spacedBy(if (compactMode) 3.dp else 5.dp),
       modifier = Modifier.fillMaxWidth(),
     ) {
-      val (rvrVal, rvrUnit) = UnitConverter.formatRvrValueAndUnit(calculation.rvrMeters, pressureUnit)
-      InstrumentValueRow(
-        label = "RVR",
-        value = rvrVal,
-        unit = rvrUnit,
-        isHighlighted = true,
-        compactMode = compactMode,
-      )
+      val (rvrVal, rvrUnit) = UnitConverter.formatRvrValueAndUnit(calculation.rvrMeters, visibilityUnit)
+      Box(
+        modifier = Modifier
+          .fillMaxWidth()
+          .then(
+            if (onToggleVisibilityUnit != null) Modifier.clickable(onClick = onToggleVisibilityUnit)
+            else Modifier,
+          ),
+      ) {
+        InstrumentValueRow(
+          label = "RVR",
+          value = rvrVal,
+          unit = rvrUnit,
+          isHighlighted = true,
+          compactMode = compactMode,
+        )
+      }
       val (qfeVal, qfeUnit) = UnitConverter.formatPressurePrimary(
         hpa = weather.qfeHpa,
         inHg = weather.qfeInHg,
@@ -989,6 +1036,10 @@ fun CenterWeatherPanel(
   localClock: String,
   pressureUnit: PressureUnit,
   onTogglePressureUnit: () -> Unit,
+  cloudAltitudeUnit: CloudAltitudeUnit = CloudAltitudeUnit.METERS,
+  visibilityUnit: VisibilityUnit = VisibilityUnit.METERS,
+  onToggleCloudAltitudeUnit: (() -> Unit)? = null,
+  onToggleVisibilityUnit: (() -> Unit)? = null,
   station: AirportStation? = null,
   windTrend: WindTrendSummary? = null,
   windUnit: WindSpeedUnit = WindSpeedUnit.KT,
@@ -997,7 +1048,9 @@ fun CenterWeatherPanel(
 ) {
   val palette = LocalMeteoPalette.current
   val cloudsSummary = if (weather.clouds.isNotEmpty()) {
-    weather.clouds.joinToString(" ") { it.rawToken }
+    weather.clouds.joinToString(" ") { layer ->
+      "${layer.cover} ${UnitConverter.formatCloudLayerHeight(layer.baseMeters, layer.baseFeet, cloudAltitudeUnit)}"
+    }
   } else if (weather.isCavok) {
     "CAVOK"
   } else {
@@ -1114,13 +1167,13 @@ fun CenterWeatherPanel(
       val (compactMorVal, compactMorUnit) = UnitConverter.formatVisibility(
         visibilityMeters = weather.visibilityMeters,
         isCavok = weather.isCavok,
-        pressureUnit = pressureUnit,
+        visibilityUnit = visibilityUnit,
       )
       val (compactCeilVal, compactCeilUnit) = UnitConverter.formatCeilingValueAndUnit(
         ceilingMeters = weather.ceilingMeters,
         ceilingFeet = weather.ceilingFeet,
         isCavok = weather.isCavok,
-        pressureUnit = pressureUnit,
+        cloudAltitudeUnit = cloudAltitudeUnit,
       )
       Row(
         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -1130,13 +1183,23 @@ fun CenterWeatherPanel(
           label = "MOR",
           value = compactMorVal,
           unit = compactMorUnit,
-          modifier = Modifier.weight(1f),
+          modifier = Modifier
+            .weight(1f)
+            .then(
+              if (onToggleVisibilityUnit != null) Modifier.clickable(onClick = onToggleVisibilityUnit)
+              else Modifier,
+            ),
         )
         CompactInlineMetric(
           label = "ВНГО",
           value = compactCeilVal,
           unit = if (weather.ceilingFeet != null || weather.ceilingMeters != null) compactCeilUnit else "",
-          modifier = Modifier.weight(1f),
+          modifier = Modifier
+            .weight(1f)
+            .then(
+              if (onToggleCloudAltitudeUnit != null) Modifier.clickable(onClick = onToggleCloudAltitudeUnit)
+              else Modifier,
+            ),
         )
       }
 
@@ -1146,6 +1209,10 @@ fun CenterWeatherPanel(
         modifier = Modifier
           .fillMaxWidth(0.76f)
           .background(palette.secondaryFieldBackground)
+          .then(
+            if (onToggleCloudAltitudeUnit != null) Modifier.clickable(onClick = onToggleCloudAltitudeUnit)
+            else Modifier,
+          )
           .padding(vertical = 2.dp, horizontal = 8.dp),
       ) {
         Text(
@@ -1342,33 +1409,55 @@ fun CenterWeatherPanel(
     val (morVal, morUnit) = UnitConverter.formatVisibility(
       visibilityMeters = weather.visibilityMeters,
       isCavok = weather.isCavok,
-      pressureUnit = pressureUnit,
+      visibilityUnit = visibilityUnit,
     )
     val (ceilVal, ceilUnit) = UnitConverter.formatCeilingValueAndUnit(
       ceilingMeters = weather.ceilingMeters,
       ceilingFeet = weather.ceilingFeet,
       isCavok = weather.isCavok,
-      pressureUnit = pressureUnit,
+      cloudAltitudeUnit = cloudAltitudeUnit,
     )
-    InstrumentValueRow(
-      label = "MOR",
-      value = morVal,
-      unit = morUnit,
-      isHighlighted = true,
-    )
-    InstrumentValueRow(
-      label = "ВНГО",
-      value = ceilVal,
-      unit = if (weather.ceilingFeet != null || weather.ceilingMeters != null) ceilUnit else "",
-      isHighlighted = true,
-    )
+    Box(
+      modifier = Modifier
+        .fillMaxWidth()
+        .then(
+          if (onToggleVisibilityUnit != null) Modifier.clickable(onClick = onToggleVisibilityUnit)
+          else Modifier,
+        ),
+    ) {
+      InstrumentValueRow(
+        label = "MOR",
+        value = morVal,
+        unit = morUnit,
+        isHighlighted = true,
+      )
+    }
+    Box(
+      modifier = Modifier
+        .fillMaxWidth()
+        .then(
+          if (onToggleCloudAltitudeUnit != null) Modifier.clickable(onClick = onToggleCloudAltitudeUnit)
+          else Modifier,
+        ),
+    ) {
+      InstrumentValueRow(
+        label = "ВНГО",
+        value = ceilVal,
+        unit = if (weather.ceilingFeet != null || weather.ceilingMeters != null) ceilUnit else "",
+        isHighlighted = true,
+      )
+    }
 
-    // Cloud code pill (e.g. BKN230 or all cloud layers)
+    // Cloud code pill (e.g. BKN 7010 м or BKN 23000 ft)
     Box(
       contentAlignment = Alignment.Center,
       modifier = Modifier
         .fillMaxWidth(0.76f)
         .background(palette.secondaryFieldBackground)
+        .then(
+          if (onToggleCloudAltitudeUnit != null) Modifier.clickable(onClick = onToggleCloudAltitudeUnit)
+          else Modifier,
+        )
         .padding(vertical = 5.dp, horizontal = 8.dp),
     ) {
       Text(

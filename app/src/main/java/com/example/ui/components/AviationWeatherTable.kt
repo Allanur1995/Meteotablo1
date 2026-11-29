@@ -63,12 +63,14 @@ import com.example.domain.FlightCategory
 import com.example.domain.TafParser
 import com.example.domain.UnitConverter
 import com.example.model.AirportStation
+import com.example.model.CloudAltitudeUnit
 import com.example.model.DecodedTaf
 import com.example.model.DecodedWeather
 import com.example.model.PressureUnit
 import com.example.model.TafChangeType
 import com.example.model.TafForecastPeriod
 import com.example.model.UnitSystem
+import com.example.model.VisibilityUnit
 import com.example.model.WeatherAlertConfig
 import com.example.model.WindSpeedUnit
 import com.example.model.WindTrendDirection
@@ -110,11 +112,15 @@ fun AviationWeatherTable(
   windUnit: WindSpeedUnit,
   pressureUnit: PressureUnit,
   modifier: Modifier = Modifier,
+  cloudAltitudeUnit: CloudAltitudeUnit = CloudAltitudeUnit.METERS,
+  visibilityUnit: VisibilityUnit = VisibilityUnit.METERS,
   initialTab: AviationTableTab = AviationTableTab.ALL,
   windTrend: WindTrendSummary? = null,
   alertConfig: WeatherAlertConfig = WeatherAlertConfig(),
   onToggleWindUnit: (() -> Unit)? = null,
   onTogglePressureUnit: (() -> Unit)? = null,
+  onToggleCloudAltitudeUnit: (() -> Unit)? = null,
+  onToggleVisibilityUnit: (() -> Unit)? = null,
   onSelectUnitSystem: ((UnitSystem) -> Unit)? = null,
   onOpenThresholdConfig: (() -> Unit)? = null,
 ) {
@@ -124,11 +130,11 @@ fun AviationWeatherTable(
   val flightCategory = remember(weather) {
     AirportMapProjection.evaluateFlightCategory(weather)
   }
-  val metarRows = remember(station, weather, windUnit, pressureUnit, alertConfig) {
-    buildAviationMetarRows(station, weather, windUnit, pressureUnit, alertConfig)
+  val metarRows = remember(station, weather, windUnit, pressureUnit, cloudAltitudeUnit, visibilityUnit, alertConfig) {
+    buildAviationMetarRows(station, weather, windUnit, pressureUnit, cloudAltitudeUnit, visibilityUnit, alertConfig)
   }
-  val decodedTaf = remember(weather.rawTaf, windUnit, alertConfig, pressureUnit) {
-    TafParser.parse(weather.rawTaf, windUnit, alertConfig, pressureUnit)
+  val decodedTaf = remember(weather.rawTaf, windUnit, alertConfig, pressureUnit, cloudAltitudeUnit, visibilityUnit) {
+    TafParser.parse(weather.rawTaf, windUnit, alertConfig, pressureUnit, cloudAltitudeUnit, visibilityUnit)
   }
   var containerWidthPx by remember { mutableIntStateOf(0) }
   val isWideLayout = with(LocalDensity.current) { containerWidthPx.toDp() >= 600.dp }
@@ -215,6 +221,20 @@ fun AviationWeatherTable(
             testTag = "aviation_table_pressure_unit",
           )
         }
+        if (onToggleCloudAltitudeUnit != null) {
+          UnitPillButton(
+            text = "Обл: ${cloudAltitudeUnit.label}",
+            onClick = onToggleCloudAltitudeUnit,
+            testTag = "aviation_table_cloud_unit",
+          )
+        }
+        if (onToggleVisibilityUnit != null) {
+          UnitPillButton(
+            text = "Вид: ${if (visibilityUnit == VisibilityUnit.METERS) "м" else "SM"}",
+            onClick = onToggleVisibilityUnit,
+            testTag = "aviation_table_visibility_unit",
+          )
+        }
         if (onOpenThresholdConfig != null) {
           Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -245,7 +265,7 @@ fun AviationWeatherTable(
       }
 
       // Metric <-> Imperial Segmented Toggle Component throughout the table displays
-      val activeSystem = UnitConverter.resolveUnitSystem(windUnit, pressureUnit)
+      val activeSystem = UnitConverter.resolveUnitSystem(windUnit, pressureUnit, cloudAltitudeUnit, visibilityUnit)
       if (onSelectUnitSystem != null || (onToggleWindUnit != null && onTogglePressureUnit != null)) {
         UnitSystemTableToggle(
           activeSystem = activeSystem,
@@ -1185,6 +1205,8 @@ private fun buildAviationMetarRows(
   weather: DecodedWeather,
   windUnit: WindSpeedUnit,
   pressureUnit: PressureUnit,
+  cloudAltitudeUnit: CloudAltitudeUnit = CloudAltitudeUnit.METERS,
+  visibilityUnit: VisibilityUnit = VisibilityUnit.METERS,
   alertConfig: WeatherAlertConfig = WeatherAlertConfig(),
 ): List<MetarTableRowModel> {
   val tokens = weather.rawMetar.split(" ").filter { it.isNotBlank() }
@@ -1239,12 +1261,14 @@ private fun buildAviationMetarRows(
     null
   }
 
-  val isImperialDisplay = pressureUnit == PressureUnit.INHG
+  val isImperialVis = visibilityUnit == VisibilityUnit.STATUTE_MILES
+  val isFeetClouds = cloudAltitudeUnit == CloudAltitudeUnit.FEET
+  val isImperialTemp = pressureUnit == PressureUnit.INHG
   val visPrimary = when {
-    weather.isCavok -> if (isImperialDisplay) "≥ 10 SM (CAVOK)" else "≥ 10 км (CAVOK)"
-    weather.visibilityMeters != null && weather.visibilityMeters >= 9999 -> if (isImperialDisplay) "≥ 6 SM (9999 м)" else "≥ 10 км (9999 м)"
+    weather.isCavok -> if (isImperialVis) "≥ 10 SM (CAVOK)" else "≥ 10 км (CAVOK)"
+    weather.visibilityMeters != null && weather.visibilityMeters >= 9999 -> if (isImperialVis) "≥ 6 SM (9999 м)" else "≥ 10 км (9999 м)"
     weather.visibilityMeters != null -> {
-      if (isImperialDisplay) {
+      if (isImperialVis) {
         val miles = weather.visibilityMeters / 1609.34
         String.format(Locale.US, "%.1f SM (%d м)", miles, weather.visibilityMeters)
       } else {
@@ -1256,7 +1280,7 @@ private fun buildAviationMetarRows(
   val rvrDetail = buildString {
     append("Явления: ${weather.weatherPhenomena}")
     if (weather.rvrPrimaryMeters != null) {
-      if (isImperialDisplay) {
+      if (isImperialVis) {
         val rvrFt = (weather.rvrPrimaryMeters * 3.28084).roundToInt()
         append(" · RVR $rvrFt ft (${weather.rvrPrimaryMeters} м)")
       } else {
@@ -1296,11 +1320,11 @@ private fun buildAviationMetarRows(
     )
     if (weather.qfeHpa != null && weather.qfeMmHg != null) {
       val (qfeVal, qfeUnit) = UnitConverter.formatPressurePrimary(weather.qfeHpa, weather.qfeInHg, pressureUnit)
-      append("\nQFE (${UnitConverter.formatElevation(station.elevationMeters, pressureUnit)}): $qfeVal $qfeUnit / ${weather.qfeMmHg} мм")
+      append("\nQFE (${UnitConverter.formatElevation(station.elevationMeters, cloudAltitudeUnit)}): $qfeVal $qfeUnit / ${weather.qfeMmHg} мм")
     }
   }
 
-  val ceilingPrimary = if (isImperialDisplay) {
+  val ceilingPrimary = if (isFeetClouds) {
     weather.ceilingFeet?.let { "ВНГО $it ft" }
   } else {
     weather.ceilingMeters?.let { "ВНГО $it м" }
@@ -1308,7 +1332,7 @@ private fun buildAviationMetarRows(
   } ?: if (weather.isCavok) "CAVOK" else "Без значимой облачности"
   val cloudsDetail = if (weather.clouds.isNotEmpty()) {
     weather.clouds.joinToString(", ") {
-      if (isImperialDisplay) "${it.cover} ${it.baseFeet} ft" else "${it.cover} ${it.baseMeters} м"
+      if (isFeetClouds) "${it.cover} ${it.baseFeet} ft" else "${it.cover} ${it.baseMeters} м"
     }
   } else {
     "Слои облачности не зафиксированы"
@@ -1320,7 +1344,7 @@ private fun buildAviationMetarRows(
   }
 
   val tempPrimary = if (weather.temperatureC != null && weather.dewPointC != null) {
-    if (isImperialDisplay) {
+    if (isImperialTemp) {
       val tF = (weather.temperatureC * 9.0 / 5.0 + 32.0).roundToInt()
       val dpF = (weather.dewPointC * 9.0 / 5.0 + 32.0).roundToInt()
       "$tF °F / $dpF °F"
@@ -1336,7 +1360,7 @@ private fun buildAviationMetarRows(
     null
   }
   val spreadDetail = buildString {
-    if (isImperialDisplay && weather.temperatureC != null && weather.dewPointC != null) {
+    if (isImperialTemp && weather.temperatureC != null && weather.dewPointC != null) {
       append("${weather.temperatureC} °C / ${weather.dewPointC} °C · ")
     }
     spread?.let { append("Дефицит точки росы: $it °C") }

@@ -1,7 +1,9 @@
 package com.example.domain
 
+import com.example.model.CloudAltitudeUnit
 import com.example.model.PressureUnit
 import com.example.model.UnitSystem
+import com.example.model.VisibilityUnit
 import com.example.model.WindSpeedUnit
 import java.util.Locale
 import kotlin.math.pow
@@ -25,6 +27,25 @@ object UnitConverter {
     }
   }
 
+  fun resolveUnitSystem(
+    windUnit: WindSpeedUnit,
+    pressureUnit: PressureUnit,
+    cloudAltitudeUnit: CloudAltitudeUnit,
+    visibilityUnit: VisibilityUnit,
+  ): UnitSystem? {
+    return when {
+      windUnit == WindSpeedUnit.MPS &&
+        pressureUnit == PressureUnit.HPA &&
+        cloudAltitudeUnit == CloudAltitudeUnit.METERS &&
+        visibilityUnit == VisibilityUnit.METERS -> UnitSystem.METRIC
+      windUnit == WindSpeedUnit.KT &&
+        pressureUnit == PressureUnit.INHG &&
+        cloudAltitudeUnit == CloudAltitudeUnit.FEET &&
+        visibilityUnit == VisibilityUnit.STATUTE_MILES -> UnitSystem.IMPERIAL
+      else -> null
+    }
+  }
+
   fun cycleWindUnit(current: WindSpeedUnit): WindSpeedUnit {
     return when (current) {
       WindSpeedUnit.KT -> WindSpeedUnit.MPS
@@ -37,6 +58,20 @@ object UnitConverter {
     return when (current) {
       PressureUnit.HPA -> PressureUnit.INHG
       PressureUnit.INHG -> PressureUnit.HPA
+    }
+  }
+
+  fun cycleCloudAltitudeUnit(current: CloudAltitudeUnit): CloudAltitudeUnit {
+    return when (current) {
+      CloudAltitudeUnit.METERS -> CloudAltitudeUnit.FEET
+      CloudAltitudeUnit.FEET -> CloudAltitudeUnit.METERS
+    }
+  }
+
+  fun cycleVisibilityUnit(current: VisibilityUnit): VisibilityUnit {
+    return when (current) {
+      VisibilityUnit.METERS -> VisibilityUnit.STATUTE_MILES
+      VisibilityUnit.STATUTE_MILES -> VisibilityUnit.METERS
     }
   }
 
@@ -183,10 +218,29 @@ object UnitConverter {
   fun feetToMeters(feet: Int): Int = (feet / METERS_TO_FEET).roundToInt()
 
   fun formatElevation(elevationMeters: Int, pressureUnit: PressureUnit): String {
-    return if (pressureUnit == PressureUnit.HPA) {
+    val unit = if (pressureUnit == PressureUnit.HPA) CloudAltitudeUnit.METERS else CloudAltitudeUnit.FEET
+    return formatElevation(elevationMeters, unit)
+  }
+
+  fun formatElevation(elevationMeters: Int, cloudAltitudeUnit: CloudAltitudeUnit): String {
+    return if (cloudAltitudeUnit == CloudAltitudeUnit.METERS) {
       "$elevationMeters м"
     } else {
       "${metersToFeet(elevationMeters)} ft"
+    }
+  }
+
+  fun formatCloudLayerHeight(
+    baseMeters: Int,
+    baseFeet: Int,
+    cloudAltitudeUnit: CloudAltitudeUnit,
+  ): String {
+    return if (cloudAltitudeUnit == CloudAltitudeUnit.METERS) {
+      val resolvedMeters = if (baseMeters > 0) baseMeters else feetToMeters(baseFeet)
+      "$resolvedMeters м"
+    } else {
+      val resolvedFeet = if (baseFeet > 0) baseFeet else metersToFeet(baseMeters)
+      "$resolvedFeet ft"
     }
   }
 
@@ -196,10 +250,20 @@ object UnitConverter {
     isCavok: Boolean,
     pressureUnit: PressureUnit,
   ): Pair<String, String> {
+    val unit = if (pressureUnit == PressureUnit.HPA) CloudAltitudeUnit.METERS else CloudAltitudeUnit.FEET
+    return formatCeilingValueAndUnit(ceilingMeters, ceilingFeet, isCavok, unit)
+  }
+
+  fun formatCeilingValueAndUnit(
+    ceilingMeters: Int?,
+    ceilingFeet: Int?,
+    isCavok: Boolean,
+    cloudAltitudeUnit: CloudAltitudeUnit,
+  ): Pair<String, String> {
     if (isCavok) {
-      return "CAVOK" to if (pressureUnit == PressureUnit.HPA) "м" else "ft"
+      return "CAVOK" to cloudAltitudeUnit.label
     }
-    return if (pressureUnit == PressureUnit.HPA) {
+    return if (cloudAltitudeUnit == CloudAltitudeUnit.METERS) {
       val m = ceilingMeters ?: ceilingFeet?.let { feetToMeters(it) }
       (m?.toString() ?: "---") to "м"
     } else {
@@ -209,7 +273,12 @@ object UnitConverter {
   }
 
   fun formatRvrValueAndUnit(rvrMeters: Int?, pressureUnit: PressureUnit): Pair<String, String> {
-    return if (pressureUnit == PressureUnit.HPA) {
+    val unit = if (pressureUnit == PressureUnit.HPA) VisibilityUnit.METERS else VisibilityUnit.STATUTE_MILES
+    return formatRvrValueAndUnit(rvrMeters, unit)
+  }
+
+  fun formatRvrValueAndUnit(rvrMeters: Int?, visibilityUnit: VisibilityUnit): Pair<String, String> {
+    return if (visibilityUnit == VisibilityUnit.METERS) {
       (rvrMeters?.toString() ?: "----") to "м"
     } else {
       (rvrMeters?.let { metersToFeet(it).toString() } ?: "----") to "ft"
@@ -222,17 +291,27 @@ object UnitConverter {
     pressureUnit: PressureUnit,
     locale: Locale = Locale.US,
   ): Pair<String, String> {
+    val unit = if (pressureUnit == PressureUnit.HPA) VisibilityUnit.METERS else VisibilityUnit.STATUTE_MILES
+    return formatVisibility(visibilityMeters, isCavok, unit, locale)
+  }
+
+  fun formatVisibility(
+    visibilityMeters: Int?,
+    isCavok: Boolean,
+    visibilityUnit: VisibilityUnit,
+    locale: Locale = Locale.US,
+  ): Pair<String, String> {
     if (isCavok || (visibilityMeters != null && visibilityMeters >= 9999)) {
-      return if (pressureUnit == PressureUnit.HPA) {
+      return if (visibilityUnit == VisibilityUnit.METERS) {
         (visibilityMeters?.toString() ?: "9999") to "м"
       } else {
         "≥ 6" to "SM"
       }
     }
     if (visibilityMeters == null) {
-      return "----" to if (pressureUnit == PressureUnit.HPA) "м" else "SM"
+      return "----" to if (visibilityUnit == VisibilityUnit.METERS) "м" else "SM"
     }
-    return if (pressureUnit == PressureUnit.HPA) {
+    return if (visibilityUnit == VisibilityUnit.METERS) {
       visibilityMeters.toString() to "м"
     } else {
       val miles = visibilityMeters / 1609.34

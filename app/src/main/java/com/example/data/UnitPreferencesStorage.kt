@@ -1,6 +1,8 @@
 package com.example.data
 
+import com.example.model.CloudAltitudeUnit
 import com.example.model.PressureUnit
+import com.example.model.VisibilityUnit
 import com.example.model.WindSpeedUnit
 
 enum class AutoRefreshInterval(
@@ -30,6 +32,8 @@ data class UnitPreferences(
   val autoRefreshEnabled: Boolean = true,
   val autoRefreshIntervalMinutes: Int = AutoRefreshInterval.ONE_MIN.minutes,
   val isNightMode: Boolean = false,
+  val cloudAltitudeUnit: CloudAltitudeUnit = CloudAltitudeUnit.METERS,
+  val visibilityUnit: VisibilityUnit = VisibilityUnit.METERS,
 )
 
 interface UnitPreferencesStorage {

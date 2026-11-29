@@ -38,6 +38,7 @@ import com.example.domain.WeatherChangeDetector
 import com.example.domain.WeatherHistoryAnalyzer
 import com.example.domain.WindTrendAnalyzer
 import com.example.model.AirportStation
+import com.example.model.CloudAltitudeUnit
 import com.example.model.DecodedWeather
 import com.example.model.FavoriteWeatherSnapshot
 import com.example.model.LogEntry
@@ -48,6 +49,7 @@ import com.example.model.RunwayPair
 import com.example.model.SavedWeatherPreset
 import com.example.model.SigmetAlert
 import com.example.model.UnitSystem
+import com.example.model.VisibilityUnit
 import com.example.model.WeatherAlertConfig
 import com.example.model.WeatherChangeAlert
 import com.example.model.WeatherHistoryEntry
@@ -77,6 +79,8 @@ data class DesktopUiState(
   val isNightMode: Boolean = false,
   val windUnit: WindSpeedUnit = WindSpeedUnit.KT,
   val pressureUnit: PressureUnit = PressureUnit.HPA,
+  val cloudAltitudeUnit: CloudAltitudeUnit = CloudAltitudeUnit.METERS,
+  val visibilityUnit: VisibilityUnit = VisibilityUnit.METERS,
   val autoRefreshEnabled: Boolean = true,
   val autoRefreshIntervalMinutes: Int = AutoRefreshInterval.ONE_MIN.minutes,
   val favoriteIcaos: List<String> = emptyList(),
@@ -189,6 +193,8 @@ class DesktopController(
       isNightMode = initialUnitPrefs.isNightMode,
       windUnit = initialUnitPrefs.windUnit,
       pressureUnit = initialUnitPrefs.pressureUnit,
+      cloudAltitudeUnit = initialUnitPrefs.cloudAltitudeUnit,
+      visibilityUnit = initialUnitPrefs.visibilityUnit,
       autoRefreshEnabled = initialUnitPrefs.autoRefreshEnabled,
       autoRefreshIntervalMinutes = AutoRefreshInterval.fromMinutes(initialUnitPrefs.autoRefreshIntervalMinutes).minutes,
       favoriteIcaos = initialFavorites,
@@ -317,6 +323,8 @@ class DesktopController(
     autoRefreshEnabled: Boolean,
     autoRefreshIntervalMinutes: Int,
     isNightMode: Boolean,
+    cloudAltitudeUnit: CloudAltitudeUnit,
+    visibilityUnit: VisibilityUnit,
   ) {
     unitPreferencesStorage.savePreferences(
       UnitPreferences(
@@ -325,6 +333,8 @@ class DesktopController(
         autoRefreshEnabled = autoRefreshEnabled,
         autoRefreshIntervalMinutes = AutoRefreshInterval.fromMinutes(autoRefreshIntervalMinutes).minutes,
         isNightMode = isNightMode,
+        cloudAltitudeUnit = cloudAltitudeUnit,
+        visibilityUnit = visibilityUnit,
       ),
     )
   }
@@ -342,6 +352,8 @@ class DesktopController(
         cur.autoRefreshEnabled,
         cur.autoRefreshIntervalMinutes,
         nightMode,
+        cur.cloudAltitudeUnit,
+        cur.visibilityUnit,
       )
       cur.copy(
         isNightMode = nightMode,
@@ -358,7 +370,15 @@ class DesktopController(
   fun toggleWindUnit() {
     updateState { cur ->
       val next = UnitConverter.cycleWindUnit(cur.windUnit)
-      persistUnitPreferences(next, cur.pressureUnit, cur.autoRefreshEnabled, cur.autoRefreshIntervalMinutes, cur.isNightMode)
+      persistUnitPreferences(
+        next,
+        cur.pressureUnit,
+        cur.autoRefreshEnabled,
+        cur.autoRefreshIntervalMinutes,
+        cur.isNightMode,
+        cur.cloudAltitudeUnit,
+        cur.visibilityUnit,
+      )
       cur.copy(
         windUnit = next,
         logs = appendLog(cur.logs, "UI", "Единицы ветра: ${next.label}", cur.station),
@@ -369,7 +389,15 @@ class DesktopController(
   fun setWindUnit(unit: WindSpeedUnit) {
     updateState { cur ->
       if (cur.windUnit == unit) return@updateState cur
-      persistUnitPreferences(unit, cur.pressureUnit, cur.autoRefreshEnabled, cur.autoRefreshIntervalMinutes, cur.isNightMode)
+      persistUnitPreferences(
+        unit,
+        cur.pressureUnit,
+        cur.autoRefreshEnabled,
+        cur.autoRefreshIntervalMinutes,
+        cur.isNightMode,
+        cur.cloudAltitudeUnit,
+        cur.visibilityUnit,
+      )
       cur.copy(
         windUnit = unit,
         logs = appendLog(cur.logs, "UI", "Единицы ветра: ${unit.label}", cur.station),
@@ -380,7 +408,15 @@ class DesktopController(
   fun togglePressureUnit() {
     updateState { cur ->
       val next = UnitConverter.cyclePressureUnit(cur.pressureUnit)
-      persistUnitPreferences(cur.windUnit, next, cur.autoRefreshEnabled, cur.autoRefreshIntervalMinutes, cur.isNightMode)
+      persistUnitPreferences(
+        cur.windUnit,
+        next,
+        cur.autoRefreshEnabled,
+        cur.autoRefreshIntervalMinutes,
+        cur.isNightMode,
+        cur.cloudAltitudeUnit,
+        cur.visibilityUnit,
+      )
       cur.copy(
         pressureUnit = next,
         logs = appendLog(cur.logs, "UI", "Единицы давления: ${next.label}", cur.station),
@@ -391,7 +427,15 @@ class DesktopController(
   fun setPressureUnit(unit: PressureUnit) {
     updateState { cur ->
       if (cur.pressureUnit == unit) return@updateState cur
-      persistUnitPreferences(cur.windUnit, unit, cur.autoRefreshEnabled, cur.autoRefreshIntervalMinutes, cur.isNightMode)
+      persistUnitPreferences(
+        cur.windUnit,
+        unit,
+        cur.autoRefreshEnabled,
+        cur.autoRefreshIntervalMinutes,
+        cur.isNightMode,
+        cur.cloudAltitudeUnit,
+        cur.visibilityUnit,
+      )
       cur.copy(
         pressureUnit = unit,
         logs = appendLog(cur.logs, "UI", "Единицы давления: ${unit.label}", cur.station),
@@ -399,9 +443,89 @@ class DesktopController(
     }
   }
 
+  fun toggleCloudAltitudeUnit() {
+    updateState { cur ->
+      val next = UnitConverter.cycleCloudAltitudeUnit(cur.cloudAltitudeUnit)
+      persistUnitPreferences(
+        cur.windUnit,
+        cur.pressureUnit,
+        cur.autoRefreshEnabled,
+        cur.autoRefreshIntervalMinutes,
+        cur.isNightMode,
+        next,
+        cur.visibilityUnit,
+      )
+      cur.copy(
+        cloudAltitudeUnit = next,
+        logs = appendLog(cur.logs, "UI", "Высота облаков: ${next.label}", cur.station),
+      )
+    }
+  }
+
+  fun setCloudAltitudeUnit(unit: CloudAltitudeUnit) {
+    updateState { cur ->
+      if (cur.cloudAltitudeUnit == unit) return@updateState cur
+      persistUnitPreferences(
+        cur.windUnit,
+        cur.pressureUnit,
+        cur.autoRefreshEnabled,
+        cur.autoRefreshIntervalMinutes,
+        cur.isNightMode,
+        unit,
+        cur.visibilityUnit,
+      )
+      cur.copy(
+        cloudAltitudeUnit = unit,
+        logs = appendLog(cur.logs, "UI", "Высота облаков: ${unit.label}", cur.station),
+      )
+    }
+  }
+
+  fun toggleVisibilityUnit() {
+    updateState { cur ->
+      val next = UnitConverter.cycleVisibilityUnit(cur.visibilityUnit)
+      persistUnitPreferences(
+        cur.windUnit,
+        cur.pressureUnit,
+        cur.autoRefreshEnabled,
+        cur.autoRefreshIntervalMinutes,
+        cur.isNightMode,
+        cur.cloudAltitudeUnit,
+        next,
+      )
+      cur.copy(
+        visibilityUnit = next,
+        logs = appendLog(cur.logs, "UI", "Единицы видимости: ${next.label}", cur.station),
+      )
+    }
+  }
+
+  fun setVisibilityUnit(unit: VisibilityUnit) {
+    updateState { cur ->
+      if (cur.visibilityUnit == unit) return@updateState cur
+      persistUnitPreferences(
+        cur.windUnit,
+        cur.pressureUnit,
+        cur.autoRefreshEnabled,
+        cur.autoRefreshIntervalMinutes,
+        cur.isNightMode,
+        cur.cloudAltitudeUnit,
+        unit,
+      )
+      cur.copy(
+        visibilityUnit = unit,
+        logs = appendLog(cur.logs, "UI", "Единицы видимости: ${unit.label}", cur.station),
+      )
+    }
+  }
+
   fun applyUnitSystem(system: UnitSystem) {
     updateState { cur ->
-      if (cur.windUnit == system.windUnit && cur.pressureUnit == system.pressureUnit) {
+      if (cur.windUnit == system.windUnit &&
+        cur.pressureUnit == system.pressureUnit &&
+        cur.cloudAltitudeUnit == system.cloudAltitudeUnit &&
+        cur.visibilityUnit == system.visibilityUnit
+      ) {
         return@updateState cur
       }
       persistUnitPreferences(
@@ -410,10 +534,14 @@ class DesktopController(
         cur.autoRefreshEnabled,
         cur.autoRefreshIntervalMinutes,
         cur.isNightMode,
+        system.cloudAltitudeUnit,
+        system.visibilityUnit,
       )
       cur.copy(
         windUnit = system.windUnit,
         pressureUnit = system.pressureUnit,
+        cloudAltitudeUnit = system.cloudAltitudeUnit,
+        visibilityUnit = system.visibilityUnit,
         logs = appendLog(cur.logs, "UI", "Система единиц: ${system.displayName}", cur.station),
       )
     }
@@ -422,7 +550,15 @@ class DesktopController(
   fun setAutoRefreshEnabled(enabled: Boolean) {
     updateState { cur ->
       if (cur.autoRefreshEnabled == enabled) return@updateState cur
-      persistUnitPreferences(cur.windUnit, cur.pressureUnit, enabled, cur.autoRefreshIntervalMinutes, cur.isNightMode)
+      persistUnitPreferences(
+        cur.windUnit,
+        cur.pressureUnit,
+        enabled,
+        cur.autoRefreshIntervalMinutes,
+        cur.isNightMode,
+        cur.cloudAltitudeUnit,
+        cur.visibilityUnit,
+      )
       val intervalLabel = AutoRefreshInterval.fromMinutes(cur.autoRefreshIntervalMinutes).descriptionLabel
       val msg = if (enabled) {
         "Автообновление включено ($intervalLabel)"
@@ -442,7 +578,15 @@ class DesktopController(
     val valid = interval.minutes
     updateState { cur ->
       if (cur.autoRefreshIntervalMinutes == valid) return@updateState cur
-      persistUnitPreferences(cur.windUnit, cur.pressureUnit, cur.autoRefreshEnabled, valid, cur.isNightMode)
+      persistUnitPreferences(
+        cur.windUnit,
+        cur.pressureUnit,
+        cur.autoRefreshEnabled,
+        valid,
+        cur.isNightMode,
+        cur.cloudAltitudeUnit,
+        cur.visibilityUnit,
+      )
       cur.copy(
         autoRefreshIntervalMinutes = valid,
         logs = appendLog(cur.logs, "NET", "Интервал автообновления: ${interval.descriptionLabel}", cur.station),

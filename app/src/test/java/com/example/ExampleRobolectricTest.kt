@@ -265,6 +265,8 @@ class ExampleRobolectricTest {
     composeTestRule.onNodeWithTag("metar_table_pressure_toggle").performScrollTo().assertTextContains("гПа")
     composeTestRule.onNodeWithTag("metar_table_pressure_toggle").performClick()
     composeTestRule.onNodeWithTag("metar_table_pressure_toggle").assertTextContains("дм")
+    composeTestRule.onNodeWithTag("metar_table_cloud_toggle").performScrollTo().performClick()
+    composeTestRule.onNodeWithTag("metar_table_cloud_toggle").assertTextContains("ft", substring = true)
     composeTestRule.onNodeWithTag("metar_structured_table").assertExists()
     composeTestRule.onNodeWithTag("metar_row_wind").performScrollTo().assertIsDisplayed()
     composeTestRule.onNodeWithTag("metar_row_visibility").performScrollTo().assertIsDisplayed()

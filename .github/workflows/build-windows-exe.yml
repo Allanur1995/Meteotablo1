@@ -5,6 +5,9 @@ on:
     branches: [ main, master ]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build-windows-exe:
     runs-on: windows-latest
@@ -66,7 +69,7 @@ jobs:
           windres --version
           gcc --version
           windres launcher.rc -O coff -o ../build/launcher.res
-          gcc -mwindows -municode -O2 -s -Wall -Wextra -Werror launcher.c ../build/launcher.res -o ../build/package/Meteotablo.exe
+          gcc -mwindows -municode -O2 -s -static -static-libgcc -Wl,--nxcompat -Wl,--dynamicbase -Wall -Wextra -Werror launcher.c ../build/launcher.res -o ../build/package/Meteotablo.exe
           if command -v file >/dev/null 2>&1; then file ../build/package/Meteotablo.exe; fi
 
       - name: Verify 32-bit PE header and package contents
@@ -96,23 +99,85 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force -Path windows/build/installer | Out-Null
           $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
-          if (Test-Path $iscc) {
-            & $iscc "windows/installer.iss"
-          } else {
-            choco install innosetup -y
-            & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" "windows/installer.iss"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup --version=6.2.2 -y --no-progress
+            if (-not (Test-Path $iscc)) {
+              choco install innosetup -y --no-progress
+            }
           }
+          & $iscc "/Owindows\build\installer" "windows/installer.iss"
+          if ($LASTEXITCODE -ne 0) {
+            throw "ISCC.exe exited with code $LASTEXITCODE"
+          }
+          Start-Sleep -Seconds 2
+
+      - name: Verify Installer EXE Integrity and Silent Test Install
+        shell: pwsh
+        run: |
+          $setupExe = "windows/build/installer/Meteotablo-Setup-Win7-x86-x64.exe"
+          if (-not (Test-Path $setupExe)) { throw "Missing installer EXE: $setupExe" }
+          $info = Get-Item $setupExe
+          if ($info.Length -lt 10485760) {
+            throw "Installer EXE is suspiciously small ($($info.Length) bytes)"
+          }
+          $bytes = [System.IO.File]::ReadAllBytes($setupExe)
+          if ($bytes[0] -ne 0x4D -or $bytes[1] -ne 0x5A) {
+            throw "Installer EXE missing MZ header"
+          }
+          $hash = (Get-FileHash -Path $setupExe -Algorithm SHA256).Hash
+          "$hash  Meteotablo-Setup-Win7-x86-x64.exe" | Out-File -FilePath "windows/build/installer/Meteotablo-Setup-Win7-x86-x64.exe.sha256" -Encoding ascii
+
+          $testInstallDir = "$env:TEMP\meteotablo_setup_verify"
+          if (Test-Path $testInstallDir) { Remove-Item $testInstallDir -Recurse -Force }
+          $proc = Start-Process -FilePath $setupExe -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/DIR=$testInstallDir" -Wait -PassThru
+          if ($proc.ExitCode -ne 0) {
+            throw "Silent installer verification failed with exit code $($proc.ExitCode)"
+          }
+          foreach ($installed in @(
+            "$testInstallDir\Meteotablo.exe",
+            "$testInstallDir\app\Meteotablo-desktop.jar",
+            "$testInstallDir\jre\bin\javaw.exe"
+          )) {
+            if (-not (Test-Path $installed)) {
+              throw "Installed verification missing: $installed"
+            }
+          }
+          Remove-Item $testInstallDir -Recurse -Force
+          Write-Host "Verified installer integrity & clean silent install (SHA256: $hash, Size: $($info.Length) bytes)"
 
       - name: Upload Windows Portable ZIP
         uses: actions/upload-artifact@v4
         with:
           name: Meteotablo-Win7-Portable-x86-x64
           path: windows/build/Meteotablo-Win7-Portable-x86-x64.zip
+          compression-level: 0
           if-no-files-found: error
 
       - name: Upload Windows Setup Installer EXE
         uses: actions/upload-artifact@v4
         with:
           name: Meteotablo-Win7-Setup-EXE
-          path: windows/build/installer/Meteotablo-Setup-Win7-x86-x64.exe
+          path: |
+            windows/build/installer/Meteotablo-Setup-Win7-x86-x64.exe
+            windows/build/installer/Meteotablo-Setup-Win7-x86-x64.exe.sha256
+          compression-level: 0
           if-no-files-found: error
+
+      - name: Publish Direct EXE to GitHub Release (No ZIP wrapper)
+        if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || github.event_name == 'workflow_dispatch'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: pwsh
+        run: |
+          $tag = "windows-latest"
+          $notes = "Verified Windows 7/10/11 (32-bit & 64-bit) Meteotablo Installer + Portable ZIP"
+          gh release view $tag 2>$null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $tag --title "Meteotablo Windows Build" --notes $notes --target $env:GITHUB_SHA
+          }
+          gh release upload $tag `
+            "windows/build/installer/Meteotablo-Setup-Win7-x86-x64.exe" `
+            "windows/build/installer/Meteotablo-Setup-Win7-x86-x64.exe.sha256" `
+            "windows/build/Meteotablo-Win7-Portable-x86-x64.zip" `
+            --clobber

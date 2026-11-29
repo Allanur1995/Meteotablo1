@@ -1,9 +1,11 @@
 package com.example.domain
 
+import com.example.model.CloudAltitudeUnit
 import com.example.model.DecodedTaf
 import com.example.model.PressureUnit
 import com.example.model.TafChangeType
 import com.example.model.TafForecastPeriod
+import com.example.model.VisibilityUnit
 import com.example.model.WeatherAlertConfig
 import com.example.model.WindSpeedUnit
 import java.util.Locale
@@ -60,7 +62,15 @@ object TafParser {
     windUnit: WindSpeedUnit = WindSpeedUnit.KT,
     alertConfig: WeatherAlertConfig = WeatherAlertConfig(),
     pressureUnit: PressureUnit = PressureUnit.INHG,
+    cloudAltitudeUnit: CloudAltitudeUnit? = null,
+    visibilityUnit: VisibilityUnit? = null,
   ): DecodedTaf {
+    val resolvedCloudUnit = cloudAltitudeUnit ?: if (pressureUnit == PressureUnit.HPA) {
+      CloudAltitudeUnit.METERS
+    } else {
+      CloudAltitudeUnit.FEET
+    }
+    val resolvedVisUnit = visibilityUnit ?: VisibilityUnit.METERS
     val clean = rawTafInput.trim().replace(Regex("\\s+"), " ").trimEnd('=')
     if (clean.isBlank() ||
       clean.contains("нет данных", ignoreCase = true) ||
@@ -116,7 +126,7 @@ object TafParser {
 
     val segments = splitForecastSegments(bodyTokens, validityWindow)
     val parsedPeriods = segments.map { seg ->
-      parseSegment(seg, windUnit, alertConfig, pressureUnit)
+      parseSegment(seg, windUnit, alertConfig, resolvedCloudUnit, resolvedVisUnit)
     }
 
     return DecodedTaf(
@@ -225,7 +235,8 @@ object TafParser {
     seg: RawSegment,
     windUnit: WindSpeedUnit,
     alertConfig: WeatherAlertConfig,
-    pressureUnit: PressureUnit,
+    cloudAltitudeUnit: CloudAltitudeUnit,
+    visibilityUnit: VisibilityUnit,
   ): TafForecastPeriod {
     val tokens = seg.tokens
     var hazardous = false
@@ -280,11 +291,11 @@ object TafParser {
     val visibilitySummary = when {
       isCavok -> {
         parsedVisMeters = 9999
-        "≥ 10 км (CAVOK)"
+        if (visibilityUnit == VisibilityUnit.METERS) "≥ 10 км (CAVOK)" else "≥ 6 SM (CAVOK)"
       }
       visMetersTok != null && visMetersTok >= 9999 -> {
         parsedVisMeters = 9999
-        "≥ 10 км (9999 м)"
+        if (visibilityUnit == VisibilityUnit.METERS) "≥ 10 км (9999 м)" else "≥ 6 SM (9999 м)"
       }
       visMetersTok != null -> {
         parsedVisMeters = visMetersTok
@@ -294,7 +305,8 @@ object TafParser {
         } else if (visMetersTok < 3000) {
           hazardous = true
         }
-        "$visMetersTok м"
+        val (visV, visU) = UnitConverter.formatVisibility(visMetersTok, false, visibilityUnit)
+        "$visV $visU"
       }
       visSmTok != null -> {
         val approxMeters = parseStatuteMilesToMeters(visSmTok)
@@ -303,12 +315,16 @@ object TafParser {
           visAlert = true
           hazardous = true
         }
-        visSmTok
+        if (visibilityUnit == VisibilityUnit.METERS && approxMeters != null) {
+          "$approxMeters м ($visSmTok)"
+        } else {
+          visSmTok
+        }
       }
       else -> "Без изменений"
     }
 
-    // Clouds (meters in Metric/HPA, feet in Imperial/INHG)
+    // Clouds (independent CloudAltitudeUnit: meters vs feet)
     val cloudTokens = tokens.mapNotNull { tok ->
       val m = cloudRegex.matchEntire(tok) ?: return@mapNotNull null
       val cover = m.groupValues[1]
@@ -320,7 +336,7 @@ object TafParser {
       }
       if (cb.isNotEmpty()) hazardous = true
       if (feet != null) {
-        val heightLabel = if (pressureUnit == PressureUnit.HPA) {
+        val heightLabel = if (cloudAltitudeUnit == CloudAltitudeUnit.METERS) {
           "${UnitConverter.feetToMeters(feet)} м"
         } else {
           "$feet ft"

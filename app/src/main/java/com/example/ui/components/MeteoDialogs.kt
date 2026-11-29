@@ -658,10 +658,6 @@ fun StationAndMetarDialog(
             fontSize = 10.sp,
           )
         } else {
-          val pkgOk = AuthorBrand.isExpectedBrand(
-            runtimeTitle = AuthorBrand.APP_TITLE,
-            runtimePackageId = context.packageName,
-          )
           Column(
             verticalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier
@@ -693,12 +689,6 @@ fun StationAndMetarDialog(
               text = "GitHub: ${AuthorBrand.AUTHOR_URL}",
               color = palette.textSecondary,
               fontSize = 12.sp,
-            )
-            Text(
-              text = "ID сборки: ${context.packageName}" + if (pkgOk) " (Оригинал)" else "",
-              color = palette.textMuted,
-              fontSize = 11.sp,
-              fontFamily = FontFamily.Monospace,
             )
             Text(
               text = AuthorBrand.OWNERSHIP_NOTICE,

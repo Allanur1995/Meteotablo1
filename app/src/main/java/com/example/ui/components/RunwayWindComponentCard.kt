@@ -847,6 +847,18 @@ fun InteractiveRunwayHeadingWindCard(
       aircraftLabel = aircraftLabel,
       onToggleUnit = onToggleUnit,
     )
+
+    WindRoseView(
+      windDirectionDeg = effectiveWind.directionDeg,
+      windSpeedKt = effectiveWind.speedKt,
+      runwayHeadingDeg = activeHeading,
+      gustSpeedKt = effectiveWind.gustKt,
+      isVariable = effectiveWind.isVariable,
+      isCalm = effectiveWind.isCalm,
+      windUnit = windUnit,
+      maxCrosswindKt = maxCrosswindKt,
+      onToggleUnit = onToggleUnit,
+    )
   }
 }
 

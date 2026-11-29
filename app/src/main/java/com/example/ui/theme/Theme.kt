@@ -24,10 +24,10 @@ private val MeteoDayColorScheme =
 
 private val MeteoNightColorScheme =
   darkColorScheme(
-    primary = Color(0xFF60A5FA),
-    onPrimary = Color(0xFF09121F),
-    secondary = Color(0xFFFF981A),
-    onSecondary = Color(0xFF1A0D00),
+    primary = Color(0xFFFF5252),
+    onPrimary = Color(0xFF1F0406),
+    secondary = Color(0xFFFF7A59),
+    onSecondary = Color(0xFF1A0505),
     background = NightMeteoPalette.bezelSurface,
     onBackground = NightMeteoPalette.textPrimary,
     surface = NightMeteoPalette.panelSurface,

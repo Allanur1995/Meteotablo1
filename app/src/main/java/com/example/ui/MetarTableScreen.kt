@@ -63,11 +63,13 @@ import androidx.compose.ui.unit.sp
 import com.example.domain.AviationWeatherParser
 import com.example.domain.UnitConverter
 import com.example.model.AirportStation
+import com.example.model.CloudAltitudeUnit
 import com.example.model.DecodedWeather
 import com.example.model.PressureUnit
 import com.example.model.QnhTrendSummary
 import com.example.model.RunwayCalculation
 import com.example.model.UnitSystem
+import com.example.model.VisibilityUnit
 import com.example.model.WeatherAlertConfig
 import com.example.model.WindSpeedUnit
 import com.example.model.WindTrendSummary
@@ -88,6 +90,8 @@ fun MetarTableScreen(
   favoriteIcaos: List<String>,
   isCurrentFavorite: Boolean,
   isFullscreen: Boolean,
+  cloudAltitudeUnit: CloudAltitudeUnit = CloudAltitudeUnit.METERS,
+  visibilityUnit: VisibilityUnit = VisibilityUnit.METERS,
   windTrend: WindTrendSummary? = null,
   activeRunway: RunwayCalculation? = null,
   reciprocalRunway: RunwayCalculation? = null,
@@ -98,6 +102,8 @@ fun MetarTableScreen(
   onEditRawMetar: () -> Unit,
   onToggleWindUnit: () -> Unit,
   onTogglePressureUnit: () -> Unit,
+  onToggleCloudAltitudeUnit: () -> Unit = {},
+  onToggleVisibilityUnit: () -> Unit = {},
   onSelectUnitSystem: (UnitSystem) -> Unit = {},
   onSelectRunwayPair: (Int) -> Unit = {},
   onToggleFavorite: () -> Unit,
@@ -145,9 +151,9 @@ fun MetarTableScreen(
         .verticalScroll(rememberScrollState()),
     ) {
       // Top Navigation & Actions Bar
-      Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
+      FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
         modifier = Modifier
           .fillMaxWidth()
           .background(palette.panelSurface)
@@ -156,7 +162,6 @@ fun MetarTableScreen(
       ) {
         Row(
           verticalAlignment = Alignment.CenterVertically,
-          modifier = Modifier.weight(1f),
         ) {
           IconButton(
             onClick = onBack,
@@ -179,16 +184,16 @@ fun MetarTableScreen(
               fontWeight = FontWeight.Bold,
             )
             Text(
-              text = "${station.name} (${station.city}, ${UnitConverter.formatElevation(station.elevationMeters, pressureUnit)})",
+              text = "${station.name} (${station.city}, ${UnitConverter.formatElevation(station.elevationMeters, cloudAltitudeUnit)})",
               color = palette.textSecondary,
               fontSize = 11.sp,
             )
           }
         }
 
-        Row(
-          verticalAlignment = Alignment.CenterVertically,
+        FlowRow(
           horizontalArrangement = Arrangement.spacedBy(6.dp),
+          verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
           Text(
             text = "METAR ${weather.observationTimeUtc}",
@@ -230,6 +235,44 @@ fun MetarTableScreen(
           ) {
             Text(
               text = pressureUnit.label,
+              color = palette.textPrimary,
+              fontSize = 12.sp,
+              fontWeight = FontWeight.SemiBold,
+            )
+          }
+
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            modifier = Modifier
+              .testTag("metar_table_cloud_toggle")
+              .clip(RoundedCornerShape(3.dp))
+              .background(palette.buttonBackground)
+              .border(1.dp, palette.border, RoundedCornerShape(3.dp))
+              .clickable(onClick = onToggleCloudAltitudeUnit)
+              .padding(horizontal = 10.dp, vertical = 8.dp),
+          ) {
+            Text(
+              text = "Обл:${cloudAltitudeUnit.label}",
+              color = palette.textPrimary,
+              fontSize = 12.sp,
+              fontWeight = FontWeight.SemiBold,
+            )
+          }
+
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            modifier = Modifier
+              .testTag("metar_table_visibility_toggle")
+              .clip(RoundedCornerShape(3.dp))
+              .background(palette.buttonBackground)
+              .border(1.dp, palette.border, RoundedCornerShape(3.dp))
+              .clickable(onClick = onToggleVisibilityUnit)
+              .padding(horizontal = 10.dp, vertical = 8.dp),
+          ) {
+            Text(
+              text = "Вид:${if (visibilityUnit == VisibilityUnit.METERS) "м" else "SM"}",
               color = palette.textPrimary,
               fontSize = 12.sp,
               fontWeight = FontWeight.SemiBold,
@@ -685,11 +728,15 @@ fun MetarTableScreen(
         weather = weather,
         windUnit = windUnit,
         pressureUnit = pressureUnit,
+        cloudAltitudeUnit = cloudAltitudeUnit,
+        visibilityUnit = visibilityUnit,
         initialTab = AviationTableTab.ALL,
         windTrend = windTrend,
         alertConfig = alertConfig,
         onToggleWindUnit = onToggleWindUnit,
         onTogglePressureUnit = onTogglePressureUnit,
+        onToggleCloudAltitudeUnit = onToggleCloudAltitudeUnit,
+        onToggleVisibilityUnit = onToggleVisibilityUnit,
         onSelectUnitSystem = onSelectUnitSystem,
         onOpenThresholdConfig = onOpenThresholdConfig,
       )

@@ -8,13 +8,14 @@ DefaultDirName={autopf}\Meteotablo
 DefaultGroupName=Meteotablo
 OutputDir=build\installer
 OutputBaseFilename=Meteotablo-Setup-Win7-x86-x64
-Compression=lzma2
-SolidCompression=yes
+Compression=lzma/normal
+SolidCompression=no
 MinVersion=6.1
-ArchitecturesAllowed=x86 x64compatible
 SetupIconFile=assets\meteotablo.ico
 UninstallDisplayIcon={app}\Meteotablo.exe
 PrivilegesRequired=lowest
+SetupLogging=yes
+UsePreviousAppDir=yes
 
 [Languages]
 Name: "russian"; MessagesFile: "compiler:Languages\Russian.isl"

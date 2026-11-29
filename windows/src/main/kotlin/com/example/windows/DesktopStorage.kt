@@ -256,6 +256,20 @@ class DesktopUnitPreferencesStorage(
     val pressureUnit = props.getProperty(KEY_PRESSURE_UNIT, null)?.let { name ->
       com.example.model.PressureUnit.entries.firstOrNull { it.name == name }
     } ?: com.example.model.PressureUnit.HPA
+    val cloudAltitudeUnit = props.getProperty(KEY_CLOUD_ALTITUDE_UNIT, null)?.let { name ->
+      com.example.model.CloudAltitudeUnit.entries.firstOrNull { it.name == name }
+    } ?: if (pressureUnit == com.example.model.PressureUnit.INHG) {
+      com.example.model.CloudAltitudeUnit.FEET
+    } else {
+      com.example.model.CloudAltitudeUnit.METERS
+    }
+    val visibilityUnit = props.getProperty(KEY_VISIBILITY_UNIT, null)?.let { name ->
+      com.example.model.VisibilityUnit.entries.firstOrNull { it.name == name }
+    } ?: if (pressureUnit == com.example.model.PressureUnit.INHG) {
+      com.example.model.VisibilityUnit.STATUTE_MILES
+    } else {
+      com.example.model.VisibilityUnit.METERS
+    }
     val autoRefreshEnabled = props.getProperty(KEY_AUTO_REFRESH_ENABLED, "true").toBooleanStrictOrNull() ?: true
     val intervalMin = com.example.data.AutoRefreshInterval.fromMinutes(
       props.getProperty(KEY_AUTO_REFRESH_MINUTES, com.example.data.AutoRefreshInterval.ONE_MIN.minutes.toString()).toIntOrNull()
@@ -268,6 +282,8 @@ class DesktopUnitPreferencesStorage(
       autoRefreshEnabled = autoRefreshEnabled,
       autoRefreshIntervalMinutes = intervalMin,
       isNightMode = isNightMode,
+      cloudAltitudeUnit = cloudAltitudeUnit,
+      visibilityUnit = visibilityUnit,
     )
   }
 
@@ -275,6 +291,8 @@ class DesktopUnitPreferencesStorage(
     val props = loadProps(configFile)
     props.setProperty(KEY_WIND_UNIT, preferences.windUnit.name)
     props.setProperty(KEY_PRESSURE_UNIT, preferences.pressureUnit.name)
+    props.setProperty(KEY_CLOUD_ALTITUDE_UNIT, preferences.cloudAltitudeUnit.name)
+    props.setProperty(KEY_VISIBILITY_UNIT, preferences.visibilityUnit.name)
     props.setProperty(KEY_AUTO_REFRESH_ENABLED, preferences.autoRefreshEnabled.toString())
     props.setProperty(
       KEY_AUTO_REFRESH_MINUTES,
@@ -287,6 +305,8 @@ class DesktopUnitPreferencesStorage(
   private companion object {
     const val KEY_WIND_UNIT = "pref_wind_unit"
     const val KEY_PRESSURE_UNIT = "pref_pressure_unit"
+    const val KEY_CLOUD_ALTITUDE_UNIT = "pref_cloud_altitude_unit"
+    const val KEY_VISIBILITY_UNIT = "pref_visibility_unit"
     const val KEY_AUTO_REFRESH_ENABLED = "pref_auto_refresh_enabled"
     const val KEY_AUTO_REFRESH_MINUTES = "pref_auto_refresh_minutes"
     const val KEY_NIGHT_MODE = "pref_night_mode"

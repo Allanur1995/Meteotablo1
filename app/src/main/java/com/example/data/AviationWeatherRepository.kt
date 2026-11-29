@@ -12,6 +12,7 @@ import kotlinx.coroutines.withContext
 class AviationWeatherRepository(
   private val publicNetworkManager: AviationWeatherNetworkManager = AviationWeatherNetworkManager(),
   private val customServerClient: CustomMeteoServerClient = CustomMeteoServerClient(),
+  val aviationWeatherGovRepository: AviationWeatherGovRepository = AviationWeatherGovRepository(),
 ) {
 
   data class FetchResult(
@@ -19,6 +20,12 @@ class AviationWeatherRepository(
     val resolvedStation: AirportStation,
     val logMessages: List<String>,
   )
+
+  suspend fun fetchFromAviationWeatherGov(
+    icao: String,
+    stationHint: AirportStation? = null,
+  ): Result<AviationWeatherGovRepository.MetarTafFetchResult> =
+    aviationWeatherGovRepository.fetchMetarAndTaf(icao = icao, stationHint = stationHint)
 
   fun createEmptyWeather(
     station: AirportStation,

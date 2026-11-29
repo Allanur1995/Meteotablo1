@@ -29,8 +29,10 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.Air
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.Compress
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Description
@@ -46,6 +48,7 @@ import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -77,10 +80,12 @@ import com.example.domain.UnitConverter
 import com.example.model.AircraftTypePreset
 import com.example.model.AirportStation
 import com.example.model.AuthorBrand
+import com.example.model.CloudAltitudeUnit
 import com.example.model.DecodedWeather
 import com.example.model.PressureUnit
 import com.example.model.RunwayCalculation
 import com.example.model.UnitSystem
+import com.example.model.VisibilityUnit
 import com.example.model.WeatherAlertConfig
 import com.example.model.WindSpeedUnit
 import com.example.ui.components.RunwayOrientationWindVisualizer
@@ -100,6 +105,8 @@ fun SettingsScreen(
   pressureUnit: PressureUnit,
   isNightMode: Boolean,
   isFullscreen: Boolean,
+  cloudAltitudeUnit: CloudAltitudeUnit = CloudAltitudeUnit.METERS,
+  visibilityUnit: VisibilityUnit = VisibilityUnit.METERS,
   alertConfig: WeatherAlertConfig = WeatherAlertConfig(),
   autoRefreshEnabled: Boolean = true,
   autoRefreshIntervalMinutes: Int = AutoRefreshInterval.ONE_MIN.minutes,
@@ -107,6 +114,8 @@ fun SettingsScreen(
   onSelectUnitSystem: (UnitSystem) -> Unit,
   onSelectWindUnit: (WindSpeedUnit) -> Unit,
   onSelectPressureUnit: (PressureUnit) -> Unit,
+  onSelectCloudAltitudeUnit: (CloudAltitudeUnit) -> Unit = {},
+  onSelectVisibilityUnit: (VisibilityUnit) -> Unit = {},
   onToggleNight: () -> Unit,
   onSetNightMode: (Boolean) -> Unit = { desired -> if (desired != isNightMode) onToggleNight() },
   onToggleFullscreen: () -> Unit,
@@ -121,14 +130,21 @@ fun SettingsScreen(
   onOpenDecoder: () -> Unit = {},
   onOpenPressureUtility: () -> Unit = {},
   onOpenManageRunways: () -> Unit = {},
+  onOpenAbbreviations: () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   BackHandler(onBack = onBack)
 
   val palette = LocalMeteoPalette.current
   val context = LocalContext.current
-  val activeSystem = UnitConverter.resolveUnitSystem(windUnit, pressureUnit)
-  val activeBadge = activeSystem?.shortTag ?: "CUSTOM · ${windUnit.label} / ${pressureUnit.label}"
+  val activeSystem = UnitConverter.resolveUnitSystem(
+    windUnit = windUnit,
+    pressureUnit = pressureUnit,
+    cloudAltitudeUnit = cloudAltitudeUnit,
+    visibilityUnit = visibilityUnit,
+  )
+  val activeBadge = activeSystem?.shortTag
+    ?: "${cloudAltitudeUnit.label} · ${visibilityUnit.label} · ${windUnit.label} · ${pressureUnit.label}"
 
   val safeModifier = if (isFullscreen) {
     Modifier
@@ -151,6 +167,26 @@ fun SettingsScreen(
     unit = pressureUnit,
   )
   val previewPressureText = "$qnhValue $qnhUnitLabel"
+  val (previewCeilVal, previewCeilUnit) = UnitConverter.formatCeilingValueAndUnit(
+    ceilingMeters = weather.ceilingMeters,
+    ceilingFeet = weather.ceilingFeet,
+    isCavok = weather.isCavok,
+    cloudAltitudeUnit = cloudAltitudeUnit,
+  )
+  val previewCloudsText = when {
+    weather.clouds.isNotEmpty() -> {
+      val first = weather.clouds.first()
+      "${first.cover} ${UnitConverter.formatCloudLayerHeight(first.baseMeters, first.baseFeet, cloudAltitudeUnit)}"
+    }
+    weather.isCavok -> "CAVOK (${cloudAltitudeUnit.label})"
+    else -> "ВНГО $previewCeilVal $previewCeilUnit"
+  }
+  val (previewVisVal, previewVisUnit) = UnitConverter.formatVisibility(
+    visibilityMeters = weather.visibilityMeters,
+    isCavok = weather.isCavok,
+    visibilityUnit = visibilityUnit,
+  )
+  val previewVisText = "$previewVisVal $previewVisUnit"
   val crosswindConverted = UnitConverter.convertWindFromKnots(
     abs(primaryRunwayCalc.crosswindKt),
     windUnit,
@@ -279,9 +315,9 @@ fun SettingsScreen(
               )
               Text(
                 text = when (activeSystem) {
-                  UnitSystem.METRIC -> "Активна метрическая система (hPa, м, м/с)"
-                  UnitSystem.IMPERIAL -> "Активна имперская система (inHg, ft, knots)"
-                  null -> "Пользовательская комбинация (${windUnit.label}, ${pressureUnit.label})"
+                  UnitSystem.METRIC -> "Активна метрическая система (м, hPa, м/с)"
+                  UnitSystem.IMPERIAL -> "Активна имперская система (ft, SM, inHg, knots)"
+                  null -> "Индивидуально: обл. ${cloudAltitudeUnit.label} · вид. ${visibilityUnit.label} · ветер ${windUnit.label} · давл. ${pressureUnit.label}"
                 },
                 color = palette.textSecondary,
                 fontSize = 11.5.sp,
@@ -453,6 +489,81 @@ fun SettingsScreen(
             )
           }
         }
+
+        Row(
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          Column(
+            modifier = Modifier
+              .weight(1f)
+              .background(palette.fieldBackground, RoundedCornerShape(4.dp))
+              .border(1.dp, palette.borderStrong, RoundedCornerShape(4.dp))
+              .padding(10.dp),
+          ) {
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+              Icon(
+                imageVector = Icons.Filled.Cloud,
+                contentDescription = null,
+                tint = palette.metarAmber,
+                modifier = Modifier.size(16.dp),
+              )
+              Text(
+                text = "Облачность / ВНГО",
+                color = palette.textSecondary,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+              )
+            }
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+              text = previewCloudsText,
+              color = palette.textPrimary,
+              fontSize = 14.5.sp,
+              fontWeight = FontWeight.Bold,
+              fontFamily = FontFamily.Monospace,
+              modifier = Modifier.testTag("settings_preview_clouds"),
+            )
+          }
+
+          Column(
+            modifier = Modifier
+              .weight(1f)
+              .background(palette.fieldBackground, RoundedCornerShape(4.dp))
+              .border(1.dp, palette.borderStrong, RoundedCornerShape(4.dp))
+              .padding(10.dp),
+          ) {
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+              Icon(
+                imageVector = Icons.Filled.Visibility,
+                contentDescription = null,
+                tint = palette.metarAmber,
+                modifier = Modifier.size(16.dp),
+              )
+              Text(
+                text = "Видимость MOR",
+                color = palette.textSecondary,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+              )
+            }
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+              text = previewVisText,
+              color = palette.textPrimary,
+              fontSize = 14.5.sp,
+              fontWeight = FontWeight.Bold,
+              fontFamily = FontFamily.Monospace,
+              modifier = Modifier.testTag("settings_preview_visibility"),
+            )
+          }
+        }
         Text(
           text = previewRunwayText,
           color = palette.textSecondary,
@@ -462,7 +573,7 @@ fun SettingsScreen(
         )
       }
 
-      // Section 3: Fine-Grained Unit Overrides
+      // Section 3: Fine-Grained Independent Unit Overrides (4 independent controls)
       Column(
         verticalArrangement = Arrangement.spacedBy(8.dp),
         modifier = Modifier
@@ -472,14 +583,89 @@ fun SettingsScreen(
           .padding(12.dp),
       ) {
         Text(
-          text = "Тонкая настройка отдельных параметров",
+          text = "Раздельная настройка единиц (4 параметра)",
           color = palette.textPrimary,
           fontSize = 13.5.sp,
           fontWeight = FontWeight.Bold,
         )
 
+        // 1. Clouds / Ceiling Altitude
         Text(
-          text = "Единица скорости ветра:",
+          text = "1. Облачность и ВНГО (высота нижней границы):",
+          color = palette.textSecondary,
+          fontSize = 12.sp,
+        )
+        Row(
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          CloudAltitudeUnit.entries.forEach { unit ->
+            val selected = unit == cloudAltitudeUnit
+            val label = if (unit == CloudAltitudeUnit.METERS) "м (метры)" else "ft (футы)"
+            Box(
+              contentAlignment = Alignment.Center,
+              modifier = Modifier
+                .weight(1f)
+                .heightIn(min = 48.dp)
+                .testTag("settings_cloud_unit_${unit.name}")
+                .clip(RoundedCornerShape(4.dp))
+                .background(if (selected) palette.buttonActiveBackground else palette.secondaryFieldBackground)
+                .border(1.dp, if (selected) palette.borderStrong else palette.border, RoundedCornerShape(4.dp))
+                .clickable { onSelectCloudAltitudeUnit(unit) }
+                .padding(horizontal = 8.dp, vertical = 10.dp),
+            ) {
+              Text(
+                text = label,
+                color = if (selected) palette.metarAmber else palette.textPrimary,
+                fontSize = 12.5.sp,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                textAlign = TextAlign.Center,
+              )
+            }
+          }
+        }
+
+        // 2. Visibility / RVR
+        Spacer(modifier = Modifier.height(2.dp))
+        Text(
+          text = "2. Видимость (MOR) и видимость на ВПП (RVR):",
+          color = palette.textSecondary,
+          fontSize = 12.sp,
+        )
+        Row(
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          VisibilityUnit.entries.forEach { unit ->
+            val selected = unit == visibilityUnit
+            val label = if (unit == VisibilityUnit.METERS) "м / км (метры)" else "SM / ft (мили и футы)"
+            Box(
+              contentAlignment = Alignment.Center,
+              modifier = Modifier
+                .weight(1f)
+                .heightIn(min = 48.dp)
+                .testTag("settings_visibility_unit_${unit.name}")
+                .clip(RoundedCornerShape(4.dp))
+                .background(if (selected) palette.buttonActiveBackground else palette.secondaryFieldBackground)
+                .border(1.dp, if (selected) palette.borderStrong else palette.border, RoundedCornerShape(4.dp))
+                .clickable { onSelectVisibilityUnit(unit) }
+                .padding(horizontal = 8.dp, vertical = 10.dp),
+            ) {
+              Text(
+                text = label,
+                color = if (selected) palette.metarAmber else palette.textPrimary,
+                fontSize = 12.5.sp,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                textAlign = TextAlign.Center,
+              )
+            }
+          }
+        }
+
+        // 3. Wind Speed
+        Spacer(modifier = Modifier.height(2.dp))
+        Text(
+          text = "3. Скорость ветра:",
           color = palette.textSecondary,
           fontSize = 12.sp,
         )
@@ -517,9 +703,10 @@ fun SettingsScreen(
           }
         }
 
+        // 4. Pressure QNH / QFE
         Spacer(modifier = Modifier.height(2.dp))
         Text(
-          text = "Единица атмосферного давления (QNH / QFE):",
+          text = "4. Атмосферное давление (QNH / QFE):",
           color = palette.textSecondary,
           fontSize = 12.sp,
         )
@@ -954,9 +1141,9 @@ fun SettingsScreen(
               )
               Text(
                 text = if (isNightMode) {
-                  "Активен ночной кокпит (Dark Cockpit · низкая яркость)"
+                  "Активен ночной кокпит (Night Red · приглушённый красный)"
                 } else {
-                  "Активен дневной кокпит (Light Cockpit · высокий контраст)"
+                  "Активен дневной кокпит (Day · высокий контраст)"
                 },
                 color = palette.textSecondary,
                 fontSize = 11.5.sp,
@@ -977,8 +1164,8 @@ fun SettingsScreen(
           modifier = Modifier.fillMaxWidth(),
         ) {
           CockpitThemeOptionCard(
-            title = "Дневной (Light)",
-            subtitle = "Светлая панель",
+            title = "Дневной (Day)",
+            subtitle = "Высокий контраст",
             bgSwatch = Color(0xFFF3F5F8),
             accentSwatch = Color(0xFFC85A00),
             textSwatch = Color(0xFF0D1117),
@@ -988,11 +1175,11 @@ fun SettingsScreen(
             modifier = Modifier.weight(1f),
           )
           CockpitThemeOptionCard(
-            title = "Ночной (Dark)",
-            subtitle = "Тёмный кокпит",
-            bgSwatch = Color(0xFF111A27),
-            accentSwatch = Color(0xFFFF981A),
-            textSwatch = Color(0xFFEBF2FA),
+            title = "Ночной (Night)",
+            subtitle = "Красный кокпит",
+            bgSwatch = Color(0xFF120709),
+            accentSwatch = Color(0xFFFF5252),
+            textSwatch = Color(0xFFF0C4C4),
             selected = isNightMode,
             testTag = "settings_theme_dark",
             onClick = { onSetNightMode(true) },
@@ -1217,9 +1404,25 @@ fun SettingsScreen(
           Spacer(modifier = Modifier.size(6.dp))
           Text("ВПП аэродрома (${station.icao} · ${station.runways.size})", fontSize = 12.sp)
         }
+
+        OutlinedButton(
+          onClick = onOpenAbbreviations,
+          modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .testTag("settings_abbreviations_button"),
+        ) {
+          Icon(
+            imageVector = Icons.AutoMirrored.Filled.MenuBook,
+            contentDescription = null,
+            modifier = Modifier.size(16.dp),
+          )
+          Spacer(modifier = Modifier.size(6.dp))
+          Text("Справочник сокращений METAR / TAF (явления и коды)", fontSize = 12.sp)
+        }
       }
 
-      // Section 5: Discreet App Owner & Crashlytics Diagnostics Card
+      // Section 5: Discreet App Info & Crashlytics Diagnostics Card
       val diag = remember(windUnit, pressureUnit) { CrashReporter.getDiagnosticsSnapshot(context) }
       Column(
         verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -1235,12 +1438,6 @@ fun SettingsScreen(
           color = palette.textSecondary,
           fontSize = 11.5.sp,
           fontWeight = FontWeight.SemiBold,
-        )
-        Text(
-          text = "ID пакета: ${context.packageName}",
-          color = palette.textMuted,
-          fontSize = 10.5.sp,
-          fontFamily = FontFamily.Monospace,
         )
         Text(
           text = if (diag.isCrashlyticsActive) {

@@ -45,8 +45,10 @@ import com.example.data.ServerConfig
 import com.example.domain.UnitConverter
 import com.example.domain.WeatherExportPayload
 import com.example.domain.WeatherReportFormatter
+import com.example.model.CloudAltitudeUnit
 import com.example.model.PressureUnit
 import com.example.model.UnitSystem
+import com.example.model.VisibilityUnit
 import com.example.model.WeatherAlertConfig
 import com.example.model.WeatherAlertSeverity
 import com.example.model.WindSpeedUnit
@@ -96,6 +98,10 @@ fun MeteoTabloScreen(
     onSelectWindUnit = viewModel::setWindUnit,
     onTogglePressureUnit = viewModel::togglePressureUnit,
     onSelectPressureUnit = viewModel::setPressureUnit,
+    onToggleCloudAltitudeUnit = viewModel::toggleCloudAltitudeUnit,
+    onSelectCloudAltitudeUnit = viewModel::setCloudAltitudeUnit,
+    onToggleVisibilityUnit = viewModel::toggleVisibilityUnit,
+    onSelectVisibilityUnit = viewModel::setVisibilityUnit,
     onSelectUnitSystem = viewModel::applyUnitSystem,
     onToggleAutoRefresh = viewModel::setAutoRefreshEnabled,
     onSelectAutoRefreshInterval = viewModel::setAutoRefreshInterval,
@@ -147,6 +153,10 @@ fun MeteoTabloContent(
   onSelectWindUnit: (WindSpeedUnit) -> Unit,
   onTogglePressureUnit: () -> Unit,
   onSelectPressureUnit: (PressureUnit) -> Unit,
+  onToggleCloudAltitudeUnit: () -> Unit = {},
+  onSelectCloudAltitudeUnit: (CloudAltitudeUnit) -> Unit = {},
+  onToggleVisibilityUnit: () -> Unit = {},
+  onSelectVisibilityUnit: (VisibilityUnit) -> Unit = {},
   onSelectUnitSystem: (UnitSystem) -> Unit = {},
   onToggleAutoRefresh: (Boolean) -> Unit = {},
   onSelectAutoRefreshInterval: (Int) -> Unit = {},
@@ -203,6 +213,7 @@ fun MeteoTabloContent(
   var showCrosswindCalculator by remember { mutableStateOf(false) }
   var showRunwayManagerDialog by remember { mutableStateOf(false) }
   var showSigmetDialog by remember { mutableStateOf(false) }
+  var showAbbreviationsScreen by remember { mutableStateOf(false) }
 
   fun launchWeatherShareSheet() {
     val payload = WeatherExportPayload(
@@ -229,7 +240,13 @@ fun MeteoTabloContent(
     }
   }
 
-  if (showDecoderScreen) {
+  if (showAbbreviationsScreen) {
+    WeatherAbbreviationsScreen(
+      isFullscreen = uiState.isFullscreen,
+      onBack = { showAbbreviationsScreen = false },
+      modifier = modifier,
+    )
+  } else if (showDecoderScreen) {
     MetarTafDecoderScreen(
       station = uiState.station,
       weather = uiState.weather,
@@ -258,11 +275,15 @@ fun MeteoTabloContent(
       alertConfig = uiState.alertConfig,
       isFullscreen = uiState.isFullscreen,
       isLoading = uiState.isLoadingHistory,
+      cloudAltitudeUnit = uiState.cloudAltitudeUnit,
+      visibilityUnit = uiState.visibilityUnit,
       statusMessage = uiState.historyStatusMessage,
       onBack = { showHistory24h = false },
       onRefresh24h = { onLoad24hHistory(true) },
       onToggleWindUnit = onToggleWindUnit,
       onTogglePressureUnit = onTogglePressureUnit,
+      onToggleCloudAltitudeUnit = onToggleCloudAltitudeUnit,
+      onToggleVisibilityUnit = onToggleVisibilityUnit,
       onSelectUnitSystem = onSelectUnitSystem,
       onOpenThresholdConfig = { showThresholdConfig = true },
       onOpenExportDialog = { showExportDialog = true },
@@ -275,6 +296,8 @@ fun MeteoTabloContent(
       primaryRunwayCalc = uiState.primaryRunwayCalc,
       windUnit = uiState.windUnit,
       pressureUnit = uiState.pressureUnit,
+      cloudAltitudeUnit = uiState.cloudAltitudeUnit,
+      visibilityUnit = uiState.visibilityUnit,
       isNightMode = uiState.isNightMode,
       isFullscreen = uiState.isFullscreen,
       alertConfig = uiState.alertConfig,
@@ -284,6 +307,8 @@ fun MeteoTabloContent(
       onSelectUnitSystem = onSelectUnitSystem,
       onSelectWindUnit = onSelectWindUnit,
       onSelectPressureUnit = onSelectPressureUnit,
+      onSelectCloudAltitudeUnit = onSelectCloudAltitudeUnit,
+      onSelectVisibilityUnit = onSelectVisibilityUnit,
       onToggleNight = onToggleNight,
       onSetNightMode = onSetNightMode,
       onToggleFullscreen = onToggleFullscreen,
@@ -302,6 +327,7 @@ fun MeteoTabloContent(
       },
       onOpenExportDialog = { showExportDialog = true },
       onOpenDecoder = { showDecoderScreen = true },
+      onOpenAbbreviations = { showAbbreviationsScreen = true },
       onOpenPressureUtility = { showPressureUtility = true },
       onOpenManageRunways = { showRunwayManagerDialog = true },
       modifier = modifier,
@@ -356,6 +382,8 @@ fun MeteoTabloContent(
       favoriteIcaos = uiState.favoriteIcaos,
       isCurrentFavorite = uiState.isCurrentStationFavorite,
       isFullscreen = uiState.isFullscreen,
+      cloudAltitudeUnit = uiState.cloudAltitudeUnit,
+      visibilityUnit = uiState.visibilityUnit,
       windTrend = uiState.windTrend,
       activeRunway = uiState.primaryRunwayCalc,
       reciprocalRunway = uiState.reciprocalRunwayCalc,
@@ -366,6 +394,8 @@ fun MeteoTabloContent(
       onEditRawMetar = { showStationDialog = true },
       onToggleWindUnit = onToggleWindUnit,
       onTogglePressureUnit = onTogglePressureUnit,
+      onToggleCloudAltitudeUnit = onToggleCloudAltitudeUnit,
+      onToggleVisibilityUnit = onToggleVisibilityUnit,
       onSelectUnitSystem = onSelectUnitSystem,
       onSelectRunwayPair = onSelectRunwayPair,
       onToggleFavorite = { onToggleFavorite(uiState.station.icao) },
@@ -527,6 +557,8 @@ fun MeteoTabloContent(
           pressureUnit = uiState.pressureUnit,
           isFavorite = uiState.isCurrentStationFavorite,
           serverConfig = uiState.serverConfig,
+          cloudAltitudeUnit = uiState.cloudAltitudeUnit,
+          visibilityUnit = uiState.visibilityUnit,
           autoRefreshEnabled = uiState.autoRefreshEnabled,
           autoRefreshIntervalMinutes = uiState.autoRefreshIntervalMinutes,
           savedPresets = uiState.savedPresets,
@@ -543,6 +575,8 @@ fun MeteoTabloContent(
           onToggleFullscreen = onToggleFullscreen,
           onToggleWindUnit = onToggleWindUnit,
           onTogglePressureUnit = onTogglePressureUnit,
+          onToggleCloudAltitudeUnit = onToggleCloudAltitudeUnit,
+          onToggleVisibilityUnit = onToggleVisibilityUnit,
           onToggleFavorite = { onToggleFavorite(uiState.station.icao) },
           onSelectStation = onSelectStation,
           onSelectSourceMode = onSelectSourceMode,
@@ -559,6 +593,7 @@ fun MeteoTabloContent(
             showStationDialog = true
           },
           onOpenSettings = { showSettings = true },
+          onOpenAbbreviations = { showAbbreviationsScreen = true },
           onOpenMap = {
             showMapScreen = true
             onRefreshMapWeather()
@@ -779,6 +814,8 @@ fun MeteoTabloContent(
                 onOpenStationDialog = { showStationDialog = true },
                 onToggleUnit = onToggleWindUnit,
                 onTogglePressureUnit = onTogglePressureUnit,
+                visibilityUnit = uiState.visibilityUnit,
+                onToggleVisibilityUnit = onToggleVisibilityUnit,
                 onOpenManageRunways = { showRunwayManagerDialog = true },
                 maxCrosswindKt = activeCrosswindLimitKt,
                 compactMode = isCompactHeight,
@@ -791,6 +828,10 @@ fun MeteoTabloContent(
                 localClock = uiState.liveLocalClock,
                 pressureUnit = uiState.pressureUnit,
                 onTogglePressureUnit = onTogglePressureUnit,
+                cloudAltitudeUnit = uiState.cloudAltitudeUnit,
+                visibilityUnit = uiState.visibilityUnit,
+                onToggleCloudAltitudeUnit = onToggleCloudAltitudeUnit,
+                onToggleVisibilityUnit = onToggleVisibilityUnit,
                 station = uiState.station,
                 windTrend = uiState.windTrend,
                 windUnit = uiState.windUnit,
@@ -811,6 +852,8 @@ fun MeteoTabloContent(
                 onOpenStationDialog = { showStationDialog = true },
                 onToggleUnit = onToggleWindUnit,
                 onTogglePressureUnit = onTogglePressureUnit,
+                visibilityUnit = uiState.visibilityUnit,
+                onToggleVisibilityUnit = onToggleVisibilityUnit,
                 onOpenManageRunways = { showRunwayManagerDialog = true },
                 maxCrosswindKt = activeCrosswindLimitKt,
                 compactMode = isCompactHeight,
@@ -833,6 +876,8 @@ fun MeteoTabloContent(
               onOpenStationDialog = { showStationDialog = true },
               onToggleUnit = onToggleWindUnit,
               onTogglePressureUnit = onTogglePressureUnit,
+              visibilityUnit = uiState.visibilityUnit,
+              onToggleVisibilityUnit = onToggleVisibilityUnit,
               onOpenManageRunways = { showRunwayManagerDialog = true },
               maxCrosswindKt = activeCrosswindLimitKt,
               metarFetchSeq = uiState.metarFetchSeq,
@@ -851,6 +896,8 @@ fun MeteoTabloContent(
               onOpenStationDialog = { showStationDialog = true },
               onToggleUnit = onToggleWindUnit,
               onTogglePressureUnit = onTogglePressureUnit,
+              visibilityUnit = uiState.visibilityUnit,
+              onToggleVisibilityUnit = onToggleVisibilityUnit,
               onOpenManageRunways = { showRunwayManagerDialog = true },
               maxCrosswindKt = activeCrosswindLimitKt,
               metarFetchSeq = uiState.metarFetchSeq,
@@ -861,6 +908,10 @@ fun MeteoTabloContent(
               localClock = uiState.liveLocalClock,
               pressureUnit = uiState.pressureUnit,
               onTogglePressureUnit = onTogglePressureUnit,
+              cloudAltitudeUnit = uiState.cloudAltitudeUnit,
+              visibilityUnit = uiState.visibilityUnit,
+              onToggleCloudAltitudeUnit = onToggleCloudAltitudeUnit,
+              onToggleVisibilityUnit = onToggleVisibilityUnit,
               station = uiState.station,
               windTrend = uiState.windTrend,
               windUnit = uiState.windUnit,

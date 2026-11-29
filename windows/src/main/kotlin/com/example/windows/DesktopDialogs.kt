@@ -5,9 +5,11 @@ import com.example.data.AirportRunwaysSerializer
 import com.example.data.AutoRefreshInterval
 import com.example.data.DataSourceMode
 import com.example.data.ServerConfig
+import com.example.domain.AviationWeatherGlossary
 import com.example.domain.AviationWeatherParser
 import com.example.domain.DecodedTokenSeverity
 import com.example.domain.DispatcherBriefingHelper
+import com.example.domain.GlossaryCategory
 import com.example.domain.MetarTafDecoder
 import com.example.domain.UnitConverter
 import com.example.domain.WeatherExportPayload
@@ -15,9 +17,11 @@ import com.example.domain.WeatherReportFormatter
 import com.example.model.AircraftTypePreset
 import com.example.model.AirportStation
 import com.example.model.AuthorBrand
+import com.example.model.CloudAltitudeUnit
 import com.example.model.DecodedWeather
 import com.example.model.PressureUnit
 import com.example.model.UnitSystem
+import com.example.model.VisibilityUnit
 import com.example.model.WindData
 import com.example.model.WindSpeedUnit
 import java.awt.BorderLayout
@@ -434,7 +438,6 @@ object DesktopDialogs {
         appendLine("Email: ${AuthorBrand.AUTHOR_EMAIL}")
         appendLine("GitHub: ${AuthorBrand.AUTHOR_URL}")
         appendLine("Копирайт: ${AuthorBrand.COPYRIGHT_LINE}")
-        appendLine("Идентификатор: ${AuthorBrand.ANDROID_PACKAGE_ID}")
         appendLine()
         append(AuthorBrand.OWNERSHIP_NOTICE)
       },
@@ -490,6 +493,8 @@ object DesktopDialogs {
     val titleLabel = JLabel().apply { font = Font("Segoe UI", Font.BOLD, 15) }
     val windToggleBtn = JButton().apply { addActionListener { controller.toggleWindUnit() } }
     val pressureToggleBtn = JButton().apply { addActionListener { controller.togglePressureUnit() } }
+    val cloudToggleBtn = JButton().apply { addActionListener { controller.toggleCloudAltitudeUnit() } }
+    val visToggleBtn = JButton().apply { addActionListener { controller.toggleVisibilityUnit() } }
     val decoderBtn = JButton("Декодер").apply {
       addActionListener { showDecoderDialog(owner, controller) }
     }
@@ -514,6 +519,8 @@ object DesktopDialogs {
       JPanel(FlowLayout(FlowLayout.RIGHT, 4, 0)).apply {
         add(windToggleBtn)
         add(pressureToggleBtn)
+        add(cloudToggleBtn)
+        add(visToggleBtn)
         add(decoderBtn)
         add(thresholdsBtn)
         add(copyBtn)
@@ -599,6 +606,8 @@ object DesktopDialogs {
       titleLabel.text = "Таблица METAR · ${st.station.icao} (${st.station.name})"
       windToggleBtn.text = "Ветер: ${st.windUnit.label}"
       pressureToggleBtn.text = "Давление: ${st.pressureUnit.label}"
+      cloudToggleBtn.text = "Облака: ${st.cloudAltitudeUnit.label}"
+      visToggleBtn.text = "Вид.: ${if (st.visibilityUnit == VisibilityUnit.METERS) "м" else "SM"}"
 
       val w = st.weather
       val windPeakKt = maxOf(w.wind.speedKt, w.wind.gustKt ?: w.wind.speedKt)
@@ -635,7 +644,14 @@ object DesktopDialogs {
 
       windRosePanel.updateData(st.weather.wind, st.windUnit, pal, st.metarFetchSeq)
       tableModel.rowCount = 0
-      buildTableRows(st.station, st.weather, st.windUnit, st.pressureUnit).forEach { row ->
+      buildTableRows(
+        st.station,
+        st.weather,
+        st.windUnit,
+        st.pressureUnit,
+        st.cloudAltitudeUnit,
+        st.visibilityUnit,
+      ).forEach { row ->
         tableModel.addRow(row)
       }
       table.repaint()
@@ -1897,7 +1913,7 @@ object DesktopDialogs {
       val gustText = summary.gustSpreadKt?.let { "+$it kt" } ?: "нет"
       val limitDisp = UnitConverter.convertWindFromKnots(st.alertConfig.maxCrosswindKt.toDouble(), st.windUnit)
       briefingArea.text = buildString {
-        appendLine("Станция: ${st.station.icao} (${st.station.name}) · Превышение: ${UnitConverter.formatElevation(st.station.elevationMeters, st.pressureUnit)}")
+        appendLine("Станция: ${st.station.icao} (${st.station.name}) · Превышение: ${UnitConverter.formatElevation(st.station.elevationMeters, st.cloudAltitudeUnit)}")
         appendLine("Категория полётов: ${summary.flightCategory.code} · Возраст METAR: $ageText")
         appendLine("Рекомендуемая ВПП: $bestText")
         appendLine(String.format(Locale.US, "ВС / Лимит бок. ветра: %s (≤ %.0f %s)", st.alertConfig.resolvedAircraftName(), limitDisp, st.windUnit.label))
@@ -1985,11 +2001,150 @@ object DesktopDialogs {
     dialog.isVisible = true
   }
 
+  fun showAbbreviationsDialog(
+    owner: Frame,
+    controller: DesktopController,
+  ) {
+    val st = controller.state
+    val pal = st.palette
+    val dialog = JDialog(owner, "Справочник сокращений METAR / TAF · Авиационная метеорология", false)
+    dialog.defaultCloseOperation = JDialog.DISPOSE_ON_CLOSE
+    dialog.setSize(900, 620)
+    dialog.setLocationRelativeTo(owner)
+
+    val searchField = JTextField(24)
+    val categoryCombo = JComboBox(GlossaryCategory.entries.map { it.title }.toTypedArray())
+    val countLabel = JLabel().apply { font = Font("Consolas", Font.BOLD, 12) }
+
+    val tableModel = object : DefaultTableModel(
+      arrayOf("Код", "Категория", "Термин", "Пояснение и пример"),
+      0,
+    ) {
+      override fun isCellEditable(row: Int, column: Int): Boolean = false
+    }
+    var currentRows = emptyList<com.example.domain.WeatherAbbreviationEntry>()
+
+    val table = JTable(tableModel).apply {
+      rowHeight = 44
+      font = Font("Segoe UI", Font.PLAIN, 12)
+      tableHeader.font = Font("Segoe UI", Font.BOLD, 12)
+      columnModel.getColumn(0).preferredWidth = 85
+      columnModel.getColumn(1).preferredWidth = 135
+      columnModel.getColumn(2).preferredWidth = 175
+      columnModel.getColumn(3).preferredWidth = 460
+      setDefaultRenderer(
+        Any::class.java,
+        object : DefaultTableCellRenderer() {
+          override fun getTableCellRendererComponent(
+            t: JTable,
+            value: Any?,
+            isSelected: Boolean,
+            hasFocus: Boolean,
+            row: Int,
+            column: Int,
+          ): Component {
+            val comp = super.getTableCellRendererComponent(t, value, isSelected, hasFocus, row, column)
+            val curPal = controller.state.palette
+            val entry = currentRows.getOrNull(row)
+            if (!isSelected) {
+              background = if (entry?.isHazardous == true) Color(217, 119, 6, 36) else curPal.fieldBackground
+              foreground = when {
+                column == 0 && entry?.isHazardous == true -> curPal.tailwindNegative
+                column == 0 -> curPal.metarAmber
+                else -> curPal.textPrimary
+              }
+            }
+            if (column == 0) {
+              font = Font("Consolas", Font.BOLD, 13)
+            } else {
+              font = Font("Segoe UI", Font.PLAIN, 12)
+            }
+            return comp
+          }
+        },
+      )
+    }
+
+    fun reloadGlossary() {
+      val cat = GlossaryCategory.entries.getOrElse(categoryCombo.selectedIndex) { GlossaryCategory.ALL }
+      currentRows = AviationWeatherGlossary.filter(searchField.text, cat)
+      countLabel.text = "Найдено: ${currentRows.size}"
+      tableModel.rowCount = 0
+      currentRows.forEach { item ->
+        val hazardTag = if (item.isHazardous) " [ОПАСНО]" else ""
+        val details = buildString {
+          append(item.descriptionRu)
+          if (item.example.isNotBlank()) {
+            append(" | Пример: ${item.example}")
+          }
+        }
+        tableModel.addRow(
+          arrayOf(
+            item.code,
+            item.category.title + hazardTag,
+            item.titleRu,
+            details,
+          ),
+        )
+      }
+      table.repaint()
+    }
+
+    searchField.document.addDocumentListener(object : DocumentListener {
+      override fun insertUpdate(e: DocumentEvent?) = reloadGlossary()
+      override fun removeUpdate(e: DocumentEvent?) = reloadGlossary()
+      override fun changedUpdate(e: DocumentEvent?) = reloadGlossary()
+    })
+    categoryCombo.addActionListener { reloadGlossary() }
+
+    val topFilterBar = JPanel(FlowLayout(FlowLayout.LEFT, 8, 6)).apply {
+      add(JLabel("Поиск (код / явление):"))
+      add(searchField)
+      add(JLabel("Раздел:"))
+      add(categoryCombo)
+      add(countLabel)
+    }
+
+    reloadGlossary()
+
+    val listener: (DesktopUiState) -> Unit = { nextState ->
+      DesktopThemeHelper.applyThemeTree(dialog.contentPane, nextState.palette)
+      table.repaint()
+    }
+    controller.addListener(listener)
+    dialog.addWindowListener(object : WindowAdapter() {
+      override fun windowClosed(e: WindowEvent?) {
+        controller.removeListener(listener)
+      }
+    })
+
+    dialog.contentPane.layout = BorderLayout(8, 8)
+    dialog.contentPane.add(topFilterBar, BorderLayout.NORTH)
+    dialog.contentPane.add(JScrollPane(table), BorderLayout.CENTER)
+    dialog.contentPane.add(
+      JPanel(FlowLayout(FlowLayout.RIGHT)).apply {
+        add(JButton("Сбросить фильтр").apply {
+          addActionListener {
+            searchField.text = ""
+            categoryCombo.selectedIndex = 0
+            reloadGlossary()
+          }
+        })
+        add(JButton("Закрыть").apply { addActionListener { dialog.dispose() } })
+      },
+      BorderLayout.SOUTH,
+    )
+    DesktopThemeHelper.applyThemeTree(dialog.contentPane, pal)
+    dialog.isVisible = true
+  }
+
   private fun buildTableRows(
     station: AirportStation,
     weather: DecodedWeather,
     windUnit: WindSpeedUnit,
     pressureUnit: PressureUnit,
+    cloudAltitudeUnit: CloudAltitudeUnit = CloudAltitudeUnit.METERS,
+    visibilityUnit: VisibilityUnit = VisibilityUnit.METERS,
   ): List<Array<String>> {
     val w = weather.wind
     val dirStr = when {
@@ -2000,9 +2155,9 @@ object DesktopDialogs {
     }
     val spd = UnitConverter.formatWindSpeedValue(w.speedKt, windUnit)
     val gust = w.gustKt?.let { " порывы ${UnitConverter.formatWindSpeedValue(it, windUnit)} ${windUnit.label}" }.orEmpty()
-    val (visVal, visUnit) = UnitConverter.formatVisibility(weather.visibilityMeters, weather.isCavok, pressureUnit)
+    val (visVal, visUnit) = UnitConverter.formatVisibility(weather.visibilityMeters, weather.isCavok, visibilityUnit)
     val visText = if (weather.isCavok) {
-      if (pressureUnit == PressureUnit.HPA) "CAVOK (> 10 км)" else "CAVOK (≥ 6 SM)"
+      if (visibilityUnit == VisibilityUnit.METERS) "CAVOK (> 10 км)" else "CAVOK (≥ 6 SM)"
     } else if (visVal == "----") {
       "--"
     } else {
@@ -2012,7 +2167,7 @@ object DesktopDialogs {
       if (weather.isCavok) "Нет значимой" else "--"
     } else {
       weather.clouds.joinToString(", ") { c ->
-        if (pressureUnit == PressureUnit.HPA) {
+        if (cloudAltitudeUnit == CloudAltitudeUnit.METERS) {
           "${c.cover} ${UnitConverter.feetToMeters(c.baseFeet)} м"
         } else {
           "${c.cover} ${c.baseFeet} ft"
@@ -2023,9 +2178,9 @@ object DesktopDialogs {
       weather.ceilingMeters,
       weather.ceilingFeet,
       weather.isCavok,
-      pressureUnit,
+      cloudAltitudeUnit,
     )
-    val elevText = UnitConverter.formatElevation(station.elevationMeters, pressureUnit)
+    val elevText = UnitConverter.formatElevation(station.elevationMeters, cloudAltitudeUnit)
     val qnhPrimary = when (pressureUnit) {
       PressureUnit.HPA -> weather.qnhHpa?.let { "$it гПа" } ?: "--"
       PressureUnit.INHG -> weather.qnhInHg?.let { String.format(Locale.forLanguageTag("ru-RU"), "%.2f дм", it) } ?: "--"

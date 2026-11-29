@@ -92,23 +92,39 @@ enum class PressureUnit(val label: String) {
   INHG("дм"),
 }
 
+enum class CloudAltitudeUnit(val label: String) {
+  METERS("м"),
+  FEET("ft"),
+}
+
+enum class VisibilityUnit(val label: String) {
+  METERS("м"),
+  STATUTE_MILES("SM / ft"),
+}
+
 enum class UnitSystem(
   val displayName: String,
   val shortTag: String,
   val windUnit: WindSpeedUnit,
   val pressureUnit: PressureUnit,
+  val cloudAltitudeUnit: CloudAltitudeUnit,
+  val visibilityUnit: VisibilityUnit,
 ) {
   METRIC(
     displayName = "Метрическая (hPa, м, м/с)",
     shortTag = "METRIC · hPa / м",
     windUnit = WindSpeedUnit.MPS,
     pressureUnit = PressureUnit.HPA,
+    cloudAltitudeUnit = CloudAltitudeUnit.METERS,
+    visibilityUnit = VisibilityUnit.METERS,
   ),
   IMPERIAL(
     displayName = "Имперская (inHg, ft, kt)",
     shortTag = "IMPERIAL · inHg / ft",
     windUnit = WindSpeedUnit.KT,
     pressureUnit = PressureUnit.INHG,
+    cloudAltitudeUnit = CloudAltitudeUnit.FEET,
+    visibilityUnit = VisibilityUnit.STATUTE_MILES,
   ),
 }
 

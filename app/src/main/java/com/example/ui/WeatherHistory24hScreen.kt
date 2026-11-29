@@ -55,9 +55,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.domain.UnitConverter
 import com.example.model.AirportStation
+import com.example.model.CloudAltitudeUnit
 import com.example.model.PressureUnit
 import com.example.model.QnhTrendSummary
 import com.example.model.UnitSystem
+import com.example.model.VisibilityUnit
 import com.example.model.WeatherAlertConfig
 import com.example.model.WeatherHistoryEntry
 import com.example.model.WindSpeedUnit
@@ -87,11 +89,15 @@ fun WeatherHistory24hScreen(
   alertConfig: WeatherAlertConfig,
   isFullscreen: Boolean,
   isLoading: Boolean,
+  cloudAltitudeUnit: CloudAltitudeUnit = CloudAltitudeUnit.METERS,
+  visibilityUnit: VisibilityUnit = VisibilityUnit.METERS,
   statusMessage: String? = null,
   onBack: () -> Unit,
   onRefresh24h: () -> Unit,
   onToggleWindUnit: () -> Unit,
   onTogglePressureUnit: () -> Unit,
+  onToggleCloudAltitudeUnit: () -> Unit = {},
+  onToggleVisibilityUnit: () -> Unit = {},
   onSelectUnitSystem: (UnitSystem) -> Unit = {},
   onOpenThresholdConfig: (() -> Unit)? = null,
   onOpenExportDialog: (() -> Unit)? = null,
@@ -273,7 +279,7 @@ fun WeatherHistory24hScreen(
         // 0. Metric / Imperial Unit Toggle across 24h chart and history cards
         item(key = "unit_toggle") {
           UnitSystemTableToggle(
-            activeSystem = UnitConverter.resolveUnitSystem(windUnit, pressureUnit),
+            activeSystem = UnitConverter.resolveUnitSystem(windUnit, pressureUnit, cloudAltitudeUnit, visibilityUnit),
             windUnit = windUnit,
             pressureUnit = pressureUnit,
             onSelectSystem = onSelectUnitSystem,
@@ -466,6 +472,8 @@ fun WeatherHistory24hScreen(
               station = station,
               windUnit = windUnit,
               pressureUnit = pressureUnit,
+              cloudAltitudeUnit = cloudAltitudeUnit,
+              visibilityUnit = visibilityUnit,
               alertConfig = alertConfig,
               filter = activeFilter,
             )
@@ -484,6 +492,8 @@ private fun WeatherHistoryEntryCard(
   station: AirportStation,
   windUnit: WindSpeedUnit,
   pressureUnit: PressureUnit,
+  cloudAltitudeUnit: CloudAltitudeUnit,
+  visibilityUnit: VisibilityUnit,
   alertConfig: WeatherAlertConfig,
   filter: HistoryFilterTab,
 ) {
@@ -515,13 +525,20 @@ private fun WeatherHistoryEntryCard(
       }
     }
   }
-  val visText = when {
-    entry.isCavok -> "CAVOK"
-    entry.visibilityMeters != null && entry.visibilityMeters >= 9999 -> "≥ 10 км"
-    entry.visibilityMeters != null -> "${entry.visibilityMeters} м"
-    else -> "--"
+  val visText = if (entry.isCavok) {
+    "CAVOK"
+  } else {
+    val (vVal, vUnit) = UnitConverter.formatVisibility(entry.visibilityMeters, false, visibilityUnit)
+    if (vVal == "----") "--" else "$vVal $vUnit"
   }
-  val cloudText = entry.ceilingFeet?.let { "ВНГО $it ft" } ?: if (entry.isCavok) "CAVOK" else "NSC"
+  val cloudText = if (entry.isCavok) {
+    "CAVOK"
+  } else if (entry.ceilingFeet != null) {
+    val (cVal, cUnit) = UnitConverter.formatCeilingValueAndUnit(null, entry.ceilingFeet, false, cloudAltitudeUnit)
+    "ВНГО $cVal $cUnit"
+  } else {
+    "NSC"
+  }
   val (qnhVal, qnhUnitLbl) = UnitConverter.formatPressurePrimary(entry.qnhHpa, entry.qnhInHg, pressureUnit)
   val tempText = if (entry.temperatureC != null && entry.dewPointC != null) {
     "${entry.temperatureC}°/${entry.dewPointC}°"
