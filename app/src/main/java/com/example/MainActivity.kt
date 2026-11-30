@@ -135,7 +135,11 @@ class MainActivity : ComponentActivity() {
         }
       }
 
-      MeteoTabloTheme(isNightMode = uiState.isNightMode) {
+      MeteoTabloTheme(
+        isNightMode = uiState.isNightMode,
+        themeMode = uiState.themeMode,
+        appLanguage = uiState.appLanguage,
+      ) {
         MeteotabloAppHost(
           viewModel = meteotabloViewModel,
           showSplash = showSplash,

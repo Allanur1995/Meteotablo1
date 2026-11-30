@@ -5,7 +5,16 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import com.example.model.AppLanguage
+import com.example.model.CockpitThemeMode
+
+val LocalAppLanguage = staticCompositionLocalOf { AppLanguage.RU }
+
+@Composable
+fun tr(ru: String, en: String): String =
+  if (LocalAppLanguage.current == AppLanguage.EN) en else ru
 
 private val MeteoDayColorScheme =
   lightColorScheme(
@@ -37,15 +46,43 @@ private val MeteoNightColorScheme =
     outline = NightMeteoPalette.border,
   )
 
+private val MeteoDarkBlueNightColorScheme =
+  darkColorScheme(
+    primary = Color(0xFF60A5FA),
+    onPrimary = Color(0xFF061224),
+    secondary = Color(0xFFFF981A),
+    onSecondary = Color(0xFF1C0E00),
+    background = DarkBlueNightMeteoPalette.bezelSurface,
+    onBackground = DarkBlueNightMeteoPalette.textPrimary,
+    surface = DarkBlueNightMeteoPalette.panelSurface,
+    onSurface = DarkBlueNightMeteoPalette.textPrimary,
+    surfaceVariant = DarkBlueNightMeteoPalette.secondaryFieldBackground,
+    onSurfaceVariant = DarkBlueNightMeteoPalette.textSecondary,
+    outline = DarkBlueNightMeteoPalette.border,
+  )
+
 @Composable
 fun MeteoTabloTheme(
   isNightMode: Boolean = false,
+  themeMode: CockpitThemeMode = if (isNightMode) CockpitThemeMode.NIGHT_RED else CockpitThemeMode.DAY,
+  appLanguage: AppLanguage = AppLanguage.RU,
   content: @Composable () -> Unit,
 ) {
-  val palette = if (isNightMode) NightMeteoPalette else DayMeteoPalette
-  val colorScheme = if (isNightMode) MeteoNightColorScheme else MeteoDayColorScheme
+  val palette = when (themeMode) {
+    CockpitThemeMode.DAY -> DayMeteoPalette
+    CockpitThemeMode.NIGHT_DARK_BLUE -> DarkBlueNightMeteoPalette
+    CockpitThemeMode.NIGHT_RED -> NightMeteoPalette
+  }
+  val colorScheme = when (themeMode) {
+    CockpitThemeMode.DAY -> MeteoDayColorScheme
+    CockpitThemeMode.NIGHT_DARK_BLUE -> MeteoDarkBlueNightColorScheme
+    CockpitThemeMode.NIGHT_RED -> MeteoNightColorScheme
+  }
 
-  CompositionLocalProvider(LocalMeteoPalette provides palette) {
+  CompositionLocalProvider(
+    LocalMeteoPalette provides palette,
+    LocalAppLanguage provides appLanguage,
+  ) {
     MaterialTheme(
       colorScheme = colorScheme,
       typography = Typography,

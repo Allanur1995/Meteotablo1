@@ -7,7 +7,21 @@ enum class DataSourceMode(
   AUTO_IP_FIRST("Серв→Инет", "Авто: Сервер → Интернет"),
   AUTO_INTERNET_FIRST("Инет→Серв", "Авто: Интернет → Сервер"),
   IP_ONLY("Сервер", "Только метеосервер"),
-  INTERNET_ONLY("Интернет", "Только Интернет"),
+  INTERNET_ONLY("Интернет", "Только Интернет");
+
+  fun localizedShortLabel(isEnglish: Boolean): String = if (!isEnglish) shortLabel else when (this) {
+    AUTO_IP_FIRST -> "Srv→Net"
+    AUTO_INTERNET_FIRST -> "Net→Srv"
+    IP_ONLY -> "Server"
+    INTERNET_ONLY -> "Internet"
+  }
+
+  fun localizedDisplayName(isEnglish: Boolean): String = if (!isEnglish) displayName else when (this) {
+    AUTO_IP_FIRST -> "Auto: Server → Internet"
+    AUTO_INTERNET_FIRST -> "Auto: Internet → Server"
+    IP_ONLY -> "Weather Server Only"
+    INTERNET_ONLY -> "Internet Only"
+  }
 }
 
 data class ServerConfig(

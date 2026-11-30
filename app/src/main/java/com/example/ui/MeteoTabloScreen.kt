@@ -45,7 +45,9 @@ import com.example.data.ServerConfig
 import com.example.domain.UnitConverter
 import com.example.domain.WeatherExportPayload
 import com.example.domain.WeatherReportFormatter
+import com.example.model.AppLanguage
 import com.example.model.CloudAltitudeUnit
+import com.example.model.CockpitThemeMode
 import com.example.model.PressureUnit
 import com.example.model.UnitSystem
 import com.example.model.VisibilityUnit
@@ -69,6 +71,7 @@ import com.example.ui.components.StationAndMetarDialog
 import com.example.ui.components.WeatherAlertsDialog
 import com.example.ui.components.calculateRunwayWindComponents
 import com.example.ui.theme.LocalMeteoPalette
+import com.example.ui.theme.tr
 import com.example.viewmodel.MeteoUiState
 import com.example.viewmodel.MeteoViewModel
 import java.util.Locale
@@ -86,6 +89,8 @@ fun MeteoTabloScreen(
     onRefresh = viewModel::refresh,
     onToggleNight = viewModel::toggleNightMode,
     onSetNightMode = viewModel::setNightMode,
+    onSelectThemeMode = viewModel::setThemeMode,
+    onSelectAppLanguage = viewModel::setAppLanguage,
     onToggleFullscreen = {
       val next = !uiState.isFullscreen
       viewModel.toggleFullscreen()
@@ -145,6 +150,8 @@ fun MeteoTabloContent(
   onRefresh: () -> Unit,
   onToggleNight: () -> Unit,
   onSetNightMode: (Boolean) -> Unit = {},
+  onSelectThemeMode: (CockpitThemeMode) -> Unit = {},
+  onSelectAppLanguage: (AppLanguage) -> Unit = {},
   onToggleFullscreen: () -> Unit,
   onSelectRunwayPair: (Int) -> Unit,
   onSelectStation: (String) -> Unit,
@@ -228,6 +235,11 @@ fun MeteoTabloContent(
       weatherHistory24h = uiState.weatherHistory24h,
     )
     val summaryText = WeatherReportFormatter.buildTextSummary(payload)
+    val shareTitle = if (uiState.appLanguage == AppLanguage.EN) {
+      "Share weather report ${uiState.station.icao}"
+    } else {
+      "Поделиться сводкой ${uiState.station.icao}"
+    }
     runCatching {
       val shareIntent = Intent(Intent.ACTION_SEND).apply {
         type = "text/plain"
@@ -235,7 +247,7 @@ fun MeteoTabloContent(
         putExtra(Intent.EXTRA_TEXT, summaryText)
       }
       context.startActivity(
-        Intent.createChooser(shareIntent, "Поделиться сводкой ${uiState.station.icao}"),
+        Intent.createChooser(shareIntent, shareTitle),
       )
     }
   }
@@ -299,6 +311,8 @@ fun MeteoTabloContent(
       cloudAltitudeUnit = uiState.cloudAltitudeUnit,
       visibilityUnit = uiState.visibilityUnit,
       isNightMode = uiState.isNightMode,
+      themeMode = uiState.themeMode,
+      appLanguage = uiState.appLanguage,
       isFullscreen = uiState.isFullscreen,
       alertConfig = uiState.alertConfig,
       autoRefreshEnabled = uiState.autoRefreshEnabled,
@@ -311,6 +325,8 @@ fun MeteoTabloContent(
       onSelectVisibilityUnit = onSelectVisibilityUnit,
       onToggleNight = onToggleNight,
       onSetNightMode = onSetNightMode,
+      onSelectThemeMode = onSelectThemeMode,
+      onSelectAppLanguage = onSelectAppLanguage,
       onToggleFullscreen = onToggleFullscreen,
       onToggleAutoRefresh = onToggleAutoRefresh,
       onSelectAutoRefreshInterval = onSelectAutoRefreshInterval,
@@ -469,6 +485,9 @@ fun MeteoTabloContent(
         showRadarScreen = false
       },
       onBack = { showRadarScreen = false },
+      activeSigmets = uiState.activeSigmets,
+      windUnit = uiState.windUnit,
+      pressureUnit = uiState.pressureUnit,
       modifier = modifier,
     )
   } else if (showMyAirportsScreen) {
@@ -667,7 +686,7 @@ fun MeteoTabloContent(
                   .clickable { onOpenAlertStation(latestAlert.icao) },
               )
               Text(
-                text = "Открыть",
+                text = tr("Открыть", "Open"),
                 color = palette.textPrimary,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Bold,
@@ -736,7 +755,11 @@ fun MeteoTabloContent(
           val limitVal = UnitConverter.convertWindFromKnots(uiState.alertConfig.maxCrosswindKt.toDouble(), uiState.windUnit)
           val gustNote = activeWindComponents.gustCrosswindKt?.let { gKt ->
             if (gKt > uiState.alertConfig.maxCrosswindKt + 0.05) {
-              String.format(Locale.US, " (порывы %.1f)", UnitConverter.convertWindFromKnots(gKt, uiState.windUnit))
+              String.format(
+                Locale.US,
+                tr(" (порывы %.1f)", " (gusts %.1f)"),
+                UnitConverter.convertWindFromKnots(gKt, uiState.windUnit),
+              )
             } else {
               ""
             }
@@ -753,13 +776,16 @@ fun MeteoTabloContent(
           ) {
             Icon(
               imageVector = Icons.Filled.Warning,
-              contentDescription = "Превышение бокового ветра",
+              contentDescription = tr("Превышение бокового ветра", "Crosswind limit exceeded"),
               tint = palette.tailwindNegative,
             )
             Text(
               text = String.format(
                 Locale.US,
-                "ПРЕВЫШЕНИЕ БОКОВОГО ВЕТРА (%s · ВПП %s): %.1f%s %s > лимита %.0f %s",
+                tr(
+                  "ПРЕВЫШЕНИЕ БОКОВОГО ВЕТРА (%s · ВПП %s): %.1f%s %s > лимита %.0f %s",
+                  "CROSSWIND LIMIT EXCEEDED (%s · RWY %s): %.1f%s %s > limit %.0f %s",
+                ),
                 uiState.alertConfig.resolvedAircraftName(),
                 uiState.primaryRunwayCalc.designator,
                 crossVal,
@@ -774,7 +800,7 @@ fun MeteoTabloContent(
               modifier = Modifier.weight(1f),
             )
             Text(
-              text = "Лимиты",
+              text = tr("Лимиты", "Limits"),
               color = palette.textPrimary,
               fontSize = 11.5.sp,
               fontWeight = FontWeight.Bold,

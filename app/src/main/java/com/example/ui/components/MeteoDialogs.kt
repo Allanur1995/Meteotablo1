@@ -66,6 +66,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import com.example.diagnostics.CrashReporter
 import com.example.model.AirportStation
+import com.example.model.AppLanguage
 import com.example.model.AuthorBrand
 import com.example.model.LogEntry
 import com.example.model.PressureUnit
@@ -75,7 +76,9 @@ import com.example.model.WeatherAlertSeverity
 import com.example.model.WeatherChangeAlert
 import com.example.model.WindSpeedUnit
 import com.example.notifications.AndroidWeatherNotifier
+import com.example.ui.theme.LocalAppLanguage
 import com.example.ui.theme.LocalMeteoPalette
+import com.example.ui.theme.tr
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -123,7 +126,7 @@ fun StationAndMetarDialog(
     onDismissRequest = onDismiss,
     title = {
       Text(
-        text = "Аэродром и данные METAR",
+        text = tr("Аэродром и данные METAR", "Aerodrome & METAR Data"),
         fontSize = 18.sp,
         fontWeight = FontWeight.Bold,
       )
@@ -139,7 +142,7 @@ fun StationAndMetarDialog(
           Tab(
             selected = selectedTab == 0,
             onClick = { selectedTab = 0 },
-            text = { Text("Аэродромы", maxLines = 1, fontSize = 11.sp) },
+            text = { Text(tr("Аэродромы", "Airports"), maxLines = 1, fontSize = 11.sp) },
           )
           Tab(
             selected = selectedTab == 1,
@@ -149,13 +152,13 @@ fun StationAndMetarDialog(
           Tab(
             selected = selectedTab == 2,
             onClick = { selectedTab = 2 },
-            text = { Text("Сервер", maxLines = 1, fontSize = 11.sp) },
+            text = { Text(tr("Сервер", "Server"), maxLines = 1, fontSize = 11.sp) },
             modifier = Modifier.testTag("dialog_tab_server"),
           )
           Tab(
             selected = selectedTab == 3,
             onClick = { selectedTab = 3 },
-            text = { Text("Автор", maxLines = 1, fontSize = 11.sp) },
+            text = { Text(tr("Автор", "About"), maxLines = 1, fontSize = 11.sp) },
             modifier = Modifier.testTag("dialog_tab_about"),
           )
         }
@@ -165,7 +168,7 @@ fun StationAndMetarDialog(
         if (selectedTab == 0) {
           if (favoriteIcaos.isNotEmpty()) {
             Text(
-              text = "Мои аэропорты (быстрый доступ):",
+              text = tr("Мои аэропорты (быстрый доступ):", "My Airports (Quick Access):"),
               color = palette.textSecondary,
               fontSize = 12.sp,
             )
@@ -214,7 +217,7 @@ fun StationAndMetarDialog(
                   ) {
                     Icon(
                       imageVector = Icons.Filled.Close,
-                      contentDescription = "Удалить $fav",
+                      contentDescription = tr("Удалить $fav", "Remove $fav"),
                       tint = palette.textMuted,
                       modifier = Modifier.size(14.dp),
                     )
@@ -228,14 +231,17 @@ fun StationAndMetarDialog(
           val activePair = currentStation.runways.getOrElse(selectedRunwayPairIndex) { currentStation.runways.first() }
           val activeRunwayLabel = "${activePair.primaryDesignator}/${activePair.reciprocalDesignator}"
           Text(
-            text = "Сохранённые профили (Аэропорт + ВПП):",
+            text = tr("Сохранённые профили (Аэропорт + ВПП):", "Saved Profiles (Airport + RWY):"),
             color = palette.textSecondary,
             fontSize = 12.sp,
             fontWeight = FontWeight.Bold,
           )
           Spacer(modifier = Modifier.height(4.dp))
           Text(
-            text = "Текущая: ${currentStation.icao} · ВПП $activeRunwayLabel · ${windUnit.label}, ${pressureUnit.label}",
+            text = tr(
+              "Текущая: ${currentStation.icao} · ВПП $activeRunwayLabel · ${windUnit.label}, ${pressureUnit.label}",
+              "Current: ${currentStation.icao} · RWY $activeRunwayLabel · ${windUnit.label}, ${pressureUnit.label}",
+            ),
             color = palette.metarAmber,
             fontSize = 11.sp,
             fontWeight = FontWeight.Medium,
@@ -249,7 +255,7 @@ fun StationAndMetarDialog(
             OutlinedTextField(
               value = presetNameInput,
               onValueChange = { presetNameInput = it },
-              label = { Text("Название (необяз.)") },
+              label = { Text(tr("Название (необяз.)", "Name (optional)")) },
               singleLine = true,
               modifier = Modifier
                 .weight(1f)
@@ -262,7 +268,7 @@ fun StationAndMetarDialog(
               },
               modifier = Modifier.testTag("save_weather_preset_button"),
             ) {
-              Text("Сохранить ВПП", fontSize = 11.sp)
+              Text(tr("Сохранить ВПП", "Save RWY"), fontSize = 11.sp)
             }
           }
           if (savedPresets.isNotEmpty()) {
@@ -305,7 +311,7 @@ fun StationAndMetarDialog(
                   ) {
                     Icon(
                       imageVector = Icons.Filled.Close,
-                      contentDescription = "Удалить ${preset.name}",
+                      contentDescription = tr("Удалить ${preset.name}", "Delete ${preset.name}"),
                       tint = palette.textMuted,
                       modifier = Modifier.size(14.dp),
                     )
@@ -317,7 +323,7 @@ fun StationAndMetarDialog(
           Spacer(modifier = Modifier.height(10.dp))
 
           Text(
-            text = "Быстрый выбор (Туркменистан и др.):",
+            text = tr("Быстрый выбор (Туркменистан и др.):", "Quick Select (Turkmenistan & Region):"),
             color = palette.textSecondary,
             fontSize = 12.sp,
           )
@@ -369,7 +375,7 @@ fun StationAndMetarDialog(
             OutlinedTextField(
               value = customIcao,
               onValueChange = { if (it.length <= 4) customIcao = it.uppercase() },
-              label = { Text("Код ICAO (4 буквы)") },
+              label = { Text(tr("Код ICAO (4 буквы)", "ICAO Code (4 letters)")) },
               singleLine = true,
               modifier = Modifier
                 .weight(1f)
@@ -384,7 +390,7 @@ fun StationAndMetarDialog(
             ) {
               Icon(
                 imageVector = if (isSaved) Icons.Filled.Star else Icons.Outlined.StarBorder,
-                contentDescription = "Сохранить в избранное",
+                contentDescription = tr("Сохранить в избранное", "Save to favorites"),
                 tint = if (isSaved) palette.metarAmber else palette.textSecondary,
               )
             }
@@ -392,7 +398,7 @@ fun StationAndMetarDialog(
 
           Spacer(modifier = Modifier.height(10.dp))
           Text(
-            text = "Единицы скорости ветра:",
+            text = tr("Единицы скорости ветра:", "Wind speed units:"),
             color = palette.textSecondary,
             fontSize = 12.sp,
           )
@@ -422,7 +428,7 @@ fun StationAndMetarDialog(
 
           Spacer(modifier = Modifier.height(10.dp))
           Text(
-            text = "Единицы давления QNH / QFE:",
+            text = tr("Единицы давления QNH / QFE:", "Pressure units QNH / QFE:"),
             color = palette.textSecondary,
             fontSize = 12.sp,
           )
@@ -433,7 +439,7 @@ fun StationAndMetarDialog(
           ) {
             PressureUnit.entries.forEach { unit ->
               val selected = unit == pressureUnit
-              val label = if (unit == PressureUnit.HPA) "hPa (гПа)" else "inHg (дм)"
+              val label = if (unit == PressureUnit.HPA) tr("hPa (гПа)", "hPa") else tr("inHg (дм)", "inHg")
               Text(
                 text = label,
                 color = palette.textPrimary,
@@ -454,7 +460,7 @@ fun StationAndMetarDialog(
           OutlinedTextField(
             value = metarInput,
             onValueChange = { metarInput = it },
-            label = { Text("Строка METAR") },
+            label = { Text(tr("Строка METAR", "METAR String")) },
             minLines = 2,
             maxLines = 4,
             modifier = Modifier
@@ -465,14 +471,14 @@ fun StationAndMetarDialog(
           OutlinedTextField(
             value = tafInput,
             onValueChange = { tafInput = it },
-            label = { Text("Строка TAF (необязательно)") },
+            label = { Text(tr("Строка TAF (необязательно)", "TAF String (optional)")) },
             minLines = 2,
             maxLines = 4,
             modifier = Modifier.fillMaxWidth(),
           )
         } else if (selectedTab == 2) {
           Text(
-            text = "Режим источника данных:",
+            text = tr("Режим источника данных:", "Data source mode:"),
             color = palette.textSecondary,
             fontSize = 12.sp,
             fontWeight = FontWeight.Bold,
@@ -514,19 +520,22 @@ fun StationAndMetarDialog(
           ) {
             Icon(
               imageVector = Icons.Filled.Lock,
-              contentDescription = "Автоматическая авторизация",
+              contentDescription = tr("Автоматическая авторизация", "Automatic authentication"),
               tint = palette.headwindPositive,
               modifier = Modifier.size(18.dp),
             )
             Column(modifier = Modifier.weight(1f)) {
               Text(
-                text = "Ведомственный метеосервер · Авто-вход: активен",
+                text = tr("Ведомственный метеосервер · Авто-вход: активен", "Departmental Meteo Server · Auto-Login: Active"),
                 color = palette.textPrimary,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Bold,
               )
               Text(
-                text = "Адрес, логин и пароль защищены и применяются автоматически",
+                text = tr(
+                  "Адрес, логин и пароль защищены и применяются автоматически",
+                  "Host address, username and password are protected and applied automatically",
+                ),
                 color = palette.textSecondary,
                 fontSize = 10.5.sp,
               )
@@ -564,7 +573,8 @@ fun StationAndMetarDialog(
                 .testTag("server_test_connection_button"),
             ) {
               Text(
-                text = if (isTestingIp) "Проверка (${currentStation.icao})…" else "Проверить сервер (${currentStation.icao})",
+                text = if (isTestingIp) tr("Проверка (${currentStation.icao})…", "Testing (${currentStation.icao})…")
+                else tr("Проверить сервер (${currentStation.icao})", "Test Server (${currentStation.icao})"),
                 fontSize = 11.5.sp,
                 fontWeight = FontWeight.Bold,
               )
@@ -584,7 +594,7 @@ fun StationAndMetarDialog(
                 .testTag("server_reset_wdr_button"),
             ) {
               Text(
-                text = "Авто по умолч.",
+                text = tr("Авто по умолч.", "Auto Default"),
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Bold,
               )
@@ -622,7 +632,7 @@ fun StationAndMetarDialog(
           }
           Spacer(modifier = Modifier.height(8.dp))
           Text(
-            text = "Интернет-сайты METAR / TAF:",
+            text = tr("Интернет-сайты METAR / TAF:", "Internet METAR / TAF Feeds:"),
             color = palette.textSecondary,
             fontSize = 12.sp,
             fontWeight = FontWeight.Bold,
@@ -675,7 +685,7 @@ fun StationAndMetarDialog(
               fontWeight = FontWeight.Bold,
             )
             Text(
-              text = "Автор: ${AuthorBrand.AUTHOR_NAME} (${AuthorBrand.AUTHOR_HANDLE})",
+              text = "${tr("Автор", "Author")}: ${AuthorBrand.AUTHOR_NAME} (${AuthorBrand.AUTHOR_HANDLE})",
               color = palette.metarAmber,
               fontSize = 13.sp,
               fontWeight = FontWeight.Bold,
@@ -698,9 +708,15 @@ fun StationAndMetarDialog(
             val diag = remember(selectedTab) { CrashReporter.getDiagnosticsSnapshot(context) }
             Text(
               text = if (diag.isCrashlyticsActive) {
-                "Firebase Crashlytics: активен · этап: ${diag.currentLaunchStage} · событий: ${diag.breadcrumbCount}"
+                tr(
+                  "Firebase Crashlytics: активен · этап: ${diag.currentLaunchStage} · событий: ${diag.breadcrumbCount}",
+                  "Firebase Crashlytics: active · stage: ${diag.currentLaunchStage} · events: ${diag.breadcrumbCount}",
+                )
               } else {
-                "Диагностика сбоев: локальный режим · этап: ${diag.currentLaunchStage}"
+                tr(
+                  "Диагностика сбоев: локальный режим · этап: ${diag.currentLaunchStage}",
+                  "Crash diagnostics: local mode · stage: ${diag.currentLaunchStage}",
+                )
               },
               color = if (diag.isCrashlyticsActive) palette.metarAmber else palette.textMuted,
               fontSize = 11.sp,
@@ -709,7 +725,7 @@ fun StationAndMetarDialog(
             )
             diag.lastCrashSummary?.let { lastCrash ->
               Text(
-                text = "Последний сбой: $lastCrash",
+                text = tr("Последний сбой: $lastCrash", "Last crash: $lastCrash"),
                 color = palette.tailwindNegative,
                 fontSize = 10.sp,
                 fontFamily = FontFamily.Monospace,
@@ -750,9 +766,9 @@ fun StationAndMetarDialog(
         ) {
           Text(
             when (selectedTab) {
-              0 -> "Выбрать"
-              1 -> "Декодировать"
-              else -> "Сохранить и загрузить"
+              0 -> tr("Выбрать", "Select")
+              1 -> tr("Декодировать", "Decode")
+              else -> tr("Сохранить и загрузить", "Save & Fetch")
             },
           )
         }
@@ -760,7 +776,7 @@ fun StationAndMetarDialog(
     },
     dismissButton = {
       TextButton(onClick = onDismiss) {
-        Text("Закрыть")
+        Text(tr("Закрыть", "Close"))
       }
     },
   )
@@ -777,14 +793,14 @@ fun LogViewerDialog(
     onDismissRequest = onDismiss,
     title = {
       Text(
-        text = "Журнал событий (Лог)",
+        text = tr("Журнал событий (Лог)", "Event Log"),
         fontSize = 18.sp,
         fontWeight = FontWeight.Bold,
       )
     },
     text = {
       if (logs.isEmpty()) {
-        Text("Записей пока нет.", color = palette.textSecondary)
+        Text(tr("Записей пока нет.", "No log entries yet."), color = palette.textSecondary)
       } else {
         LazyColumn(
           verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -820,7 +836,7 @@ fun LogViewerDialog(
     },
     confirmButton = {
       TextButton(onClick = onDismiss) {
-        Text("Закрыть")
+        Text(tr("Закрыть", "Close"))
       }
     },
   )
@@ -867,7 +883,7 @@ fun WeatherAlertsDialog(
           tint = palette.metarAmber,
         )
         Text(
-          text = "Метеооповещения и VFR минимумы",
+          text = tr("Метеооповещения и VFR минимумы", "Weather Alerts & VFR Minimums"),
           fontSize = 17.sp,
           fontWeight = FontWeight.Bold,
         )
@@ -889,13 +905,13 @@ fun WeatherAlertsDialog(
         ) {
           Column(modifier = Modifier.weight(1f)) {
             Text(
-              text = "Мониторинг избранных (${favoriteIcaos.size})",
+              text = tr("Мониторинг избранных (${favoriteIcaos.size})", "Monitored favorites (${favoriteIcaos.size})"),
               color = palette.textPrimary,
               fontSize = 13.sp,
               fontWeight = FontWeight.Bold,
             )
             Text(
-              text = if (favoriteIcaos.isEmpty()) "Добавьте аэропорты в избранное ★"
+              text = if (favoriteIcaos.isEmpty()) tr("Добавьте аэропорты в избранное ★", "Add airports to favorites ★")
               else favoriteIcaos.joinToString(" · "),
               color = palette.textSecondary,
               fontSize = 11.sp,
@@ -924,7 +940,7 @@ fun WeatherAlertsDialog(
               .padding(8.dp),
           ) {
             Text(
-              text = "Для push-уведомлений нужно разрешение Android",
+              text = tr("Для push-уведомлений нужно разрешение Android", "Android notification permission is required for alerts"),
               color = palette.metarAmber,
               fontSize = 11.sp,
               modifier = Modifier.weight(1f),
@@ -933,13 +949,13 @@ fun WeatherAlertsDialog(
               onClick = { permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) },
               modifier = Modifier.testTag("request_notification_permission_button"),
             ) {
-              Text("Разрешить", fontSize = 11.sp)
+              Text(tr("Разрешить", "Allow"), fontSize = 11.sp)
             }
           }
         }
 
         Text(
-          text = "Порог по ветру (сдвиг/порывы):",
+          text = tr("Порог по ветру (сдвиг/порывы):", "Wind shift / gust threshold:"),
           color = palette.textSecondary,
           fontSize = 11.sp,
           fontWeight = FontWeight.Bold,
@@ -964,7 +980,7 @@ fun WeatherAlertsDialog(
         }
 
         Text(
-          text = "Порог видимости / ВНГО:",
+          text = tr("Порог видимости / ВНГО:", "Visibility / Ceiling threshold:"),
           color = palette.textSecondary,
           fontSize = 11.sp,
           fontWeight = FontWeight.Bold,
@@ -979,7 +995,7 @@ fun WeatherAlertsDialog(
             }
             val selected = alertConfig.visibilityThresholdMeters == visM
             Text(
-              text = "< ${visM}м / ${ceilFt} ft",
+              text = "< ${visM}${tr("м", "m")} / ${ceilFt} ft",
               color = palette.textPrimary,
               fontSize = 11.sp,
               fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
@@ -1018,13 +1034,13 @@ fun WeatherAlertsDialog(
           ) {
             Column(modifier = Modifier.weight(1f)) {
               Text(
-                text = "Минимумы ПВП (VFR Minimums)",
+                text = tr("Минимумы ПВП (VFR Minimums)", "VFR Minimums Watch"),
                 color = palette.metarAmber,
                 fontSize = 12.5.sp,
                 fontWeight = FontWeight.Bold,
               )
               Text(
-                text = "Оповещение при падении METAR ниже VFR",
+                text = tr("Оповещение при падении METAR ниже VFR", "Alert when METAR drops below VFR"),
                 color = palette.textSecondary,
                 fontSize = 10.5.sp,
               )
@@ -1039,7 +1055,7 @@ fun WeatherAlertsDialog(
           }
 
           Text(
-            text = "Видимость VFR (мин):",
+            text = tr("Видимость VFR (мин):", "Min VFR Visibility:"),
             color = palette.textSecondary,
             fontSize = 11.sp,
             fontWeight = FontWeight.Bold,
@@ -1048,7 +1064,7 @@ fun WeatherAlertsDialog(
             listOf(3000, 5000, 8000).forEach { visM ->
               val selected = alertConfig.vfrMinVisibilityMeters == visM
               Text(
-                text = "${visM} м",
+                text = "${visM} ${tr("м", "m")}",
                 color = palette.textPrimary,
                 fontSize = 11.sp,
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
@@ -1064,7 +1080,7 @@ fun WeatherAlertsDialog(
           }
 
           Text(
-            text = "ВНГО VFR (мин):",
+            text = tr("ВНГО VFR (мин):", "Min VFR Ceiling:"),
             color = palette.textSecondary,
             fontSize = 11.sp,
             fontWeight = FontWeight.Bold,
@@ -1166,7 +1182,7 @@ fun WeatherAlertsDialog(
               .heightIn(min = 48.dp)
               .testTag("vfr_check_now_button"),
           ) {
-            Text("Проверить VFR минимумы сейчас", fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+            Text(tr("Проверить VFR минимумы сейчас", "Check VFR Minimums Now"), fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
           }
         }
 
@@ -1182,7 +1198,7 @@ fun WeatherAlertsDialog(
               .testTag("check_favorites_weather_button"),
           ) {
             Text(
-              text = if (isCheckingFavorites) "Проверка..." else "Проверить избранные",
+              text = if (isCheckingFavorites) tr("Проверка...", "Checking...") else tr("Проверить избранные", "Check Favorites"),
               fontSize = 11.sp,
             )
           }
@@ -1191,14 +1207,17 @@ fun WeatherAlertsDialog(
               onClick = onClearAlerts,
               modifier = Modifier.testTag("clear_alerts_button"),
             ) {
-              Text("Очистить", fontSize = 11.sp)
+              Text(tr("Очистить", "Clear"), fontSize = 11.sp)
             }
           }
         }
 
         if (alerts.isEmpty()) {
           Text(
-            text = "Пока нет зафиксированных изменений погоды для избранных аэродромов.",
+            text = tr(
+              "Пока нет зафиксированных изменений погоды для избранных аэродромов.",
+              "No weather change alerts recorded for favorite aerodromes yet.",
+            ),
             color = palette.textSecondary,
             fontSize = 12.sp,
             modifier = Modifier.padding(vertical = 8.dp),
@@ -1267,13 +1286,13 @@ fun WeatherAlertsDialog(
           },
           modifier = Modifier.testTag("mark_alerts_read_button"),
         ) {
-          Text("Прочитано")
+          Text(tr("Прочитано", "Mark Read"))
         }
       }
     },
     dismissButton = {
       TextButton(onClick = onDismiss) {
-        Text("Закрыть")
+        Text(tr("Закрыть", "Close"))
       }
     },
   )

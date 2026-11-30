@@ -64,10 +64,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.AirportCatalog
 import com.example.domain.UnitConverter
+import com.example.model.AppLanguage
 import com.example.model.DecodedWeather
 import com.example.model.PressureUnit
 import com.example.model.WindSpeedUnit
+import com.example.ui.theme.LocalAppLanguage
 import com.example.ui.theme.LocalMeteoPalette
+import com.example.ui.theme.tr
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -86,6 +89,7 @@ fun MyAirportsBar(
   modifier: Modifier = Modifier,
 ) {
   val palette = LocalMeteoPalette.current
+  val isEn = LocalAppLanguage.current == AppLanguage.EN
   val focusManager = LocalFocusManager.current
   val keyboardController = LocalSoftwareKeyboardController.current
 
@@ -136,12 +140,12 @@ fun MyAirportsBar(
       ) {
         Icon(
           imageVector = Icons.Filled.Bookmarks,
-          contentDescription = "Мои аэропорты",
+          contentDescription = tr("Мои аэропорты", "My Airports"),
           tint = palette.metarAmber,
           modifier = Modifier.size(16.dp),
         )
         Text(
-          text = "Мои аэропорты",
+          text = tr("Мои аэропорты", "My Airports"),
           color = palette.textPrimary,
           fontSize = if (compactMode) 11.5.sp else 12.5.sp,
           fontWeight = FontWeight.Bold,
@@ -181,12 +185,16 @@ fun MyAirportsBar(
         ) {
           Icon(
             imageVector = if (isCurrentSaved) Icons.Filled.Star else Icons.Outlined.StarBorder,
-            contentDescription = if (isCurrentSaved) "Убрать $currentIcao из Моих аэропортов" else "Сохранить $currentIcao в Мои аэропорты",
+            contentDescription = if (isCurrentSaved) {
+              tr("Убрать $currentIcao из Моих аэропортов", "Remove $currentIcao from My Airports")
+            } else {
+              tr("Сохранить $currentIcao в Мои аэропорты", "Save $currentIcao to My Airports")
+            },
             tint = if (isCurrentSaved) palette.metarAmber else palette.textSecondary,
             modifier = Modifier.size(14.dp),
           )
           Text(
-            text = if (isCurrentSaved) "$currentIcao в моих" else "+ $currentIcao",
+            text = if (isCurrentSaved) tr("$currentIcao в моих", "$currentIcao saved") else "+ $currentIcao",
             color = palette.textPrimary,
             fontSize = 11.sp,
             fontFamily = FontFamily.Monospace,
@@ -209,7 +217,7 @@ fun MyAirportsBar(
         ) {
           Icon(
             imageVector = Icons.Filled.Add,
-            contentDescription = "Добавить код ICAO в Мои аэропорты",
+            contentDescription = tr("Добавить код ICAO в Мои аэропорты", "Add ICAO code to My Airports"),
             tint = palette.metarAmber,
             modifier = Modifier.size(14.dp),
           )
@@ -240,12 +248,12 @@ fun MyAirportsBar(
         ) {
           Icon(
             imageVector = Icons.Filled.Map,
-            contentDescription = "Координатная карта Моих аэропортов",
+            contentDescription = tr("Координатная карта Моих аэропортов", "Coordinate map of My Airports"),
             tint = if (showCoordinatePlot) palette.metarAmber else palette.textSecondary,
             modifier = Modifier.size(14.dp),
           )
           Text(
-            text = "Карта",
+            text = tr("Карта", "Map"),
             color = if (showCoordinatePlot) palette.metarAmber else palette.textPrimary,
             fontSize = 11.sp,
             fontWeight = FontWeight.Bold,
@@ -272,7 +280,7 @@ fun MyAirportsBar(
       ) {
         Icon(
           imageVector = Icons.Filled.Search,
-          contentDescription = "Поиск ICAO для добавления в Мои аэропорты",
+          contentDescription = tr("Поиск ICAO для добавления в Мои аэропорты", "Search ICAO to add to My Airports"),
           tint = if (isSearchFocused) palette.metarAmber else palette.textMuted,
           modifier = Modifier.size(15.dp),
         )
@@ -282,7 +290,10 @@ fun MyAirportsBar(
         ) {
           if (autocompleteQuery.isEmpty()) {
             Text(
-              text = "Найти и добавить в «Мои аэропорты» (ICAO, город, напр. EGLL, Ташкент)…",
+              text = tr(
+                "Найти и добавить в «Мои аэропорты» (ICAO, город, напр. EGLL, Ташкент)…",
+                "Find & add to My Airports (ICAO or city, e.g. EGLL, Tashkent)…",
+              ),
               color = palette.textMuted,
               fontSize = 11.sp,
               maxLines = 1,
@@ -327,7 +338,7 @@ fun MyAirportsBar(
           ) {
             Icon(
               imageVector = Icons.Filled.Close,
-              contentDescription = "Очистить поиск",
+              contentDescription = tr("Очистить поиск", "Clear search"),
               tint = palette.textSecondary,
               modifier = Modifier.size(14.dp),
             )
@@ -357,7 +368,10 @@ fun MyAirportsBar(
                 .padding(horizontal = 10.dp, vertical = 6.dp),
             ) {
               Text(
-                text = "$cleanQueryLetters · Добавить код в «Мои аэропорты»",
+                text = tr(
+                  "$cleanQueryLetters · Добавить код в «Мои аэропорты»",
+                  "$cleanQueryLetters · Add code to My Airports",
+                ),
                 color = palette.metarAmber,
                 fontSize = 12.sp,
                 fontFamily = FontFamily.Monospace,
@@ -365,7 +379,7 @@ fun MyAirportsBar(
               )
               Icon(
                 imageVector = Icons.Filled.Add,
-                contentDescription = "Добавить $cleanQueryLetters",
+                contentDescription = tr("Добавить $cleanQueryLetters", "Add $cleanQueryLetters"),
                 tint = palette.metarAmber,
                 modifier = Modifier.size(16.dp),
               )
@@ -400,7 +414,7 @@ fun MyAirportsBar(
                     fontWeight = FontWeight.ExtraBold,
                   )
                   Text(
-                    text = station.city,
+                    text = station.localizedCity(isEn),
                     color = palette.textPrimary,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold,
@@ -430,12 +444,12 @@ fun MyAirportsBar(
               ) {
                 Icon(
                   imageVector = if (alreadySaved) Icons.Filled.Check else Icons.Filled.Add,
-                  contentDescription = if (alreadySaved) "Уже в списке" else "Добавить ${station.icao}",
+                  contentDescription = if (alreadySaved) tr("Уже в списке", "Already saved") else tr("Добавить ${station.icao}", "Add ${station.icao}"),
                   tint = if (alreadySaved) palette.headwindPositive else palette.metarAmber,
                   modifier = Modifier.size(13.dp),
                 )
                 Text(
-                  text = if (alreadySaved) "Открыть" else "Добавить",
+                  text = if (alreadySaved) tr("Открыть", "Open") else tr("Добавить", "Add"),
                   color = palette.textPrimary,
                   fontSize = 10.5.sp,
                   fontWeight = FontWeight.Bold,
@@ -449,7 +463,10 @@ fun MyAirportsBar(
 
           if (autocompleteMatches.isEmpty() && !isValidCustomIcao) {
             Text(
-              text = "Совпадений в локальной базе не найдено. Введите 4 буквы кода ICAO (напр. KJFK).",
+              text = tr(
+                "Совпадений в локальной базе не найдено. Введите 4 буквы кода ICAO (напр. KJFK).",
+                "No matches in local catalog. Enter a 4-letter ICAO code (e.g. KJFK).",
+              ),
               color = palette.textMuted,
               fontSize = 11.sp,
               modifier = Modifier.padding(10.dp),
@@ -461,7 +478,10 @@ fun MyAirportsBar(
 
     if (myAirports.isEmpty()) {
       Text(
-        text = "Список «Мои аэропорты» пуст. Используйте поиск выше или кнопку «+ ICAO», чтобы сохранить станции для быстрого доступа.",
+        text = tr(
+          "Список «Мои аэропорты» пуст. Используйте поиск выше или кнопку «+ ICAO», чтобы сохранить станции для быстрого доступа.",
+          "My Airports list is empty. Use the search above or «+ ICAO» to save stations for quick access.",
+        ),
         color = palette.textMuted,
         fontSize = 11.5.sp,
         modifier = Modifier
@@ -524,7 +544,7 @@ fun MyAirportsBar(
                 )
                 if (catalogInfo != null && catalogInfo.city.isNotBlank()) {
                   Text(
-                    text = catalogInfo.city,
+                    text = catalogInfo.localizedCity(isEn),
                     color = palette.textSecondary,
                     fontSize = 11.sp,
                     maxLines = 1,
@@ -552,7 +572,7 @@ fun MyAirportsBar(
             ) {
               Icon(
                 imageVector = Icons.Filled.Close,
-                contentDescription = "Удалить $cleanIcao из Моих аэропортов",
+                contentDescription = tr("Удалить $cleanIcao из Моих аэропортов", "Remove $cleanIcao from My Airports"),
                 tint = palette.textMuted,
                 modifier = Modifier.size(14.dp),
               )
@@ -588,7 +608,7 @@ fun MyAirportsBar(
       onDismissRequest = { showAddDialog = false },
       title = {
         Text(
-          text = "Добавить в «Мои аэропорты»",
+          text = tr("Добавить в «Мои аэропорты»", "Add to My Airports"),
           fontWeight = FontWeight.Bold,
         )
       },
@@ -606,7 +626,7 @@ fun MyAirportsBar(
             onValueChange = { raw ->
               icaoInput = raw.take(24)
             },
-            label = { Text("Поиск ICAO, города или названия (напр. KJFK, Лондон)") },
+            label = { Text(tr("Поиск ICAO, города или названия (напр. KJFK, Лондон)", "Search ICAO, city or name (e.g. KJFK, London)")) },
             singleLine = true,
             modifier = Modifier
               .fillMaxWidth()
@@ -616,7 +636,7 @@ fun MyAirportsBar(
           if (dialogSuggestions.isNotEmpty()) {
             Spacer(modifier = Modifier.height(2.dp))
             Text(
-              text = if (icaoInput.isBlank()) "Популярные аэропорты:" else "Автоподбор из базы ICAO:",
+              text = if (icaoInput.isBlank()) tr("Популярные аэропорты:", "Popular airports:") else tr("Автоподбор из базы ICAO:", "ICAO catalog matches:"),
               color = palette.textSecondary,
               fontSize = 11.5.sp,
               fontWeight = FontWeight.SemiBold,
@@ -639,7 +659,7 @@ fun MyAirportsBar(
                     .padding(horizontal = 8.dp, vertical = 6.dp),
                 ) {
                   Text(
-                    text = "${preset.icao} · ${preset.city}",
+                    text = "${preset.icao} · ${preset.localizedCity(isEn)}",
                     color = palette.textPrimary,
                     fontSize = 11.sp,
                     fontFamily = FontFamily.Monospace,
@@ -660,12 +680,12 @@ fun MyAirportsBar(
           },
           modifier = Modifier.testTag("my_airports_confirm_add"),
         ) {
-          Text("Сохранить")
+          Text(tr("Сохранить", "Save"))
         }
       },
       dismissButton = {
         TextButton(onClick = { showAddDialog = false }) {
-          Text("Отмена")
+          Text(tr("Отмена", "Cancel"))
         }
       },
     )

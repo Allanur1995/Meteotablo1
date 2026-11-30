@@ -19,7 +19,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -32,6 +32,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -56,6 +57,7 @@ import com.example.model.RunwayCalculation
 import com.example.model.WindData
 import com.example.model.WindSpeedUnit
 import com.example.ui.theme.LocalMeteoPalette
+import com.example.ui.theme.tr
 import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.abs
@@ -162,7 +164,7 @@ fun WindRoseView(
   }
 
   val windSummaryText = when {
-    windData.isCalm -> "Штиль · 0 ${windUnit.label}"
+    windData.isCalm -> "${tr("Штиль", "Calm")} · 0 ${windUnit.label}"
     windData.isVariable -> "VRB · ${speedDisplay.roundToInt()} ${windUnit.label}"
     normalizedWindDir != null -> {
       val spd = speedDisplay.roundToInt()
@@ -173,16 +175,17 @@ fun WindRoseView(
   }
 
   val headwindText = if (isTailwind) {
-    String.format(Locale.US, "Попутный %.1f %s", abs(headwindDisplay), windUnit.label)
+    String.format(Locale.US, tr("Попутный %.1f %s", "Tailwind %.1f %s"), abs(headwindDisplay), windUnit.label)
   } else {
-    String.format(Locale.US, "Встречный %.1f %s", abs(headwindDisplay), windUnit.label)
+    String.format(Locale.US, tr("Встречный %.1f %s", "Headwind %.1f %s"), abs(headwindDisplay), windUnit.label)
   }
-  val crosswindText = String.format(Locale.US, "Боковой %.1f %s", crosswindDisplay, windUnit.label)
+  val crosswindText = String.format(Locale.US, tr("Боковой %.1f %s", "Crosswind %.1f %s"), crosswindDisplay, windUnit.label)
 
   Column(
     verticalArrangement = Arrangement.spacedBy(8.dp),
     modifier = modifier
       .fillMaxWidth()
+      .clipToBounds()
       .testTag("wind_rose_view")
       .background(palette.panelSurface, RoundedCornerShape(4.dp))
       .border(1.dp, palette.border, RoundedCornerShape(4.dp))
@@ -198,13 +201,16 @@ fun WindRoseView(
     ) {
       Column(modifier = Modifier.weight(1f)) {
         Text(
-          text = "ВПП $runwayDesignator · Курс ${String.format(Locale.US, "%03d°", normalizedHeading)}",
+          text = tr(
+            "ВПП $runwayDesignator · Курс ${String.format(Locale.US, "%03d°", normalizedHeading)}",
+            "RWY $runwayDesignator · HDG ${String.format(Locale.US, "%03d°", normalizedHeading)}",
+          ),
           color = palette.textPrimary,
           fontSize = 13.sp,
           fontWeight = FontWeight.Bold,
         )
         Text(
-          text = "Ветер: $windSummaryText",
+          text = "${tr("Ветер", "Wind")}: $windSummaryText",
           color = palette.metarAmber,
           fontSize = 11.5.sp,
           fontFamily = FontFamily.Monospace,
@@ -237,29 +243,39 @@ fun WindRoseView(
     // Canvas Wind Rose + Runway Axis + Orthogonal Wind Component Vectors
     Box(
       contentAlignment = Alignment.Center,
-      modifier = Modifier
-        .fillMaxWidth()
-        .sizeIn(minWidth = 180.dp, minHeight = 180.dp, maxHeight = 260.dp)
-        .aspectRatio(1f)
-        .testTag("wind_rose_view_canvas")
-        .clip(RoundedCornerShape(4.dp))
-        .background(palette.secondaryFieldBackground)
-        .border(1.dp, palette.border, RoundedCornerShape(4.dp))
-        .semantics {
-          contentDescription = "Роза ветров относительно ВПП $runwayDesignator: $windSummaryText, $headwindText, $crosswindText"
-        }
-        .then(if (onToggleUnit != null) Modifier.clickable(onClick = onToggleUnit) else Modifier),
+      modifier = Modifier.fillMaxWidth(),
     ) {
+      Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+          .widthIn(min = 180.dp, max = 260.dp)
+          .fillMaxWidth()
+          .heightIn(max = 260.dp)
+          .aspectRatio(1f)
+          .testTag("wind_rose_view_canvas")
+          .clip(RoundedCornerShape(4.dp))
+          .clipToBounds()
+          .background(palette.secondaryFieldBackground)
+          .border(1.dp, palette.border, RoundedCornerShape(4.dp))
+          .semantics {
+            contentDescription = tr(
+              "Роза ветров относительно ВПП $runwayDesignator: $windSummaryText, $headwindText, $crosswindText",
+              "Wind rose relative to RWY $runwayDesignator: $windSummaryText, $headwindText, $crosswindText",
+            )
+          }
+          .then(if (onToggleUnit != null) Modifier.clickable(onClick = onToggleUnit) else Modifier),
+      ) {
       Canvas(
         modifier = Modifier
           .fillMaxSize()
-          .padding(14.dp),
+          .clipToBounds()
+          .padding(12.dp),
       ) {
         if (size.width <= 1f || size.height <= 1f) return@Canvas
         val cx = size.width / 2f
         val cy = size.height / 2f
         val center = Offset(cx, cy)
-        val radius = size.minDimension * 0.40f
+        val radius = size.minDimension * 0.36f
         if (radius <= 2f) return@Canvas
 
         // Background radial dial gradient
@@ -331,7 +347,7 @@ fun WindRoseView(
                 fontWeight = FontWeight.Bold,
               ),
             )
-            val labelR = radius + measured.size.height * 0.72f
+            val labelR = (radius + 10.5.dp.toPx()).coerceAtMost(size.minDimension * 0.5f - measured.size.height * 0.55f)
             drawText(
               textLayoutResult = measured,
               topLeft = Offset(
@@ -499,6 +515,7 @@ fun WindRoseView(
         drawCircle(color = palette.panelSurface, radius = 4.5.dp.toPx(), center = center)
         drawCircle(color = palette.metarAmber, radius = 2.5.dp.toPx(), center = center)
       }
+      }
     }
 
     // Bottom component breakdown chips: Headwind/Tailwind + Crosswind
@@ -544,7 +561,7 @@ fun WindRoseView(
           .padding(horizontal = 8.dp, vertical = 5.dp),
       ) {
         Text(
-          text = if (crosswindExceeded) "$crosswindText (ПРЕВЫШЕНИЕ)" else crosswindText,
+          text = if (crosswindExceeded) "$crosswindText (${tr("ПРЕВЫШЕНИЕ", "EXCEEDED")})" else crosswindText,
           color = if (crosswindExceeded) palette.tailwindNegative else palette.metarAmber,
           fontSize = 11.sp,
           fontWeight = FontWeight.Bold,

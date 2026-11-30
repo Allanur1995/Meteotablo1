@@ -4,12 +4,28 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import org.json.JSONArray
 import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
 import java.util.concurrent.TimeUnit
+import kotlin.math.abs
+
+enum class RadarPhenomenonLayer(
+  val id: String,
+  val labelRu: String,
+  val labelEn: String,
+) {
+  ALL("all", "Все явления", "All"),
+  PRECIPITATION("precip", "Осадки", "Precip"),
+  CLOUDS_IR("clouds", "Облака / ИК", "Clouds / IR"),
+  WIND("wind", "Ветер", "Wind"),
+  STORMS("storms", "Грозы / ⚡", "Storms / ⚡"),
+  PRESSURE_TEMP("pt", "Давл / T°", "Press / T°"),
+  SIGMET("sigmet", "SIGMET", "SIGMET"),
+}
 
 enum class RadarSourceMode(
   val id: String,
@@ -17,16 +33,48 @@ enum class RadarSourceMode(
   val fullLabel: String,
   val requiresKey: Boolean = false,
 ) {
-  AUTO("auto", "Авто", "Авто (RainViewer → LibreWXR → NASA GIBS, без ключа)"),
-  RAINVIEWER("rainviewer", "RainViewer", "RainViewer (до Z7, без ключа)"),
-  LIBREWXR("librewxr", "LibreWXR", "LibreWXR (Глобальный радар + прогноз, без ключа)"),
-  NASA_GIBS("nasa_gibs", "NASA GIBS", "NASA GIBS IMERG (Осадки со спутника, без ключа)"),
-  OPENWEATHER("owm", "OWM (API)", "OpenWeatherMap (Осадки, нужен бесплатный API-ключ)", requiresKey = true);
+  AUTO("auto", "Авто", "Авто (RainViewer → LibreWXR → NASA GIBS + Open-Meteo, без ключа)"),
+  RAINVIEWER("rainviewer", "RainViewer", "RainViewer (Радар + ИК облака до Z7, без ключа)"),
+  LIBREWXR("librewxr", "LibreWXR", "LibreWXR (Глобальный радар + ИК + прогноз, без ключа)"),
+  NASA_GIBS("nasa_gibs", "NASA GIBS", "NASA GIBS IMERG (Осадки со спутника + Open-Meteo, без ключа)"),
+  OPENWEATHER("owm", "OWM (API)", "OpenWeatherMap (Слои осадков/облаков/ветра, нужен бесплатный API-ключ)", requiresKey = true);
 
   companion object {
     fun fromId(id: String?): RadarSourceMode =
       entries.firstOrNull { it.id.equals(id?.trim(), ignoreCase = true) } ?: AUTO
   }
+}
+
+data class RadarWeatherGridPoint(
+  val latitude: Double,
+  val longitude: Double,
+  val label: String?,
+  val temperatureC: Double?,
+  val cloudCoverPct: Int?,
+  val pressureMslHpa: Double?,
+  val windSpeedKt: Double?,
+  val windDirectionDeg: Int?,
+  val windGustKt: Double?,
+  val weatherCode: Int?,
+  val capeJkg: Double?,
+  val precipitationMm: Double?,
+  val snowfallCm: Double?,
+) {
+  val isThunderstorm: Boolean
+    get() = (weatherCode in setOf(95, 96, 99)) || ((capeJkg ?: 0.0) >= 650.0 && (cloudCoverPct ?: 0) >= 35)
+
+  val hasLightning: Boolean
+    get() = (weatherCode in setOf(95, 96, 99)) || ((capeJkg ?: 0.0) >= 900.0)
+
+  val hasPrecipitation: Boolean
+    get() = (precipitationMm ?: 0.0) > 0.05 || (snowfallCm ?: 0.0) > 0.01 ||
+      (weatherCode in 51..67) || (weatherCode in 71..86) || (weatherCode in 95..99)
+
+  val isSnowOrFreezing: Boolean
+    get() = (snowfallCm ?: 0.0) > 0.01 || weatherCode in setOf(56, 57, 66, 67, 71, 73, 75, 77, 85, 86)
+
+  val isFogOrMist: Boolean
+    get() = weatherCode in setOf(45, 48)
 }
 
 data class RadarTileRequest(
@@ -50,6 +98,8 @@ data class RadarFrame(
   val colorScheme: Int = 2,
   val tileOptions: String = "1_1",
   val customTileTemplate: String? = null,
+  val layerKind: String = "radar",
+  val owmLayer: String = "precipitation_new",
 ) {
   fun tileUrl(host: String, z: Int, x: Int, y: Int, owmApiKey: String = ""): String {
     return resolveTileRequest(host, z, x, y, owmApiKey).url
@@ -61,6 +111,7 @@ data class RadarFrame(
     x: Int,
     y: Int,
     owmApiKey: String = "",
+    owmLayerOverride: String? = null,
   ): RadarTileRequest {
     val safeMaxZ = maxTileZoom.coerceIn(1, 16)
     val fetchZ = z.coerceAtMost(safeMaxZ)
@@ -71,11 +122,12 @@ data class RadarFrame(
     val fetchY = (y shr shift).coerceIn(0, nFetch - 1)
     val subCol = if (shift == 0) 0 else x and (gridSize - 1)
     val subRow = if (shift == 0) 0 else y and (gridSize - 1)
+    val resolvedOwmLayer = owmLayerOverride?.takeIf { it.isNotBlank() } ?: owmLayer
 
     val url = when {
       sourceMode == RadarSourceMode.OPENWEATHER -> {
         val cleanKey = owmApiKey.trim()
-        "https://tile.openweathermap.org/map/precipitation_new/$fetchZ/$fetchX/$fetchY.png?appid=$cleanKey"
+        "https://tile.openweathermap.org/map/$resolvedOwmLayer/$fetchZ/$fetchX/$fetchY.png?appid=$cleanKey"
       }
       !customTileTemplate.isNullOrBlank() -> {
         customTileTemplate
@@ -90,7 +142,11 @@ data class RadarFrame(
       }
     }
 
-    val key = "radar_${sourceMode.id}_${timestampEpochSec}_${fetchZ}_${fetchX}_${fetchY}"
+    val key = if (layerKind == "radar" && resolvedOwmLayer == "precipitation_new") {
+      "radar_${sourceMode.id}_${timestampEpochSec}_${fetchZ}_${fetchX}_${fetchY}"
+    } else {
+      "radar_${sourceMode.id}_${layerKind}_${resolvedOwmLayer}_${timestampEpochSec}_${fetchZ}_${fetchX}_${fetchY}"
+    }
     return RadarTileRequest(
       url = url,
       cacheKey = key,
@@ -110,7 +166,11 @@ data class RadarFrame(
     val nFetch = 1 shl fetchZ
     val fetchX = (((x shr shift) % nFetch) + nFetch) % nFetch
     val fetchY = (y shr shift).coerceIn(0, nFetch - 1)
-    return "radar_${sourceMode.id}_${timestampEpochSec}_${fetchZ}_${fetchX}_${fetchY}"
+    return if (layerKind == "radar" && owmLayer == "precipitation_new") {
+      "radar_${sourceMode.id}_${timestampEpochSec}_${fetchZ}_${fetchX}_${fetchY}"
+    } else {
+      "radar_${sourceMode.id}_${layerKind}_${owmLayer}_${timestampEpochSec}_${fetchZ}_${fetchX}_${fetchY}"
+    }
   }
 }
 
@@ -121,6 +181,7 @@ data class RadarTimelineSnapshot(
   val sourceLabel: String = "RainViewer Weather Radar",
   val activeSourceMode: RadarSourceMode = RadarSourceMode.RAINVIEWER,
   val fallbackNotice: String? = null,
+  val infraredFrames: List<RadarFrame> = emptyList(),
 )
 
 class WeatherRadarRepository(
@@ -151,6 +212,59 @@ class WeatherRadarRepository(
     }
   }
 
+  suspend fun fetchRegionalPhenomenaGrid(
+    stations: List<com.example.model.AirportStation>,
+    centerLat: Double,
+    centerLon: Double,
+    spanDeg: Double = 5.5,
+  ): Result<List<RadarWeatherGridPoint>> = withContext(Dispatchers.IO) {
+    runCatching {
+      val clampedLat = centerLat.coerceIn(-75.0, 75.0)
+      val clampedLon = centerLon.coerceIn(-175.0, 175.0)
+      val step = (spanDeg / 1.5).coerceIn(1.5, 8.0)
+
+      val targets = linkedMapOf<String, Pair<Pair<Double, Double>, String?>>()
+      // First include up to 7 nearest stations around the camera center so airport weather matches exact coordinates
+      stations
+        .sortedBy { abs(it.latitude - clampedLat) + abs(it.longitude - clampedLon) }
+        .take(7)
+        .forEach { st ->
+          val key = String.format(Locale.US, "%.2f,%.2f", st.latitude, st.longitude)
+          targets[key] = (st.latitude to st.longitude) to st.icao
+        }
+
+      // Surround with 3x3 regional grid points for cloud cover, wind barbs, thunderstorms/CAPE & pressure contours
+      for (dLat in listOf(-step, 0.0, step)) {
+        for (dLon in listOf(-step * 1.25, 0.0, step * 1.25)) {
+          val lat = (clampedLat + dLat).coerceIn(-78.0, 78.0)
+          val lon = (clampedLon + dLon).coerceIn(-179.0, 179.0)
+          val tooCloseToStation = targets.values.any { (coord, _) ->
+            abs(coord.first - lat) < 0.7 && abs(coord.second - lon) < 0.7
+          }
+          if (!tooCloseToStation && targets.size < 16) {
+            val key = String.format(Locale.US, "%.2f,%.2f", lat, lon)
+            targets[key] = (lat to lon) to null
+          }
+        }
+      }
+
+      val pointsList = targets.values.toList()
+      if (pointsList.isEmpty()) return@runCatching emptyList()
+
+      val latParam = pointsList.joinToString(",") { String.format(Locale.US, "%.3f", it.first.first) }
+      val lonParam = pointsList.joinToString(",") { String.format(Locale.US, "%.3f", it.first.second) }
+      val url = "https://api.open-meteo.com/v1/forecast" +
+        "?latitude=$latParam&longitude=$lonParam" +
+        "&current=temperature_2m,cloud_cover,pressure_msl,wind_speed_10m,wind_direction_10m,wind_gusts_10m,weather_code,cape,precipitation,snowfall" +
+        "&wind_speed_unit=kn&timezone=UTC"
+      val body = executeJsonGet(url, "Open-Meteo")
+      parseOpenMeteoPhenomenaResponse(
+        jsonBody = body,
+        requestedPoints = pointsList.map { (coord, label) -> Triple(coord.first, coord.second, label) },
+      )
+    }
+  }
+
   private fun fetchWithAutomaticFallback(): RadarTimelineSnapshot {
     val rvAttempt = runCatching { fetchRainViewerSnapshot() }
     val rvSnap = rvAttempt.getOrNull()
@@ -164,9 +278,9 @@ class WeatherRadarRepository(
       val reason = rvAttempt.exceptionOrNull()?.message?.take(60)
       return lwSnap.copy(
         fallbackNotice = if (reason != null) {
-          "RainViewer недоступен ($reason) → переключено на LibreWXR (без ключа)"
+          "RainViewer недоступен ($reason) → LibreWXR + Open-Meteo (без ключа)"
         } else {
-          "Автопереключение на LibreWXR (глобальные осадки, без ключа)"
+          "LibreWXR + Open-Meteo: радар, облака, ветер, грозы (без ключа)"
         },
       )
     }
@@ -174,20 +288,22 @@ class WeatherRadarRepository(
     val reason = lwAttempt.exceptionOrNull()?.message ?: rvAttempt.exceptionOrNull()?.message
     return buildNasaGibsSnapshot(
       fallbackNotice = if (!reason.isNullOrBlank()) {
-        "Живой радар ($reason) → показаны глобальные осадки NASA GIBS (без ключа)"
+        "Живой радар ($reason) → NASA GIBS + Open-Meteo явления (без ключа)"
       } else {
-        "Показаны глобальные спутниковые осадки NASA GIBS (без ключа)"
+        "NASA GIBS + Open-Meteo (осадки, облака, ветер, грозы, давление)"
       },
     )
   }
 
   private fun fetchRainViewerSnapshot(): RadarTimelineSnapshot {
     val body = executeJsonGet(RAINVIEWER_MAPS_URL, "RainViewer")
-    if (body.contains("api key", ignoreCase = true) || body.contains("required", ignoreCase = true)) {
-      error("RainViewer запросил API-ключ")
-    }
-    val snap = parseRainViewerJson(body, sourceMode = RadarSourceMode.RAINVIEWER)
-    if (snap.frames.isEmpty()) {
+    val snap = runCatching {
+      parseRainViewerJson(body, sourceMode = RadarSourceMode.RAINVIEWER)
+    }.getOrNull()
+    if (snap == null || snap.frames.isEmpty()) {
+      if (body.contains("api key", ignoreCase = true) || body.contains("required", ignoreCase = true)) {
+        error("RainViewer запросил API-ключ")
+      }
       error("RainViewer не вернул активных кадров")
     }
     return snap
@@ -283,10 +399,23 @@ class WeatherRadarRepository(
             isNowcast = false,
             maxTileZoom = 10,
             sourceMode = RadarSourceMode.OPENWEATHER,
+            owmLayer = "precipitation_new",
+          ),
+        ),
+        infraredFrames = listOf(
+          RadarFrame(
+            timestampEpochSec = epochSec,
+            path = "/map/clouds_new",
+            timeUtcLabel = "${utcFmt.format(Date(nowMillis))} (OWM Clouds)",
+            isNowcast = false,
+            maxTileZoom = 10,
+            sourceMode = RadarSourceMode.OPENWEATHER,
+            layerKind = "satellite",
+            owmLayer = "clouds_new",
           ),
         ),
         generatedAtMillis = nowMillis,
-        sourceLabel = "OpenWeatherMap Precipitation (API-ключ)",
+        sourceLabel = "OpenWeatherMap Multi-Layer (API-ключ)",
         activeSourceMode = RadarSourceMode.OPENWEATHER,
       )
     }
@@ -309,8 +438,11 @@ class WeatherRadarRepository(
       val radarObj = root.optJSONObject("radar") ?: JSONObject()
       val pastArr = radarObj.optJSONArray("past")
       val nowcastArr = radarObj.optJSONArray("nowcast")
+      val satObj = root.optJSONObject("satellite")
+      val irArr = satObj?.optJSONArray("infrared")
 
       val maxZoom = if (sourceMode == RadarSourceMode.RAINVIEWER) 7 else 10
+      val maxIrZoom = if (sourceMode == RadarSourceMode.RAINVIEWER) 7 else 8
       val utcFmt = SimpleDateFormat("HH:mm'Z'", Locale.US).apply {
         timeZone = TimeZone.getTimeZone("UTC")
       }
@@ -358,13 +490,83 @@ class WeatherRadarRepository(
         }
       }
 
+      val infraredFrames = mutableListOf<RadarFrame>()
+      if (irArr != null) {
+        val startIdx = (irArr.length() - 10).coerceAtLeast(0)
+        for (i in startIdx until irArr.length()) {
+          val obj = irArr.optJSONObject(i) ?: continue
+          val ts = obj.optLong("time", 0L)
+          val path = obj.optString("path", "").trim()
+          if (ts > 0L && path.isNotBlank()) {
+            infraredFrames.add(
+              RadarFrame(
+                timestampEpochSec = ts,
+                path = path,
+                timeUtcLabel = utcFmt.format(Date(ts * 1000L)),
+                isNowcast = false,
+                maxTileZoom = maxIrZoom,
+                sourceMode = sourceMode,
+                colorScheme = 0,
+                tileOptions = "0_0",
+                layerKind = "satellite",
+              ),
+            )
+          }
+        }
+      }
+
       return RadarTimelineSnapshot(
         host = host,
         frames = frames,
         generatedAtMillis = nowMillis,
         sourceLabel = sourceLabel,
         activeSourceMode = sourceMode,
+        infraredFrames = infraredFrames,
       )
+    }
+
+    fun parseOpenMeteoPhenomenaResponse(
+      jsonBody: String,
+      requestedPoints: List<Triple<Double, Double, String?>> = emptyList(),
+    ): List<RadarWeatherGridPoint> {
+      val trimmed = jsonBody.trim()
+      if (trimmed.isEmpty()) return emptyList()
+      val items = mutableListOf<JSONObject>()
+      if (trimmed.startsWith("[")) {
+        val arr = JSONArray(trimmed)
+        for (i in 0 until arr.length()) {
+          arr.optJSONObject(i)?.let { items.add(it) }
+        }
+      } else {
+        items.add(JSONObject(trimmed))
+      }
+
+      val out = mutableListOf<RadarWeatherGridPoint>()
+      items.forEachIndexed { idx, item ->
+        val cur = item.optJSONObject("current") ?: return@forEachIndexed
+        val fallback = requestedPoints.getOrNull(idx)
+        val lat = if (item.has("latitude")) item.optDouble("latitude") else fallback?.first ?: return@forEachIndexed
+        val lon = if (item.has("longitude")) item.optDouble("longitude") else fallback?.second ?: return@forEachIndexed
+        if (lat.isNaN() || lon.isNaN()) return@forEachIndexed
+        out.add(
+          RadarWeatherGridPoint(
+            latitude = lat,
+            longitude = lon,
+            label = fallback?.third,
+            temperatureC = if (cur.has("temperature_2m") && !cur.isNull("temperature_2m")) cur.optDouble("temperature_2m") else null,
+            cloudCoverPct = if (cur.has("cloud_cover") && !cur.isNull("cloud_cover")) cur.optInt("cloud_cover") else null,
+            pressureMslHpa = if (cur.has("pressure_msl") && !cur.isNull("pressure_msl")) cur.optDouble("pressure_msl") else null,
+            windSpeedKt = if (cur.has("wind_speed_10m") && !cur.isNull("wind_speed_10m")) cur.optDouble("wind_speed_10m") else null,
+            windDirectionDeg = if (cur.has("wind_direction_10m") && !cur.isNull("wind_direction_10m")) cur.optInt("wind_direction_10m") else null,
+            windGustKt = if (cur.has("wind_gusts_10m") && !cur.isNull("wind_gusts_10m")) cur.optDouble("wind_gusts_10m") else null,
+            weatherCode = if (cur.has("weather_code") && !cur.isNull("weather_code")) cur.optInt("weather_code") else null,
+            capeJkg = if (cur.has("cape") && !cur.isNull("cape")) cur.optDouble("cape") else null,
+            precipitationMm = if (cur.has("precipitation") && !cur.isNull("precipitation")) cur.optDouble("precipitation") else null,
+            snowfallCm = if (cur.has("snowfall") && !cur.isNull("snowfall")) cur.optDouble("snowfall") else null,
+          ),
+        )
+      }
+      return out
     }
   }
 }

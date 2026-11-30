@@ -1,13 +1,20 @@
 package com.example.windows
 
+import com.example.data.RadarPhenomenonLayer
 import com.example.data.RadarSourceMode
 import com.example.data.RadarTimelineSnapshot
+import com.example.data.RadarWeatherGridPoint
 import com.example.data.WeatherRadarRepository
 import com.example.domain.AirportMapProjection
 import com.example.domain.MapLayerStyle
 import com.example.domain.MapRegionPreset
 import com.example.domain.MapViewportCamera
+import com.example.domain.UnitConverter
 import com.example.model.AirportStation
+import com.example.model.AppLanguage
+import com.example.model.PressureUnit
+import com.example.model.SigmetAlert
+import com.example.model.WindSpeedUnit
 import java.awt.AlphaComposite
 import java.awt.BasicStroke
 import java.awt.BorderLayout
@@ -18,6 +25,7 @@ import java.awt.FlowLayout
 import java.awt.Font
 import java.awt.Graphics
 import java.awt.Graphics2D
+import java.awt.Insets
 import java.awt.Point
 import java.awt.Rectangle
 import java.awt.RenderingHints
@@ -26,6 +34,7 @@ import java.awt.event.MouseEvent
 import java.awt.event.MouseWheelEvent
 import java.awt.geom.Path2D
 import java.io.File
+import java.util.Locale
 import java.util.Properties
 import java.util.concurrent.Executors
 import javax.swing.BorderFactory
@@ -39,7 +48,11 @@ import javax.swing.JSlider
 import javax.swing.JTextField
 import javax.swing.SwingUtilities
 import javax.swing.Timer
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.roundToInt
+import kotlin.math.sin
 
 class WeatherRadarDesktopPanel(
   private val onBackToBoard: () -> Unit,
@@ -54,7 +67,9 @@ class WeatherRadarDesktopPanel(
 
   private var sourceMode: RadarSourceMode = RadarSourceMode.AUTO
   private var owmApiKey: String = ""
+  private var activePhenomenon: RadarPhenomenonLayer = RadarPhenomenonLayer.ALL
   private var timeline: RadarTimelineSnapshot? = null
+  private var phenomenaGrid: List<RadarWeatherGridPoint> = emptyList()
   private var selectedFrameIndex: Int = 0
   private var isPlaying: Boolean = false
   private var isLoading: Boolean = false
@@ -63,8 +78,10 @@ class WeatherRadarDesktopPanel(
   private var currentState: DesktopUiState? = null
 
   private val topBar = JPanel(BorderLayout(8, 4))
+  private val filterBar = JPanel(FlowLayout(FlowLayout.LEFT, 5, 3))
+  private val filterButtons = linkedMapOf<RadarPhenomenonLayer, JButton>()
   private val backBtn = JButton("← На табло")
-  private val titleLbl = JLabel("Метеорадар осадков (без ключа: Авто / LibreWXR / NASA GIBS)")
+  private val titleLbl = JLabel("Метеорадар (осадки, ИК облака, ветер, грозы, давление)")
   private val apiSourceBtn = JButton("Источник / API")
   private val layerToggleBtn = JButton("Тёмная карта")
   private val centerAirportBtn = JButton("Центр")
@@ -105,6 +122,26 @@ class WeatherRadarDesktopPanel(
     topBar.add(leftHdr, BorderLayout.WEST)
     topBar.add(rightHdr, BorderLayout.EAST)
 
+    RadarPhenomenonLayer.entries.forEach { layer ->
+      val btn = JButton(layer.labelRu).apply {
+        font = Font("Segoe UI", Font.BOLD, 11)
+        addActionListener {
+          activePhenomenon = layer
+          updateTimelineUi()
+          refreshUi()
+        }
+      }
+      filterButtons[layer] = btn
+      filterBar.add(btn)
+    }
+
+    val northStack = JPanel().apply {
+      layout = BoxLayout(this, BoxLayout.Y_AXIS)
+      isOpaque = false
+      add(topBar)
+      add(filterBar)
+    }
+
     statusLbl.font = Font("Segoe UI", Font.PLAIN, 11)
     statusLbl.border = BorderFactory.createEmptyBorder(2, 6, 2, 6)
 
@@ -130,12 +167,14 @@ class WeatherRadarDesktopPanel(
       add(statusLbl, BorderLayout.SOUTH)
     }
 
-    add(topBar, BorderLayout.NORTH)
+    add(northStack, BorderLayout.NORTH)
     add(canvas, BorderLayout.CENTER)
     add(southPanel, BorderLayout.SOUTH)
 
     wireActions()
   }
+
+  private fun isEn(): Boolean = currentState?.appLanguage == AppLanguage.EN
 
   private fun loadSavedRadarSettings() {
     runCatching {
@@ -171,7 +210,10 @@ class WeatherRadarDesktopPanel(
       refreshUi()
     }
     centerAirportBtn.addActionListener {
-      currentState?.station?.let { canvas.centerOn(it) }
+      currentState?.station?.let {
+        canvas.centerOn(it)
+        loadTimeline()
+      }
     }
     playBtn.addActionListener { setPlaying(!isPlaying) }
     frameSlider.addChangeListener {
@@ -187,10 +229,11 @@ class WeatherRadarDesktopPanel(
   private fun showSourceAndApiDialog() {
     val owner = SwingUtilities.getWindowAncestor(this)
     val pal = currentState?.palette ?: NightDesktopPalette
-    val dialog = JDialog(owner, "Источник метеорадара и API")
+    val en = isEn()
+    val dialog = JDialog(owner, if (en) "Weather Radar Source & API" else "Источник метеорадара и API")
     dialog.isModal = true
     dialog.defaultCloseOperation = JDialog.DISPOSE_ON_CLOSE
-    dialog.setSize(520, 290)
+    dialog.setSize(540, 300)
     dialog.setLocationRelativeTo(this)
 
     val root = JPanel(BorderLayout(10, 10)).apply {
@@ -199,8 +242,11 @@ class WeatherRadarDesktopPanel(
     val infoLbl = JLabel().apply {
       putClientProperty(
         "htmlBody",
-        "<b>API-ключ НЕ требуется</b> для режимов «Авто», «RainViewer (до Z7)», «LibreWXR» и «NASA GIBS».<br/>" +
-          "Опциональный бесплатный ключ OpenWeatherMap можно получить на <i>openweathermap.org/api</i>.",
+        if (en) {
+          "<b>NO API key required</b> for Auto, RainViewer (to Z7), LibreWXR & NASA GIBS + Open-Meteo weather phenomena (wind, storms/⚡, clouds, pressure).<br/>Optional free OpenWeatherMap key: <i>openweathermap.org/api</i>."
+        } else {
+          "<b>API-ключ НЕ требуется</b> для режимов «Авто», «RainViewer (до Z7)», «LibreWXR» и «NASA GIBS» + явления Open-Meteo (ветер, грозы/⚡, облака, давление).<br/>Опциональный бесплатный ключ OpenWeatherMap: <i>openweathermap.org/api</i>."
+        },
       )
     }
     val form = JPanel().apply {
@@ -210,13 +256,13 @@ class WeatherRadarDesktopPanel(
       selectedIndex = sourceMode.ordinal
     }
     val keyField = JTextField(owmApiKey, 32)
-    form.add(JLabel("Источник радиолокации осадков:"))
+    form.add(JLabel(if (en) "Radar source:" else "Источник радиолокации:"))
     form.add(sourceCombo)
-    form.add(JLabel("OpenWeatherMap API Key (только для режима OpenWeatherMap):"))
+    form.add(JLabel(if (en) "OpenWeatherMap API Key (OWM mode only):" else "OpenWeatherMap API Key (только для режима OpenWeatherMap):"))
     form.add(keyField)
 
     val buttons = JPanel(FlowLayout(FlowLayout.RIGHT, 8, 0)).apply {
-      val saveBtn = JButton("Применить").apply {
+      val saveBtn = JButton(if (en) "Apply" else "Применить").apply {
         putClientProperty("accentStyled", true)
         addActionListener {
           sourceMode = RadarSourceMode.entries[sourceCombo.selectedIndex.coerceIn(0, RadarSourceMode.entries.lastIndex)]
@@ -226,7 +272,7 @@ class WeatherRadarDesktopPanel(
           loadTimeline()
         }
       }
-      val cancelBtn = JButton("Закрыть").apply { addActionListener { dialog.dispose() } }
+      val cancelBtn = JButton(if (en) "Close" else "Закрыть").apply { addActionListener { dialog.dispose() } }
       add(cancelBtn)
       add(saveBtn)
     }
@@ -246,7 +292,12 @@ class WeatherRadarDesktopPanel(
     } else {
       if (animTimer.isRunning) animTimer.stop()
     }
-    playBtn.text = if (isPlaying) "❚❚ Пауза" else "▶ Старт"
+    val en = isEn()
+    playBtn.text = if (isPlaying) {
+      if (en) "❚❚ Pause" else "❚❚ Пауза"
+    } else {
+      if (en) "▶ Play" else "▶ Старт"
+    }
   }
 
   fun onShown(state: DesktopUiState) {
@@ -263,18 +314,29 @@ class WeatherRadarDesktopPanel(
     refreshUi()
     val targetSource = sourceMode
     val targetKey = owmApiKey
+    val targetStations = currentState?.let { listOf(it.station) + it.mapStations }?.distinctBy { it.icao }.orEmpty()
+    val cam = canvas.currentCamera()
     bgExecutor.submit {
-      val res = kotlinx.coroutines.runBlocking {
-        radarRepo.fetchLatestTimeline(preferredSource = targetSource, owmApiKey = targetKey)
+      val (res, gridRes) = kotlinx.coroutines.runBlocking {
+        val tRes = radarRepo.fetchLatestTimeline(preferredSource = targetSource, owmApiKey = targetKey)
+        val gRes = radarRepo.fetchRegionalPhenomenaGrid(
+          stations = targetStations,
+          centerLat = currentState?.station?.latitude ?: cam.centerLat,
+          centerLon = currentState?.station?.longitude ?: cam.centerLon,
+        )
+        tRes to gRes
       }
       SwingUtilities.invokeLater {
         isLoading = false
+        gridRes.onSuccess { pts ->
+          if (pts.isNotEmpty()) phenomenaGrid = pts
+        }
         res.onSuccess { snap ->
           timeline = snap
           selectedFrameIndex = (snap.frames.lastIndex).coerceAtLeast(0)
           errorMessage = null
         }.onFailure { err ->
-          errorMessage = err.message ?: "Ошибка загрузки данных радара"
+          errorMessage = err.message ?: if (isEn()) "Radar fetch error" else "Ошибка загрузки данных радара"
         }
         updateTimelineUi()
         refreshUi()
@@ -288,6 +350,13 @@ class WeatherRadarDesktopPanel(
     refreshUi()
   }
 
+  private fun activeIrFrame(frames: List<com.example.data.RadarFrame>): com.example.data.RadarFrame? {
+    val irFrames = timeline?.infraredFrames.orEmpty()
+    if (irFrames.isEmpty()) return null
+    val irIdx = if (frames.size <= 1) irFrames.lastIndex else (selectedFrameIndex * irFrames.size / frames.size.coerceAtLeast(1)).coerceIn(0, irFrames.lastIndex)
+    return irFrames.getOrNull(irIdx)
+  }
+
   private fun updateTimelineUi() {
     val frames = timeline?.frames.orEmpty()
     val maxIdx = (frames.lastIndex).coerceAtLeast(0)
@@ -298,27 +367,43 @@ class WeatherRadarDesktopPanel(
       frameSlider.value = selectedFrameIndex.coerceIn(0, maxIdx)
     }
     val curFrame = frames.getOrNull(selectedFrameIndex)
-    frameTimeLbl.text = if (curFrame != null) {
-      curFrame.timeUtcLabel
-    } else {
-      "--:--Z"
-    }
-    canvas.updateFrame(curFrame)
+    frameTimeLbl.text = curFrame?.timeUtcLabel ?: "--:--Z"
+    canvas.updateFrames(
+      frame = curFrame,
+      irFrame = activeIrFrame(frames),
+      phenomena = phenomenaGrid,
+      phenomenonFilter = activePhenomenon,
+    )
   }
 
   private fun refreshUi() {
     val state = currentState ?: return
     val pal = state.palette
+    val en = state.appLanguage == AppLanguage.EN
     background = pal.bezelSurface
     topBar.background = pal.panelSurface
     topBar.border = BorderFactory.createLineBorder(pal.border, 1)
+    filterBar.background = pal.panelSurface
+    filterBar.border = BorderFactory.createLineBorder(pal.border, 1)
     controlsBar.background = pal.panelSurface
     controlsBar.border = BorderFactory.createLineBorder(pal.border, 1)
-    apiSourceBtn.text = "Источник: ${sourceMode.shortLabel}"
-    layerToggleBtn.text = if (useDarkMap) "Тёмная карта" else "Светлая карта"
-    refreshBtn.text = if (isLoading) "Загрузка…" else "↻ Обновить"
+
+    backBtn.text = if (en) "← Board" else "← На табло"
+    titleLbl.text = if (en) {
+      "Weather Radar (Precip, IR Clouds, Wind, Storms ⚡, Press)"
+    } else {
+      "Метеорадар (осадки, ИК облака, ветер, грозы ⚡, давление)"
+    }
+    apiSourceBtn.text = "${if (en) "Source" else "Источник"}: ${sourceMode.shortLabel}"
+    layerToggleBtn.text = if (useDarkMap) {
+      if (en) "Dark Map" else "Тёмная карта"
+    } else {
+      if (en) "Light Map" else "Светлая карта"
+    }
+    refreshBtn.text = if (isLoading) (if (en) "Loading…" else "Загрузка…") else (if (en) "↻ Refresh" else "↻ Обновить")
     refreshBtn.isEnabled = !isLoading
-    centerAirportBtn.text = "Центр ${state.station.icao}"
+    centerAirportBtn.text = "${if (en) "Center" else "Центр"} ${state.station.icao}"
+    playBtn.text = if (isPlaying) (if (en) "❚❚ Pause" else "❚❚ Пауза") else (if (en) "▶ Play" else "▶ Старт")
 
     val frames = timeline?.frames.orEmpty()
     val curFrame = frames.getOrNull(selectedFrameIndex)
@@ -326,20 +411,43 @@ class WeatherRadarDesktopPanel(
     val notice = timeline?.fallbackNotice
     statusLbl.text = when {
       errorMessage != null -> "⚠ $errorMessage"
-      isLoading -> "Обновление снимков радара…"
-      !notice.isNullOrBlank() && curFrame != null -> "$notice · Кадр ${selectedFrameIndex + 1}/${frames.size} (${curFrame.timeUtcLabel})"
-      curFrame != null -> "Кадр ${selectedFrameIndex + 1}/${frames.size} · $srcName (${curFrame.timeUtcLabel}) · Нажмите на аэропорт для открытия"
-      else -> "Нажмите «Обновить» для загрузки радиолокационной карты осадков"
+      isLoading -> if (en) "Refreshing radar & phenomena grid…" else "Обновление снимков радара и явлений…"
+      !notice.isNullOrBlank() && curFrame != null -> "$notice · ${if (en) "Frame" else "Кадр"} ${selectedFrameIndex + 1}/${frames.size} (${curFrame.timeUtcLabel})"
+      curFrame != null -> "${if (en) "Frame" else "Кадр"} ${selectedFrameIndex + 1}/${frames.size} · $srcName (${curFrame.timeUtcLabel}) · ${if (en) "Grid" else "Точек явлений"}: ${phenomenaGrid.size}"
+      else -> if (en) "Click Refresh to load weather radar & phenomena" else "Нажмите «Обновить» для загрузки карты явлений"
     }
 
     canvas.updateData(
       stations = state.mapStations,
       activeStation = state.station,
       frame = curFrame,
+      irFrame = activeIrFrame(frames),
+      phenomena = phenomenaGrid,
+      activeSigmets = state.activeSigmets,
+      phenomenonFilter = activePhenomenon,
+      windUnit = state.windUnit,
+      pressureUnit = state.pressureUnit,
       layerStyle = if (useDarkMap) MapLayerStyle.CARTO_DARK else MapLayerStyle.CARTO_VOYAGER,
       palette = pal,
     )
     DesktopThemeHelper.applyThemeTree(this, pal, skipComponents = setOf(canvas))
+
+    filterButtons.forEach { (layer, btn) ->
+      val selected = layer == activePhenomenon
+      val label = if (en) layer.labelEn else layer.labelRu
+      val suffix = if (layer == RadarPhenomenonLayer.SIGMET && state.activeSigmets.isNotEmpty()) " (${state.activeSigmets.size})" else ""
+      btn.text = "$label$suffix"
+      btn.putClientProperty("preserveForeground", selected)
+      if (selected) btn.foreground = pal.metarAmber
+      DesktopThemeHelper.styleButton(
+        btn = btn,
+        pal = pal,
+        isActive = selected,
+        accentBorder = if (selected) pal.metarAmber else null,
+        padding = Insets(3, 8, 3, 8),
+      )
+    }
+
     statusLbl.foreground = when {
       errorMessage != null -> pal.tailwindNegative
       !notice.isNullOrBlank() -> pal.metarAmber
@@ -355,6 +463,12 @@ class WeatherRadarDesktopPanel(
     private var stations: List<AirportStation> = emptyList()
     private var activeStation: AirportStation? = null
     private var frame: com.example.data.RadarFrame? = null
+    private var irFrame: com.example.data.RadarFrame? = null
+    private var phenomena: List<RadarWeatherGridPoint> = emptyList()
+    private var activeSigmets: List<SigmetAlert> = emptyList()
+    private var phenomenonFilter: RadarPhenomenonLayer = RadarPhenomenonLayer.ALL
+    private var windUnit: WindSpeedUnit = WindSpeedUnit.KT
+    private var pressureUnit: PressureUnit = PressureUnit.HPA
     private var layerStyle: MapLayerStyle = MapLayerStyle.CARTO_DARK
     private var palette: DesktopPalette = NightDesktopPalette
     private var camera: MapViewportCamera = MapViewportCamera(centerLat = 39.0, centerLon = 58.0, zoom = 5.0)
@@ -394,6 +508,8 @@ class WeatherRadarDesktopPanel(
       }
     }
 
+    fun currentCamera(): MapViewportCamera = camera
+
     fun adjustZoom(delta: Double) {
       camera = camera.copy(zoom = (camera.zoom + delta).coerceIn(2.0, 10.0))
       repaint()
@@ -405,8 +521,16 @@ class WeatherRadarDesktopPanel(
       repaint()
     }
 
-    fun updateFrame(next: com.example.data.RadarFrame?) {
-      frame = next
+    fun updateFrames(
+      frame: com.example.data.RadarFrame?,
+      irFrame: com.example.data.RadarFrame?,
+      phenomena: List<RadarWeatherGridPoint>,
+      phenomenonFilter: RadarPhenomenonLayer,
+    ) {
+      this.frame = frame
+      this.irFrame = irFrame
+      this.phenomena = phenomena
+      this.phenomenonFilter = phenomenonFilter
       repaint()
     }
 
@@ -414,12 +538,24 @@ class WeatherRadarDesktopPanel(
       stations: List<AirportStation>,
       activeStation: AirportStation,
       frame: com.example.data.RadarFrame?,
+      irFrame: com.example.data.RadarFrame?,
+      phenomena: List<RadarWeatherGridPoint>,
+      activeSigmets: List<SigmetAlert>,
+      phenomenonFilter: RadarPhenomenonLayer,
+      windUnit: WindSpeedUnit,
+      pressureUnit: PressureUnit,
       layerStyle: MapLayerStyle,
       palette: DesktopPalette,
     ) {
       this.stations = stations
       this.activeStation = activeStation
       this.frame = frame
+      this.irFrame = irFrame
+      this.phenomena = phenomena
+      this.activeSigmets = activeSigmets
+      this.phenomenonFilter = phenomenonFilter
+      this.windUnit = windUnit
+      this.pressureUnit = pressureUnit
       this.layerStyle = layerStyle
       this.palette = palette
       repaint()
@@ -445,6 +581,13 @@ class WeatherRadarDesktopPanel(
           cameraInitialized = true
         }
 
+        val showPrecip = phenomenonFilter == RadarPhenomenonLayer.ALL || phenomenonFilter == RadarPhenomenonLayer.PRECIPITATION
+        val showClouds = phenomenonFilter == RadarPhenomenonLayer.ALL || phenomenonFilter == RadarPhenomenonLayer.CLOUDS_IR
+        val showWind = phenomenonFilter == RadarPhenomenonLayer.ALL || phenomenonFilter == RadarPhenomenonLayer.WIND
+        val showStorms = phenomenonFilter == RadarPhenomenonLayer.ALL || phenomenonFilter == RadarPhenomenonLayer.STORMS
+        val showPressureTemp = phenomenonFilter == RadarPhenomenonLayer.ALL || phenomenonFilter == RadarPhenomenonLayer.PRESSURE_TEMP
+        val showSigmet = phenomenonFilter == RadarPhenomenonLayer.ALL || phenomenonFilter == RadarPhenomenonLayer.SIGMET
+
         val isDark = layerStyle == MapLayerStyle.CARTO_DARK
         g2.color = if (isDark) Color(0x0D, 0x15, 0x20) else Color(0xEC, 0xEF, 0xEA)
         g2.fillRect(0, 0, width, height)
@@ -464,6 +607,12 @@ class WeatherRadarDesktopPanel(
 
         val tiles = AirportMapProjection.visibleTiles(camera, w, h)
         val radarHost = timeline?.host ?: "https://tilecache.rainviewer.com"
+        val owmExtraLayer = when {
+          sourceMode == RadarSourceMode.OPENWEATHER && phenomenonFilter == RadarPhenomenonLayer.WIND -> "wind_new"
+          sourceMode == RadarSourceMode.OPENWEATHER && phenomenonFilter == RadarPhenomenonLayer.PRESSURE_TEMP -> "pressure_new"
+          else -> null
+        }
+
         tiles.forEach { tile ->
           val baseImg = DesktopMapTileCache.getOrFetch(layerStyle, tile.z, tile.x, tile.y) { repaint() }
           val dx = tile.drawX.toInt()
@@ -472,9 +621,29 @@ class WeatherRadarDesktopPanel(
           if (baseImg != null) {
             g2.drawImage(baseImg, dx, dy, sizePx, sizePx, null)
           }
-          val radarFrame = frame
+
+          val cloudFrame = if (showClouds) irFrame else null
+          if (cloudFrame != null) {
+            val irReq = cloudFrame.resolveTileRequest(radarHost, tile.z, tile.x, tile.y, owmApiKey)
+            val irImg = DesktopMapTileCache.getOrFetchUrl(irReq.cacheKey, irReq.url) { repaint() }
+            if (irImg != null) {
+              val srcW = (irImg.width / irReq.subGridSize).coerceAtLeast(1)
+              val srcH = (irImg.height / irReq.subGridSize).coerceAtLeast(1)
+              val sx1 = (irReq.subCol * srcW).coerceIn(0, (irImg.width - srcW).coerceAtLeast(0))
+              val sy1 = (irReq.subRow * srcH).coerceIn(0, (irImg.height - srcH).coerceAtLeast(0))
+              val prevComp = g2.composite
+              g2.composite = AlphaComposite.getInstance(
+                AlphaComposite.SRC_OVER,
+                if (phenomenonFilter == RadarPhenomenonLayer.CLOUDS_IR) 0.65f else 0.40f,
+              )
+              g2.drawImage(irImg, dx, dy, dx + sizePx, dy + sizePx, sx1, sy1, sx1 + srcW, sy1 + srcH, null)
+              g2.composite = prevComp
+            }
+          }
+
+          val radarFrame = if (showPrecip || owmExtraLayer != null) frame else null
           if (radarFrame != null) {
-            val req = radarFrame.resolveTileRequest(radarHost, tile.z, tile.x, tile.y, owmApiKey)
+            val req = radarFrame.resolveTileRequest(radarHost, tile.z, tile.x, tile.y, owmApiKey, owmExtraLayer)
             val radarImg = DesktopMapTileCache.getOrFetchUrl(req.cacheKey, req.url) { repaint() }
             if (radarImg != null) {
               val srcW = (radarImg.width / req.subGridSize).coerceAtLeast(1)
@@ -498,6 +667,80 @@ class WeatherRadarDesktopPanel(
               g2.composite = prevComp
             }
           }
+        }
+
+        // Open-Meteo Gridded Weather Phenomena
+        phenomena.forEach { gp ->
+          val p = AirportMapProjection.projectMercator(gp.latitude, gp.longitude, camera, w, h)
+          if (p.x < -40 || p.x > w + 40 || p.y < -40 || p.y > h + 40) return@forEach
+
+          if (showClouds) {
+            val cover = (gp.cloudCoverPct ?: 0).coerceIn(0, 100)
+            if (cover >= 15) {
+              val alpha = ((cover / 100f) * if (phenomenonFilter == RadarPhenomenonLayer.CLOUDS_IR) 95 else 50).toInt().coerceIn(20, 110)
+              val r = 24 + (cover * 0.22).toInt()
+              g2.color = Color(203, 213, 225, alpha)
+              g2.fillOval((p.x - r).toInt(), (p.y - r).toInt(), r * 2, r * 2)
+              if (phenomenonFilter == RadarPhenomenonLayer.CLOUDS_IR || gp.label == null) {
+                drawBadge(g2, "☁ $cover%", p.x.toInt(), (p.y - if (showWind) 18 else 0).toInt(), Color(30, 41, 59, 205), Color(226, 232, 240))
+              }
+            }
+          }
+
+          if (showPrecip && (gp.hasPrecipitation || gp.isFogOrMist)) {
+            val txt = when {
+              gp.isSnowOrFreezing -> "❄ ${String.format(Locale.US, "%.1f", gp.snowfallCm ?: gp.precipitationMm ?: 0.0)}"
+              gp.isFogOrMist -> "🌫 FG"
+              else -> "🌧 ${String.format(Locale.US, "%.1f", gp.precipitationMm ?: 0.0)}mm"
+            }
+            val bg = if (gp.isSnowOrFreezing) Color(3, 105, 161, 210) else Color(29, 78, 216, 210)
+            drawBadge(g2, txt, p.x.toInt(), (p.y + 18).toInt(), bg, Color.WHITE)
+          }
+
+          if (showStorms && (gp.isThunderstorm || gp.hasLightning || (gp.capeJkg ?: 0.0) >= 450.0)) {
+            val sr = if (gp.hasLightning) 36 else 26
+            val stormClr = if (gp.hasLightning) Color(239, 68, 68) else Color(168, 85, 247)
+            g2.color = Color(stormClr.red, stormClr.green, stormClr.blue, 55)
+            g2.fillOval((p.x - sr).toInt(), (p.y - sr).toInt(), sr * 2, sr * 2)
+            g2.color = Color(stormClr.red, stormClr.green, stormClr.blue, 215)
+            g2.stroke = BasicStroke(1.8f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND, 10f, floatArrayOf(5f, 4f), 0f)
+            g2.drawOval((p.x - sr).toInt(), (p.y - sr).toInt(), sr * 2, sr * 2)
+            val capeVal = (gp.capeJkg ?: 0.0).roundToInt()
+            val lbl = if (gp.hasLightning) "⚡ TS" else "CB $capeVal"
+            drawBadge(g2, lbl, p.x.toInt(), (p.y - 20).toInt(), Color(76, 29, 149, 225), Color(253, 224, 71))
+          }
+
+          if (showWind && gp.windSpeedKt != null && gp.windDirectionDeg != null) {
+            val windClr = if ((gp.windGustKt ?: gp.windSpeedKt) >= 25.0) Color(255, 152, 26) else Color(56, 189, 248)
+            drawWindBarb(g2, p.x, p.y, gp.windDirectionDeg, gp.windSpeedKt, windClr)
+            if (phenomenonFilter == RadarPhenomenonLayer.WIND || gp.label != null) {
+              val spdConv = UnitConverter.convertWindFromKnots(gp.windSpeedKt, windUnit).roundToInt()
+              val gustSuffix = gp.windGustKt?.takeIf { it > gp.windSpeedKt + 4.0 }?.let {
+                "G${UnitConverter.convertWindFromKnots(it, windUnit).roundToInt()}"
+              }.orEmpty()
+              drawBadge(g2, "$spdConv$gustSuffix", (p.x + 22).toInt(), (p.y + 12).toInt(), Color(15, 23, 42, 205), Color(125, 211, 252))
+            }
+          }
+
+          if (showPressureTemp && gp.pressureMslHpa != null && gp.temperatureC != null) {
+            val pStr = if (pressureUnit == PressureUnit.HPA) "${gp.pressureMslHpa.roundToInt()}" else String.format(Locale.US, "%.2f", gp.pressureMslHpa * 0.02953)
+            val tStr = "${gp.temperatureC.roundToInt()}°"
+            drawBadge(g2, "$pStr · $tStr", p.x.toInt(), (p.y + if (showWind) 26 else 12).toInt(), Color(17, 24, 39, 205), Color(251, 191, 36))
+          }
+        }
+
+        // Active SIGMET overlay around active station
+        val curSt = activeStation
+        if (showSigmet && curSt != null && activeSigmets.isNotEmpty()) {
+          val cp = AirportMapProjection.projectMercator(curSt.latitude, curSt.longitude, camera, w, h)
+          val sr = 76
+          g2.color = Color(239, 68, 68, 34)
+          g2.fillOval((cp.x - sr).toInt(), (cp.y - sr).toInt(), sr * 2, sr * 2)
+          g2.color = Color(239, 68, 68, 215)
+          g2.stroke = BasicStroke(2f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND, 10f, floatArrayOf(7f, 5f), 0f)
+          g2.drawOval((cp.x - sr).toInt(), (cp.y - sr).toInt(), sr * 2, sr * 2)
+          val sigSummary = activeSigmets.take(2).joinToString(" / ") { it.hazard.code }
+          drawBadge(g2, "⚠ SIGMET: $sigSummary", cp.x.toInt(), (cp.y - 68).toInt(), Color(153, 27, 27, 225), Color.WHITE)
         }
 
         pinHits.clear()
@@ -526,6 +769,65 @@ class WeatherRadarDesktopPanel(
         }
       } finally {
         g2.dispose()
+      }
+    }
+
+    private fun drawBadge(g2: Graphics2D, text: String, cx: Int, cy: Int, bg: Color, fg: Color) {
+      g2.font = Font("Consolas", Font.BOLD, 10)
+      val fm = g2.fontMetrics
+      val tw = fm.stringWidth(text)
+      val boxW = tw + 8
+      val boxH = 14
+      val bx = cx - boxW / 2
+      val by = cy - boxH / 2
+      g2.color = bg
+      g2.fillRoundRect(bx, by, boxW, boxH, 4, 4)
+      g2.color = fg
+      g2.drawString(text, bx + 4, by + 11)
+    }
+
+    private fun drawWindBarb(g2: Graphics2D, cx: Float, cy: Float, dirFromDeg: Int, speedKt: Double, color: Color) {
+      val rad = (dirFromDeg - 90.0) * PI / 180.0
+      val ux = cos(rad).toFloat()
+      val uy = sin(rad).toFloat()
+      val shaftLen = 26f
+      val tipX = cx + ux * shaftLen
+      val tipY = cy + uy * shaftLen
+      g2.color = color
+      g2.stroke = BasicStroke(2f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND)
+      g2.drawLine(cx.toInt(), cy.toInt(), tipX.toInt(), tipY.toInt())
+
+      val px = -uy
+      val py = ux
+      var rem = speedKt.roundToInt().coerceAtLeast(0)
+      var pos = 0f
+      while (rem >= 50 && pos < shaftLen - 6f) {
+        val b1x = tipX - ux * pos
+        val b1y = tipY - uy * pos
+        val b2x = tipX - ux * (pos + 6.5f)
+        val b2y = tipY - uy * (pos + 6.5f)
+        val ox = b1x + px * 9f - ux * 3f
+        val oy = b1y + py * 9f - uy * 3f
+        g2.drawLine(b1x.toInt(), b1y.toInt(), ox.toInt(), oy.toInt())
+        g2.drawLine(ox.toInt(), oy.toInt(), b2x.toInt(), b2y.toInt())
+        rem -= 50
+        pos += 8.5f
+      }
+      while (rem >= 10 && pos < shaftLen - 4f) {
+        val bx = tipX - ux * pos
+        val by = tipY - uy * pos
+        val ex = bx + px * 9f + ux * 2.5f
+        val ey = by + py * 9f + uy * 2.5f
+        g2.drawLine(bx.toInt(), by.toInt(), ex.toInt(), ey.toInt())
+        rem -= 10
+        pos += 5f
+      }
+      if (rem >= 5 && pos < shaftLen - 2f) {
+        val bx = tipX - ux * pos
+        val by = tipY - uy * pos
+        val ex = bx + px * 5f + ux * 1.5f
+        val ey = by + py * 5f + uy * 1.5f
+        g2.drawLine(bx.toInt(), by.toInt(), ex.toInt(), ey.toInt())
       }
     }
   }

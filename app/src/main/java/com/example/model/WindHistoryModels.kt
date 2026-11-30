@@ -3,11 +3,14 @@ package com.example.model
 enum class WindTrendDirection(
   val arrow: String,
   val label: String,
+  val labelEn: String,
 ) {
-  INCREASING("↑", "Усиление"),
-  DECREASING("↓", "Ослабление"),
-  STEADY("→", "Стабильно"),
-  INSUFFICIENT("•", "Мало данных"),
+  INCREASING("↑", "Усиление", "Increasing"),
+  DECREASING("↓", "Ослабление", "Decreasing"),
+  STEADY("→", "Стабильно", "Steady"),
+  INSUFFICIENT("•", "Мало данных", "Insufficient data");
+
+  fun localizedLabel(isEnglish: Boolean): String = if (isEnglish) labelEn else label
 }
 
 data class WindHistoryEntry(

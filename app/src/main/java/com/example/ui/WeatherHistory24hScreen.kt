@@ -55,6 +55,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.domain.UnitConverter
 import com.example.model.AirportStation
+import com.example.model.AppLanguage
 import com.example.model.CloudAltitudeUnit
 import com.example.model.PressureUnit
 import com.example.model.QnhTrendSummary
@@ -65,17 +66,24 @@ import com.example.model.WeatherHistoryEntry
 import com.example.model.WindSpeedUnit
 import com.example.ui.components.QnhHistoryLineChart
 import com.example.ui.components.UnitSystemTableToggle
+import com.example.ui.theme.LocalAppLanguage
 import com.example.ui.theme.LocalMeteoPalette
+import com.example.ui.theme.tr
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
 import kotlin.math.roundToInt
 
-enum class HistoryFilterTab(val label: String) {
-  ALL("Все (METAR + TAF)"),
-  METAR("Только METAR"),
-  TAF("Только TAF"),
+enum class HistoryFilterTab(
+  val label: String,
+  val labelEn: String,
+) {
+  ALL("Все (METAR + TAF)", "All (METAR + TAF)"),
+  METAR("Только METAR", "METAR Only"),
+  TAF("Только TAF", "TAF Only");
+
+  fun localizedLabel(isEnglish: Boolean): String = if (isEnglish) labelEn else label
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -106,6 +114,7 @@ fun WeatherHistory24hScreen(
   BackHandler(onBack = onBack)
 
   val palette = LocalMeteoPalette.current
+  val isEn = LocalAppLanguage.current == AppLanguage.EN
   var activeFilter by remember { mutableStateOf(HistoryFilterTab.ALL) }
 
   val safeModifier = if (isFullscreen) {
@@ -164,19 +173,19 @@ fun WeatherHistory24hScreen(
           ) {
             Icon(
               imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-              contentDescription = "Назад",
+              contentDescription = tr("Назад", "Back"),
               tint = palette.textPrimary,
             )
           }
           Column {
             Text(
-              text = "История 24ч · ${station.icao}",
+              text = "${tr("История 24ч", "24h History")} · ${station.icao}",
               color = palette.textPrimary,
               fontSize = 15.5.sp,
               fontWeight = FontWeight.Bold,
             )
             Text(
-              text = "${station.city.ifBlank { station.name }} · METAR, TAF и тренд QNH",
+              text = "${station.city.ifBlank { station.name }} · ${tr("METAR, TAF и тренд QNH", "METAR, TAF & QNH Trend")}",
               color = palette.textSecondary,
               fontSize = 11.sp,
             )
@@ -215,12 +224,12 @@ fun WeatherHistory24hScreen(
               ) {
                 Icon(
                   imageVector = Icons.Filled.PictureAsPdf,
-                  contentDescription = "Экспорт отчёта и трендов в PDF или TXT",
+                  contentDescription = tr("Экспорт отчёта и трендов в PDF или TXT", "Export report & trends to PDF or TXT"),
                   tint = palette.metarAmber,
                   modifier = Modifier.size(14.dp),
                 )
                 Text(
-                  text = "Экспорт",
+                  text = tr("Экспорт", "Export"),
                   color = palette.textPrimary,
                   fontSize = 11.5.sp,
                   fontWeight = FontWeight.Bold,
@@ -252,12 +261,12 @@ fun WeatherHistory24hScreen(
               ) {
                 Icon(
                   imageVector = Icons.Filled.Refresh,
-                  contentDescription = "Обновить историю за 24 часа",
+                  contentDescription = tr("Обновить историю за 24 часа", "Refresh 24h history"),
                   tint = palette.metarAmber,
                   modifier = Modifier.size(15.dp),
                 )
                 Text(
-                  text = "24ч",
+                  text = tr("24ч", "24h"),
                   color = palette.textPrimary,
                   fontSize = 11.5.sp,
                   fontWeight = FontWeight.Bold,
@@ -343,7 +352,7 @@ fun WeatherHistory24hScreen(
                   modifier = Modifier.size(16.dp),
                 )
                 Text(
-                  text = "АРХИВ СВОДОК ЗА 24 ЧАСА",
+                  text = tr("АРХИВ СВОДОК ЗА 24 ЧАСА", "24H REPORT ARCHIVE"),
                   color = palette.textPrimary,
                   fontSize = 12.sp,
                   fontWeight = FontWeight.ExtraBold,
@@ -370,12 +379,12 @@ fun WeatherHistory24hScreen(
                   ) {
                     Icon(
                       imageVector = Icons.Filled.Tune,
-                      contentDescription = "Пороги тревоги",
+                      contentDescription = tr("Пороги тревоги", "Alert thresholds"),
                       tint = palette.metarAmber,
                       modifier = Modifier.size(14.dp),
                     )
                     Text(
-                      text = "Пороги",
+                      text = tr("Пороги", "Limits"),
                       color = palette.textPrimary,
                       fontSize = 11.sp,
                       fontWeight = FontWeight.SemiBold,
@@ -392,7 +401,7 @@ fun WeatherHistory24hScreen(
                     .padding(horizontal = 8.dp, vertical = 4.dp),
                 ) {
                   Text(
-                    text = "${filteredEntries.size} зап.",
+                    text = "${filteredEntries.size} ${tr("зап.", "rec.")}",
                     color = palette.metarAmber,
                     fontSize = 11.sp,
                     fontFamily = FontFamily.Monospace,
@@ -425,7 +434,7 @@ fun WeatherHistory24hScreen(
                     .padding(horizontal = 6.dp, vertical = 8.dp),
                 ) {
                   Text(
-                    text = tab.label,
+                    text = tab.localizedLabel(isEn),
                     color = if (selected) palette.textPrimary else palette.textSecondary,
                     fontSize = 11.sp,
                     fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
@@ -451,9 +460,12 @@ fun WeatherHistory24hScreen(
             ) {
               Text(
                 text = if (isLoading) {
-                  "Загрузка сводок за последние 24 часа…"
+                  tr("Загрузка сводок за последние 24 часа…", "Loading reports for the last 24 hours…")
                 } else {
-                  "Нет записей за последние 24 часа для выбранного фильтра. Нажмите «24ч» сверху для загрузки с сервера."
+                  tr(
+                    "Нет записей за последние 24 часа для выбранного фильтра. Нажмите «24ч» сверху для загрузки с сервера.",
+                    "No entries for the last 24 hours matching this filter. Tap «24h» above to fetch from server.",
+                  )
                 },
                 color = palette.textSecondary,
                 fontSize = 12.5.sp,
@@ -517,7 +529,7 @@ private fun WeatherHistoryEntryCard(
   val windText = buildString {
     val dir = entry.windDirectionDeg?.let { String.format(Locale.US, "%03d°", it) } ?: "VRB"
     if (entry.windSpeedKt == 0) {
-      append("Штиль")
+      append(tr("Штиль", "Calm"))
     } else {
       append("$dir $windVal ${windUnit.label}")
       entry.gustKt?.let { g ->
@@ -535,7 +547,7 @@ private fun WeatherHistoryEntryCard(
     "CAVOK"
   } else if (entry.ceilingFeet != null) {
     val (cVal, cUnit) = UnitConverter.formatCeilingValueAndUnit(null, entry.ceilingFeet, false, cloudAltitudeUnit)
-    "ВНГО $cVal $cUnit"
+    "${tr("ВНГО", "CIG")} $cVal $cUnit"
   } else {
     "NSC"
   }
@@ -619,8 +631,8 @@ private fun WeatherHistoryEntryCard(
       horizontalArrangement = Arrangement.spacedBy(6.dp),
       verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-      HistoryMetricPill("Ветер: $windText", isAlert = windAlert)
-      HistoryMetricPill("Вид: $visText", isAlert = visAlert)
+      HistoryMetricPill("${tr("Ветер", "Wind")}: $windText", isAlert = windAlert)
+      HistoryMetricPill("${tr("Вид", "Vis")}: $visText", isAlert = visAlert)
       HistoryMetricPill(cloudText, isAlert = false)
       HistoryMetricPill("QNH $qnhVal $qnhUnitLbl", isAlert = false)
       HistoryMetricPill("T/DP $tempText", isAlert = false)
@@ -634,10 +646,10 @@ private fun WeatherHistoryEntryCard(
       ) {
         if (windAlert) {
           val limDisp = UnitConverter.formatWindSpeedValue(alertConfig.tableWindAlertKt, windUnit)
-          HistoryBreachBadge("⚠ Ветер ≥ $limDisp ${windUnit.label}")
+          HistoryBreachBadge("⚠ ${tr("Ветер", "Wind")} ≥ $limDisp ${windUnit.label}")
         }
         if (visAlert) {
-          HistoryBreachBadge("⚠ Видимость ≤ ${alertConfig.tableVisibilityAlertMeters} м")
+          HistoryBreachBadge("⚠ ${tr("Видимость", "Visibility")} ≤ ${alertConfig.tableVisibilityAlertMeters} ${tr("м", "m")}")
         }
       }
     }

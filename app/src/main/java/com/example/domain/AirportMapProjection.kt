@@ -20,6 +20,7 @@ import kotlin.math.tan
 
 enum class MapRegionPreset(
   val label: String,
+  val labelEn: String,
   val minLat: Double,
   val maxLat: Double,
   val minLon: Double,
@@ -27,6 +28,7 @@ enum class MapRegionPreset(
 ) {
   TURKMENISTAN(
     label = "Туркменистан",
+    labelEn = "Turkmenistan",
     minLat = 35.0,
     maxLat = 43.2,
     minLon = 51.5,
@@ -34,6 +36,7 @@ enum class MapRegionPreset(
   ),
   REGIONAL(
     label = "Регион",
+    labelEn = "Region",
     minLat = 22.0,
     maxLat = 58.0,
     minLon = 25.0,
@@ -41,21 +44,27 @@ enum class MapRegionPreset(
   ),
   ALL_STATIONS(
     label = "Все станции",
+    labelEn = "All Stations",
     minLat = 20.0,
     maxLat = 60.0,
     minLon = 20.0,
     maxLon = 70.0,
-  ),
+  );
+
+  fun localizedLabel(isEnglish: Boolean): String = if (isEnglish) labelEn else label
 }
 
 enum class MapLayerStyle(
   val id: String,
   val label: String,
+  val labelEn: String,
 ) {
-  OSM("osm", "Карта (OSM)"),
-  CARTO_VOYAGER("voyager", "Детальная"),
-  CARTO_DARK("dark", "Тёмная"),
-  ESRI_SATELLITE("satellite", "Спутник");
+  OSM("osm", "Карта (OSM)", "Map (OSM)"),
+  CARTO_VOYAGER("voyager", "Детальная", "Detailed"),
+  CARTO_DARK("dark", "Тёмная", "Dark"),
+  ESRI_SATELLITE("satellite", "Спутник", "Satellite");
+
+  fun localizedLabel(isEnglish: Boolean): String = if (isEnglish) labelEn else label
 
   fun tileUrl(z: Int, x: Int, y: Int): String = when (this) {
     OSM -> "https://tile.openstreetmap.org/$z/$x/$y.png"
@@ -68,11 +77,15 @@ enum class MapLayerStyle(
 enum class FlightCategory(
   val code: String,
   val description: String,
+  val descriptionEn: String,
 ) {
-  VFR("VFR", "Хорошие метеоусловия"),
-  MVFR("MVFR", "Умеренные ограничения"),
-  IFR("IFR", "Сложные метеоусловия"),
-  UNKNOWN("Н/Д", "Ожидание METAR"),
+  VFR("VFR", "Хорошие метеоусловия", "Visual flight rules"),
+  MVFR("MVFR", "Умеренные ограничения", "Marginal visual flight rules"),
+  IFR("IFR", "Сложные метеоусловия", "Instrument flight rules"),
+  UNKNOWN("Н/Д", "Ожидание METAR", "Awaiting METAR");
+
+  fun localizedCode(isEnglish: Boolean): String = if (isEnglish && this == UNKNOWN) "N/A" else code
+  fun localizedDescription(isEnglish: Boolean): String = if (isEnglish) descriptionEn else description
 }
 
 data class MapBounds(

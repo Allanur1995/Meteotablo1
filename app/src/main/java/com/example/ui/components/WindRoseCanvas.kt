@@ -17,8 +17,10 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -30,6 +32,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -54,6 +57,7 @@ import com.example.model.WindData
 import com.example.model.WindSpeedUnit
 import com.example.model.WindTrendSummary
 import com.example.ui.theme.LocalMeteoPalette
+import com.example.ui.theme.tr
 import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.abs
@@ -125,39 +129,52 @@ fun WindRoseCanvas(
 
   val speedDisplay = rawSpeed.roundToInt()
   val dirDisplay = when {
-    wind.isCalm -> "Штиль"
+    wind.isCalm -> tr("Штиль", "Calm")
     wind.isVariable -> "VRB"
     wind.directionDeg != null -> String.format(Locale.US, "%03d°", wind.directionDeg)
     else -> "---"
   }
 
   val accessibilitySummary = buildString {
-    append("Роза ветров: направление $dirDisplay, скорость $speedDisplay ${windUnit.label}")
-    if (rawGust > 0f) append(", порывы ${rawGust.roundToInt()} ${windUnit.label}")
-    if (activeRunway != null) append(", ВПП ${activeRunway.designator}")
+    append(
+      tr(
+        "Роза ветров: направление $dirDisplay, скорость $speedDisplay ${windUnit.label}",
+        "Wind rose: direction $dirDisplay, speed $speedDisplay ${windUnit.label}",
+      ),
+    )
+    if (rawGust > 0f) append(tr(", порывы ${rawGust.roundToInt()} ${windUnit.label}", ", gusts ${rawGust.roundToInt()} ${windUnit.label}"))
+    if (activeRunway != null) append(tr(", ВПП ${activeRunway.designator}", ", RWY ${activeRunway.designator}"))
   }
 
   Box(
     contentAlignment = Alignment.Center,
-    modifier = modifier
-      .testTag("wind_rose_canvas")
-      .semantics { contentDescription = accessibilitySummary }
-      .sizeIn(minWidth = 200.dp, minHeight = 200.dp)
-      .aspectRatio(1f)
-      .clip(RoundedCornerShape(4.dp))
-      .background(palette.fieldBackground)
-      .border(1.dp, palette.border, RoundedCornerShape(4.dp))
-      .clickable(onClick = onToggleUnit),
+    modifier = modifier.fillMaxWidth(),
   ) {
+    Box(
+      contentAlignment = Alignment.Center,
+      modifier = Modifier
+        .widthIn(min = 180.dp, max = 260.dp)
+        .fillMaxWidth()
+        .heightIn(max = 260.dp)
+        .aspectRatio(1f)
+        .testTag("wind_rose_canvas")
+        .semantics { contentDescription = accessibilitySummary }
+        .clip(RoundedCornerShape(4.dp))
+        .clipToBounds()
+        .background(palette.fieldBackground)
+        .border(1.dp, palette.border, RoundedCornerShape(4.dp))
+        .clickable(onClick = onToggleUnit),
+    ) {
     Canvas(
       modifier = Modifier
         .fillMaxSize()
-        .padding(14.dp),
+        .clipToBounds()
+        .padding(12.dp),
     ) {
       if (size.width <= 1f || size.height <= 1f) return@Canvas
       val cx = size.width / 2f
       val cy = size.height / 2f
-      val outerRadius = (minOf(size.width, size.height) * 0.40f).coerceAtLeast(1f)
+      val outerRadius = (minOf(size.width, size.height) * 0.36f).coerceAtLeast(1f)
       val hubRadius = outerRadius * 0.24f
       val usableSpan = outerRadius - hubRadius
 
@@ -264,7 +281,7 @@ fun WindRoseCanvas(
             fontWeight = if (isCardinal) FontWeight.ExtraBold else FontWeight.Medium,
           ),
         )
-        val labelR = outerRadius + 14.dp.toPx()
+        val labelR = (outerRadius + 11.dp.toPx()).coerceAtMost(minOf(cx, cy) - measured.size.height * 0.55f)
         drawText(
           measured,
           topLeft = Offset(
@@ -489,8 +506,8 @@ fun WindRoseCard(
   val speedMain = UnitConverter.formatWindSpeedValue(wind.speedKt, windUnit)
   val gustMain = wind.gustKt?.let { UnitConverter.formatWindSpeedValue(it, windUnit) }
   val dirText = when {
-    wind.isCalm -> "Штиль"
-    wind.isVariable -> "Переменный (VRB)"
+    wind.isCalm -> tr("Штиль", "Calm")
+    wind.isVariable -> tr("Переменный (VRB)", "Variable (VRB)")
     wind.directionDeg != null -> String.format(Locale.US, "%03d°", wind.directionDeg)
     else -> "--"
   }
@@ -499,6 +516,7 @@ fun WindRoseCard(
     verticalArrangement = Arrangement.spacedBy(8.dp),
     modifier = modifier
       .fillMaxWidth()
+      .clipToBounds()
       .background(palette.panelSurface)
       .border(1.dp, palette.border)
       .padding(10.dp),
@@ -522,27 +540,30 @@ fun WindRoseCard(
         modifier = Modifier.weight(1f),
       ) {
         Text(
-          text = "РОЗА ВЕТРОВ (ГРАФИК)",
+          text = tr("РОЗА ВЕТРОВ (ГРАФИК)", "WIND ROSE (DIAL)"),
           color = palette.textSecondary,
           fontSize = 11.sp,
           fontWeight = FontWeight.Bold,
           letterSpacing = 0.5.sp,
         )
-        WindStatBox(label = "Направление", value = dirText)
-        WindStatBox(label = "Скорость", value = "$speedMain ${windUnit.label}")
+        WindStatBox(label = tr("Направление", "Direction"), value = dirText)
+        WindStatBox(label = tr("Скорость", "Speed"), value = "$speedMain ${windUnit.label}")
         WindStatBox(
-          label = "Порывы",
-          value = gustMain?.let { "$it ${windUnit.label}" } ?: "Нет",
+          label = tr("Порывы", "Gusts"),
+          value = gustMain?.let { "$it ${windUnit.label}" } ?: tr("Нет", "None"),
         )
         if (wind.variableFromDeg != null && wind.variableToDeg != null) {
           WindStatBox(
-            label = "Сектор",
+            label = tr("Сектор", "Sector"),
             value = "${wind.variableFromDeg}°–${wind.variableToDeg}°",
           )
         }
         Spacer(modifier = Modifier.height(2.dp))
         Text(
-          text = "Нажмите на розу ветров для смены kt ↔ м/с ↔ км/ч",
+          text = tr(
+            "Нажмите на розу ветров для смены kt ↔ м/с ↔ км/ч",
+            "Tap wind rose to switch kt ↔ m/s ↔ km/h",
+          ),
           color = palette.textMuted,
           fontSize = 10.5.sp,
           lineHeight = 13.sp,
@@ -554,7 +575,7 @@ fun WindRoseCard(
       val hw = UnitConverter.convertWindFromKnots(activeRunway.headwindKt, windUnit)
       val xw = UnitConverter.convertWindFromKnots(activeRunway.crosswindKt, windUnit)
       val isTailwind = hw < -0.05
-      val hwLabel = if (isTailwind) "Попутный" else "Встречный"
+      val hwLabel = if (isTailwind) tr("Попутный", "Tailwind") else tr("Встречный", "Headwind")
       val hwColor = if (isTailwind) palette.tailwindNegative else palette.headwindPositive
       val xwColor = when {
         activeRunway.crosswindKt >= 15.0 -> palette.tailwindNegative
@@ -568,13 +589,13 @@ fun WindRoseCard(
           .testTag("wind_rose_runway_strip"),
       ) {
         WindStatBox(
-          label = "ВПП ${activeRunway.designator} · $hwLabel",
+          label = "${tr("ВПП", "RWY")} ${activeRunway.designator} · $hwLabel",
           value = String.format(Locale.US, "%.1f %s", abs(hw), windUnit.label),
           valueColor = hwColor,
           modifier = Modifier.weight(1f),
         )
         WindStatBox(
-          label = "ВПП ${activeRunway.designator} · Боковой",
+          label = "${tr("ВПП", "RWY")} ${activeRunway.designator} · ${tr("Боковой", "Crosswind")}",
           value = String.format(Locale.US, "%.1f %s", xw, windUnit.label),
           valueColor = xwColor,
           modifier = Modifier.weight(1f),

@@ -1,6 +1,8 @@
 package com.example.data
 
+import com.example.model.AppLanguage
 import com.example.model.CloudAltitudeUnit
+import com.example.model.CockpitThemeMode
 import com.example.model.PressureUnit
 import com.example.model.VisibilityUnit
 import com.example.model.WindSpeedUnit
@@ -20,6 +22,24 @@ enum class AutoRefreshInterval(
   val descriptionLabel: String
     get() = if (minutes == 1) "60 сек" else "$minutes мин"
 
+  fun localizedLabel(isEnglish: Boolean): String = if (isEnglish) {
+    if (minutes == 1) "60 sec" else "$minutes min"
+  } else {
+    label
+  }
+
+  fun localizedShortLabel(isEnglish: Boolean): String = if (isEnglish) {
+    if (minutes == 1) "60s" else "${minutes}m"
+  } else {
+    shortLabel
+  }
+
+  fun localizedDescriptionLabel(isEnglish: Boolean): String = if (isEnglish) {
+    if (minutes == 1) "60 sec" else "$minutes min"
+  } else {
+    descriptionLabel
+  }
+
   companion object {
     fun fromMinutes(minutes: Int): AutoRefreshInterval =
       entries.firstOrNull { it.minutes == minutes } ?: ONE_MIN
@@ -34,7 +54,13 @@ data class UnitPreferences(
   val isNightMode: Boolean = false,
   val cloudAltitudeUnit: CloudAltitudeUnit = CloudAltitudeUnit.METERS,
   val visibilityUnit: VisibilityUnit = VisibilityUnit.METERS,
-)
+  val themeMode: CockpitThemeMode = if (isNightMode) CockpitThemeMode.NIGHT_RED else CockpitThemeMode.DAY,
+  val preferredNightTheme: CockpitThemeMode = CockpitThemeMode.NIGHT_RED,
+  val appLanguage: AppLanguage = AppLanguage.RU,
+) {
+  fun resolvedThemeMode(): CockpitThemeMode =
+    if (isNightMode && !themeMode.isNight) preferredNightTheme else themeMode
+}
 
 interface UnitPreferencesStorage {
   fun loadPreferences(): UnitPreferences

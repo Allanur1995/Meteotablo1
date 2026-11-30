@@ -32,10 +32,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.domain.UnitConverter
+import com.example.model.AppLanguage
 import com.example.model.WindSpeedUnit
 import com.example.model.WindTrendDirection
 import com.example.model.WindTrendSummary
+import com.example.ui.theme.LocalAppLanguage
 import com.example.ui.theme.LocalMeteoPalette
+import com.example.ui.theme.tr
 import kotlin.math.abs
 
 @Composable
@@ -46,11 +49,21 @@ fun WindTrendIndicator(
   modifier: Modifier = Modifier,
 ) {
   val palette = LocalMeteoPalette.current
+  val isEn = LocalAppLanguage.current == AppLanguage.EN
   val accentColor = when (trend.direction) {
     WindTrendDirection.INCREASING -> palette.tailwindNegative
     WindTrendDirection.DECREASING -> palette.headwindPositive
     WindTrendDirection.STEADY -> palette.metarAmber
     WindTrendDirection.INSUFFICIENT -> palette.textMuted
+  }
+
+  val dirLabel = if (!isEn) {
+    trend.direction.label
+  } else when (trend.direction) {
+    WindTrendDirection.INCREASING -> "Rising"
+    WindTrendDirection.DECREASING -> "Easing"
+    WindTrendDirection.STEADY -> "Steady"
+    WindTrendDirection.INSUFFICIENT -> "No trend"
   }
 
   val deltaPrefix = when {
@@ -60,20 +73,29 @@ fun WindTrendIndicator(
   }
   val convertedDelta = UnitConverter.formatWindSpeedValue(abs(trend.deltaKt), windUnit)
   val badgeText = when (trend.direction) {
-    WindTrendDirection.INSUFFICIENT -> "${trend.direction.arrow} ${trend.direction.label}"
-    WindTrendDirection.STEADY -> "${trend.direction.arrow} ${trend.direction.label}"
-    else -> "${trend.direction.arrow} ${trend.direction.label} $deltaPrefix$convertedDelta ${windUnit.label}"
+    WindTrendDirection.INSUFFICIENT -> "${trend.direction.arrow} $dirLabel"
+    WindTrendDirection.STEADY -> "${trend.direction.arrow} $dirLabel"
+    else -> "${trend.direction.arrow} $dirLabel $deltaPrefix$convertedDelta ${windUnit.label}"
   }
 
   val minLabel = UnitConverter.formatWindSpeedValue(trend.minSpeedKt, windUnit)
   val maxLabel = UnitConverter.formatWindSpeedValue(trend.maxSpeedKt, windUnit)
   val rangeText = when {
-    trend.entries.isEmpty() -> "Ожидание METAR"
-    trend.entries.size == 1 -> "1 замер (${trend.entries.first().observationTimeUtc})"
-    else -> "$minLabel–$maxLabel ${windUnit.label} · ${trend.entries.size} зам."
+    trend.entries.isEmpty() -> tr("Ожидание METAR", "Awaiting METAR")
+    trend.entries.size == 1 -> tr(
+      "1 замер (${trend.entries.first().observationTimeUtc})",
+      "1 sample (${trend.entries.first().observationTimeUtc})",
+    )
+    else -> tr(
+      "$minLabel–$maxLabel ${windUnit.label} · ${trend.entries.size} зам.",
+      "$minLabel–$maxLabel ${windUnit.label} · ${trend.entries.size} pts",
+    )
   }
 
-  val accessibilitySummary = "${trend.icao}: тренд ветра — $badgeText ($rangeText)"
+  val accessibilitySummary = tr(
+    "${trend.icao}: тренд ветра — $badgeText ($rangeText)",
+    "${trend.icao}: wind trend — $badgeText ($rangeText)",
+  )
 
   Column(
     verticalArrangement = Arrangement.spacedBy(if (compactMode) 2.dp else 4.dp),
@@ -91,7 +113,7 @@ fun WindTrendIndicator(
       modifier = Modifier.fillMaxWidth(),
     ) {
       Text(
-        text = "Тренд ветра",
+        text = tr("Тренд ветра", "Wind Trend"),
         color = palette.textSecondary,
         fontSize = if (compactMode) 10.sp else 11.sp,
         fontWeight = FontWeight.SemiBold,

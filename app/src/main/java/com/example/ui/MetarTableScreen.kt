@@ -63,6 +63,7 @@ import androidx.compose.ui.unit.sp
 import com.example.domain.AviationWeatherParser
 import com.example.domain.UnitConverter
 import com.example.model.AirportStation
+import com.example.model.AppLanguage
 import com.example.model.CloudAltitudeUnit
 import com.example.model.DecodedWeather
 import com.example.model.PressureUnit
@@ -78,7 +79,9 @@ import com.example.ui.components.AviationWeatherTable
 import com.example.ui.components.DualRunwayWindRosePanel
 import com.example.ui.components.QnhHistoryLineChart
 import com.example.ui.components.WindRoseCard
+import com.example.ui.theme.LocalAppLanguage
 import com.example.ui.theme.LocalMeteoPalette
+import com.example.ui.theme.tr
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -171,14 +174,14 @@ fun MetarTableScreen(
           ) {
             Icon(
               imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-              contentDescription = "Назад к табло",
+              contentDescription = tr("Назад к табло", "Back to board"),
               tint = palette.textPrimary,
             )
           }
 
           Column {
             Text(
-              text = "Таблица METAR · ${station.icao}",
+              text = "${tr("Таблица METAR", "METAR Table")} · ${station.icao}",
               color = palette.textPrimary,
               fontSize = 15.sp,
               fontWeight = FontWeight.Bold,
@@ -253,7 +256,7 @@ fun MetarTableScreen(
               .padding(horizontal = 10.dp, vertical = 8.dp),
           ) {
             Text(
-              text = "Обл:${cloudAltitudeUnit.label}",
+              text = "${tr("Обл", "Cld")}:${cloudAltitudeUnit.label}",
               color = palette.textPrimary,
               fontSize = 12.sp,
               fontWeight = FontWeight.SemiBold,
@@ -272,7 +275,7 @@ fun MetarTableScreen(
               .padding(horizontal = 10.dp, vertical = 8.dp),
           ) {
             Text(
-              text = "Вид:${if (visibilityUnit == VisibilityUnit.METERS) "м" else "SM"}",
+              text = "${tr("Вид", "Vis")}:${if (visibilityUnit == VisibilityUnit.METERS) tr("м", "m") else "SM"}",
               color = palette.textPrimary,
               fontSize = 12.sp,
               fontWeight = FontWeight.SemiBold,
@@ -287,7 +290,7 @@ fun MetarTableScreen(
           ) {
             Icon(
               imageVector = if (isCurrentFavorite) Icons.Filled.Star else Icons.Outlined.StarBorder,
-              contentDescription = if (isCurrentFavorite) "Убрать из избранного" else "Сохранить в избранное",
+              contentDescription = if (isCurrentFavorite) tr("Убрать из избранного", "Remove from favorites") else tr("Сохранить в избранное", "Save to favorites"),
               tint = if (isCurrentFavorite) palette.metarAmber else palette.textSecondary,
             )
           }
@@ -305,12 +308,12 @@ fun MetarTableScreen(
           ) {
             Icon(
               imageVector = Icons.Filled.Edit,
-              contentDescription = "Изменить METAR",
+              contentDescription = tr("Изменить METAR", "Edit METAR"),
               tint = palette.textPrimary,
               modifier = Modifier.size(14.dp),
             )
             Text(
-              text = "Ввод",
+              text = tr("Ввод", "Input"),
               color = palette.textPrimary,
               fontSize = 12.sp,
               fontWeight = FontWeight.Medium,
@@ -333,12 +336,12 @@ fun MetarTableScreen(
       ) {
         Icon(
           imageVector = Icons.Filled.Star,
-          contentDescription = "Избранные аэропорты",
+          contentDescription = tr("Избранные аэропорты", "Favorite airports"),
           tint = palette.metarAmber,
           modifier = Modifier.size(15.dp),
         )
         Text(
-          text = "Избранные:",
+          text = tr("Избранные:", "Favorites:"),
           color = palette.textSecondary,
           fontSize = 11.5.sp,
           fontWeight = FontWeight.SemiBold,
@@ -346,7 +349,7 @@ fun MetarTableScreen(
 
         if (favoriteIcaos.isEmpty()) {
           Text(
-            text = "нет сохранённых ICAO",
+            text = tr("нет сохранённых ICAO", "no saved ICAO"),
             color = palette.textMuted,
             fontSize = 11.5.sp,
           )
@@ -388,7 +391,7 @@ fun MetarTableScreen(
               ) {
                 Icon(
                   imageVector = Icons.Filled.Close,
-                  contentDescription = "Удалить $icao из избранного",
+                  contentDescription = tr("Удалить $icao из избранного", "Remove $icao from favorites"),
                   tint = palette.textMuted,
                   modifier = Modifier.size(14.dp),
                 )
@@ -410,7 +413,7 @@ fun MetarTableScreen(
         ) {
           Icon(
             imageVector = Icons.Filled.Add,
-            contentDescription = "Добавить ICAO в избранное",
+            contentDescription = tr("Добавить ICAO в избранное", "Add ICAO to favorites"),
             tint = palette.metarAmber,
             modifier = Modifier.size(14.dp),
           )
@@ -444,15 +447,18 @@ fun MetarTableScreen(
         ) {
           Icon(
             imageVector = Icons.Filled.Tune,
-            contentDescription = "Настроить пороги видимости и ветра",
+            contentDescription = tr("Настроить пороги видимости и ветра", "Configure visibility and wind thresholds"),
             tint = palette.metarAmber,
             modifier = Modifier.size(16.dp),
           )
           Text(
             text = if (alertConfig.tableAlertsEnabled) {
-              "Пороги тревоги (≥${alertConfig.tableWindAlertKt} kt · ≤${alertConfig.tableVisibilityAlertMeters} м)"
+              tr(
+                "Пороги тревоги (≥${alertConfig.tableWindAlertKt} kt · ≤${alertConfig.tableVisibilityAlertMeters} м)",
+                "Alert Thresholds (≥${alertConfig.tableWindAlertKt} kt · ≤${alertConfig.tableVisibilityAlertMeters} m)",
+              )
             } else {
-              "Пороги тревоги (выкл.)"
+              tr("Пороги тревоги (выкл.)", "Alert Thresholds (off)")
             },
             color = palette.textPrimary,
             fontSize = 11.5.sp,
@@ -473,12 +479,12 @@ fun MetarTableScreen(
         ) {
           Icon(
             imageVector = Icons.Filled.History,
-            contentDescription = "История METAR/TAF за 24 часа",
+            contentDescription = tr("История METAR/TAF за 24 часа", "24h METAR/TAF history"),
             tint = palette.metarAmber,
             modifier = Modifier.size(16.dp),
           )
           Text(
-            text = "История 24ч · QNH",
+            text = tr("История 24ч · QNH", "24h History · QNH"),
             color = palette.textPrimary,
             fontSize = 11.5.sp,
             fontWeight = FontWeight.Bold,
@@ -498,12 +504,12 @@ fun MetarTableScreen(
         ) {
           Icon(
             imageVector = Icons.Filled.PictureAsPdf,
-            contentDescription = "Экспорт погоды в PDF или TXT",
+            contentDescription = tr("Экспорт погоды в PDF или TXT", "Export weather to PDF or TXT"),
             tint = palette.metarAmber,
             modifier = Modifier.size(16.dp),
           )
           Text(
-            text = "Экспорт (PDF/TXT)",
+            text = tr("Экспорт (PDF/TXT)", "Export (PDF/TXT)"),
             color = palette.textPrimary,
             fontSize = 11.5.sp,
             fontWeight = FontWeight.Bold,
@@ -523,12 +529,12 @@ fun MetarTableScreen(
         ) {
           Icon(
             imageVector = Icons.Filled.Description,
-            contentDescription = "Открытый декодер METAR и TAF",
+            contentDescription = tr("Открытый декодер METAR и TAF", "Open METAR/TAF decoder"),
             tint = palette.metarAmber,
             modifier = Modifier.size(16.dp),
           )
           Text(
-            text = "Декодер METAR/TAF",
+            text = tr("Декодер METAR/TAF", "METAR/TAF Decoder"),
             color = palette.textPrimary,
             fontSize = 11.5.sp,
             fontWeight = FontWeight.Bold,
@@ -548,7 +554,7 @@ fun MetarTableScreen(
         ) {
           Icon(
             imageVector = Icons.Filled.Compress,
-            contentDescription = "Конвертер QNH/QFE",
+            contentDescription = tr("Конвертер QNH/QFE", "QNH/QFE Converter"),
             tint = palette.metarAmber,
             modifier = Modifier.size(16.dp),
           )
@@ -576,7 +582,7 @@ fun MetarTableScreen(
           modifier = Modifier.fillMaxWidth(),
         ) {
           Text(
-            text = "ИСХОДНАЯ СВОДКА METAR (RAW)",
+            text = tr("ИСХОДНАЯ СВОДКА METAR (RAW)", "RAW METAR REPORT"),
             color = palette.textSecondary,
             fontSize = 11.sp,
             fontWeight = FontWeight.Bold,
@@ -598,12 +604,12 @@ fun MetarTableScreen(
           ) {
             Icon(
               imageVector = Icons.Filled.ContentCopy,
-              contentDescription = "Копировать METAR",
+              contentDescription = tr("Копировать METAR", "Copy METAR"),
               tint = palette.textSecondary,
               modifier = Modifier.size(13.dp),
             )
             Text(
-              text = if (copiedFeedback) "Скопировано" else "Копировать",
+              text = if (copiedFeedback) tr("Скопировано", "Copied") else tr("Копировать", "Copy"),
               color = if (copiedFeedback) palette.headwindPositive else palette.textPrimary,
               fontSize = 11.sp,
               fontWeight = FontWeight.Medium,
@@ -633,9 +639,10 @@ fun MetarTableScreen(
           horizontalArrangement = Arrangement.spacedBy(6.dp),
           verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
+          val isEnTokens = LocalAppLanguage.current == AppLanguage.EN
           tokens.forEach { token ->
-            val category = classifyMetarToken(token)
-            val isKeyMetric = category == "Ветер" || category == "Видимость" || category == "QNH"
+            val category = classifyMetarToken(token, isEnTokens)
+            val isKeyMetric = category in setOf("Ветер", "Wind", "Видимость", "Visibility", "QNH")
             Column(
               modifier = Modifier
                 .background(
@@ -750,7 +757,10 @@ fun MetarTableScreen(
           .padding(horizontal = 10.dp, vertical = 6.dp),
       ) {
         Text(
-          text = "Источник: ${weather.sourceLabel} · наблюдение ${weather.observationTimeUtc} (UTC) · получено ${weather.receivedTimeLocal}",
+          text = tr(
+            "Источник: ${weather.sourceLabel} · наблюдение ${weather.observationTimeUtc} (UTC) · получено ${weather.receivedTimeLocal}",
+            "Source: ${weather.sourceLabel} · observed ${weather.observationTimeUtc} (UTC) · received ${weather.receivedTimeLocal}",
+          ),
           color = palette.textSecondary,
           fontSize = 11.sp,
         )
@@ -762,7 +772,7 @@ fun MetarTableScreen(
     var newIcao by remember { mutableStateOf("") }
     AlertDialog(
       onDismissRequest = { showAddFavoriteDialog = false },
-      title = { Text("Добавить аэропорт (ICAO)") },
+      title = { Text(tr("Добавить аэропорт (ICAO)", "Add Airport (ICAO)")) },
       text = {
         OutlinedTextField(
           value = newIcao,
@@ -770,7 +780,7 @@ fun MetarTableScreen(
             val clean = filtered.uppercase().filter { it.isLetter() }.take(4)
             newIcao = clean
           },
-          label = { Text("Код ICAO (4 буквы, напр. UTAV)") },
+          label = { Text(tr("Код ICAO (4 буквы, напр. UTAV)", "ICAO Code (4 letters, e.g. UTAV)")) },
           singleLine = true,
           modifier = Modifier
             .fillMaxWidth()
@@ -786,12 +796,12 @@ fun MetarTableScreen(
           },
           modifier = Modifier.testTag("confirm_add_favorite_button"),
         ) {
-          Text("Сохранить")
+          Text(tr("Сохранить", "Save"))
         }
       },
       dismissButton = {
         TextButton(onClick = { showAddFavoriteDialog = false }) {
-          Text("Отмена")
+          Text(tr("Отмена", "Cancel"))
         }
       },
     )
@@ -799,19 +809,20 @@ fun MetarTableScreen(
 }
 
 
-private fun classifyMetarToken(token: String): String {
+private fun classifyMetarToken(token: String, isEnglish: Boolean = false): String {
+  fun l(ru: String, en: String) = if (isEnglish) en else ru
   return when {
-    token == "METAR" || token == "SPECI" -> "Тип"
+    token == "METAR" || token == "SPECI" -> l("Тип", "Type")
     Regex("^[A-Z]{4}$").matches(token) && token !in setOf("CAVOK", "NOSIG", "TEMPO", "BECMG") -> "ICAO"
-    Regex("^\\d{6}Z$").matches(token) -> "Время"
-    Regex("^(\\d{3}|VRB)\\d{2,3}(G\\d{2,3})?(KT|MPS)$").matches(token) -> "Ветер"
-    Regex("^\\d{3}V\\d{3}$").matches(token) -> "Сектор"
-    token == "CAVOK" || Regex("^(\\d{4}|\\d+SM)$").matches(token) -> "Видимость"
-    Regex("^(FEW|SCT|BKN|OVC|VV)\\d{3}.*$").matches(token) -> "Облака"
+    Regex("^\\d{6}Z$").matches(token) -> l("Время", "Time")
+    Regex("^(\\d{3}|VRB)\\d{2,3}(G\\d{2,3})?(KT|MPS)$").matches(token) -> l("Ветер", "Wind")
+    Regex("^\\d{3}V\\d{3}$").matches(token) -> l("Сектор", "Sector")
+    token == "CAVOK" || Regex("^(\\d{4}|\\d+SM)$").matches(token) -> l("Видимость", "Visibility")
+    Regex("^(FEW|SCT|BKN|OVC|VV)\\d{3}.*$").matches(token) -> l("Облака", "Clouds")
     Regex("^M?\\d{2}/M?\\d{2}$").matches(token) -> "T / DP"
     Regex("^[QA]\\d{4}$").matches(token) -> "QNH"
-    Regex("^R\\d{2}[LRC]?/.*$").matches(token) -> "ВПП"
-    token in setOf("NOSIG", "TEMPO", "BECMG") -> "Тренд"
-    else -> "Код"
+    Regex("^R\\d{2}[LRC]?/.*$").matches(token) -> l("ВПП", "RWY")
+    token in setOf("NOSIG", "TEMPO", "BECMG") -> l("Тренд", "Trend")
+    else -> l("Код", "Code")
   }
 }

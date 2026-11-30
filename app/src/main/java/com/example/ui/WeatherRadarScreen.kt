@@ -58,32 +58,55 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.RadarPhenomenonLayer
 import com.example.data.RadarSourceMode
 import com.example.data.RadarTimelineSnapshot
+import com.example.data.RadarWeatherGridPoint
 import com.example.data.WeatherRadarRepository
 import com.example.domain.AirportMapProjection
 import com.example.domain.MapLayerStyle
 import com.example.domain.MapRegionPreset
+import com.example.domain.UnitConverter
 import com.example.model.AirportStation
+import com.example.model.AppLanguage
+import com.example.model.PressureUnit
+import com.example.model.SigmetAlert
+import com.example.model.WindSpeedUnit
 import com.example.ui.components.AndroidMapTileLoader
 import com.example.ui.components.rememberMapTileSnapshot
 import com.example.ui.components.rememberRadarTileSnapshot
+import com.example.ui.theme.LocalAppLanguage
 import com.example.ui.theme.LocalMeteoPalette
+import com.example.ui.theme.tr
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.util.Locale
+import kotlin.math.PI
+import kotlin.math.cos
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 @Composable
 fun WeatherRadarScreen(
@@ -95,14 +118,20 @@ fun WeatherRadarScreen(
   onBack: () -> Unit,
   initialTimeline: RadarTimelineSnapshot? = null,
   autoLoadTimeline: Boolean = initialTimeline == null,
+  activeSigmets: List<SigmetAlert> = emptyList(),
+  windUnit: WindSpeedUnit = WindSpeedUnit.KT,
+  pressureUnit: PressureUnit = PressureUnit.HPA,
+  initialPhenomenaGrid: List<RadarWeatherGridPoint> = emptyList(),
   modifier: Modifier = Modifier,
 ) {
   BackHandler(onBack = onBack)
 
   val palette = LocalMeteoPalette.current
+  val appLanguage = LocalAppLanguage.current
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
   val radarRepo = remember { WeatherRadarRepository() }
+  val textMeasurer = rememberTextMeasurer()
   val prefs = remember(context) {
     context.getSharedPreferences("meteotablo_radar", Context.MODE_PRIVATE)
   }
@@ -113,9 +142,13 @@ fun WeatherRadarScreen(
   var owmApiKey by remember {
     mutableStateOf(prefs.getString("owm_api_key", "").orEmpty())
   }
+  var activePhenomenon by remember {
+    mutableStateOf(RadarPhenomenonLayer.ALL)
+  }
   var showApiSettingsDialog by remember { mutableStateOf(false) }
 
   var timeline by remember(initialTimeline) { mutableStateOf(initialTimeline) }
+  var phenomenaGrid by remember(initialPhenomenaGrid) { mutableStateOf(initialPhenomenaGrid) }
   var isLoadingRadar by remember { mutableStateOf(false) }
   var errorMsg by remember { mutableStateOf<String?>(null) }
   var frameIndex by remember(initialTimeline) {
@@ -137,20 +170,47 @@ fun WeatherRadarScreen(
     )
   }
 
-  fun loadTimeline(targetSource: RadarSourceMode = sourceMode, targetKey: String = owmApiKey) {
+  fun loadTimeline(
+    targetSource: RadarSourceMode = sourceMode,
+    targetKey: String = owmApiKey,
+    targetLat: Double = camera.centerLat,
+    targetLon: Double = camera.centerLon,
+  ) {
     scope.launch {
       isLoadingRadar = true
       errorMsg = null
-      radarRepo.fetchLatestTimeline(
-        preferredSource = targetSource,
-        owmApiKey = targetKey,
-      ).onSuccess { snap ->
+      val timelineDeferred = async {
+        radarRepo.fetchLatestTimeline(
+          preferredSource = targetSource,
+          owmApiKey = targetKey,
+        )
+      }
+      val gridDeferred = async {
+        radarRepo.fetchRegionalPhenomenaGrid(
+          stations = (listOf(activeStation) + stations).distinctBy { it.icao },
+          centerLat = targetLat,
+          centerLon = targetLon,
+        )
+      }
+      val timelineRes = timelineDeferred.await()
+      val gridRes = gridDeferred.await()
+
+      gridRes.onSuccess { pts ->
+        if (pts.isNotEmpty()) {
+          phenomenaGrid = pts
+        }
+      }
+      timelineRes.onSuccess { snap ->
         timeline = snap
         frameIndex = (snap.frames.lastIndex).coerceAtLeast(0)
         isLoadingRadar = false
       }.onFailure { err ->
         isLoadingRadar = false
-        errorMsg = err.message ?: "Не удалось загрузить кадры радара"
+        errorMsg = err.message ?: if (appLanguage == AppLanguage.EN) {
+          "Failed to load radar frames"
+        } else {
+          "Не удалось загрузить кадры радара"
+        }
       }
     }
   }
@@ -162,8 +222,22 @@ fun WeatherRadarScreen(
   }
 
   val frames = timeline?.frames.orEmpty()
+  val irFrames = timeline?.infraredFrames.orEmpty()
   val safeIdx = if (frames.isEmpty()) 0 else frameIndex.coerceIn(0, frames.lastIndex)
   val activeFrame = frames.getOrNull(safeIdx)
+  val activeIrFrame = if (irFrames.isEmpty()) {
+    null
+  } else {
+    val irIdx = if (frames.size <= 1) irFrames.lastIndex else (safeIdx * irFrames.size / frames.size.coerceAtLeast(1)).coerceIn(0, irFrames.lastIndex)
+    irFrames.getOrNull(irIdx)
+  }
+
+  val showPrecip = activePhenomenon == RadarPhenomenonLayer.ALL || activePhenomenon == RadarPhenomenonLayer.PRECIPITATION
+  val showClouds = activePhenomenon == RadarPhenomenonLayer.ALL || activePhenomenon == RadarPhenomenonLayer.CLOUDS_IR
+  val showWind = activePhenomenon == RadarPhenomenonLayer.ALL || activePhenomenon == RadarPhenomenonLayer.WIND
+  val showStorms = activePhenomenon == RadarPhenomenonLayer.ALL || activePhenomenon == RadarPhenomenonLayer.STORMS
+  val showPressureTemp = activePhenomenon == RadarPhenomenonLayer.ALL || activePhenomenon == RadarPhenomenonLayer.PRESSURE_TEMP
+  val showSigmet = activePhenomenon == RadarPhenomenonLayer.ALL || activePhenomenon == RadarPhenomenonLayer.SIGMET
 
   LaunchedEffect(isPlaying, frames.size) {
     if (!isPlaying || frames.size <= 1) return@LaunchedEffect
@@ -206,7 +280,7 @@ fun WeatherRadarScreen(
         ) {
           Icon(
             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-            contentDescription = "Назад к табло",
+            contentDescription = tr("Назад к табло", "Back to board"),
             tint = palette.textPrimary,
           )
         }
@@ -219,12 +293,15 @@ fun WeatherRadarScreen(
         Spacer(modifier = Modifier.width(6.dp))
         Column {
           Text(
-            text = "Метеорадар · ${activeStation.icao} (${activeStation.city})",
+            text = "${tr("Метеорадар", "Weather Radar")} · ${activeStation.icao} (${activeStation.city})",
             color = palette.textPrimary,
             fontSize = 14.sp,
             fontWeight = FontWeight.Bold,
           )
-          val activeLabel = timeline?.sourceLabel ?: "Без ключа: RainViewer / LibreWXR / NASA GIBS"
+          val activeLabel = timeline?.sourceLabel ?: tr(
+            "Без ключа: RainViewer / LibreWXR / NASA GIBS + Open-Meteo",
+            "No key: RainViewer / LibreWXR / NASA GIBS + Open-Meteo",
+          )
           Text(
             text = activeFrame?.let {
               "$activeLabel · ${it.timeUtcLabel} (${safeIdx + 1}/${frames.size})"
@@ -253,7 +330,7 @@ fun WeatherRadarScreen(
             .padding(horizontal = 10.dp),
         ) {
           Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            Icon(Icons.Filled.Key, contentDescription = "Источник радара и API", tint = palette.metarAmber, modifier = Modifier.size(15.dp))
+            Icon(Icons.Filled.Key, contentDescription = tr("Источник радара и API", "Radar source & API"), tint = palette.metarAmber, modifier = Modifier.size(15.dp))
             Text(sourceMode.shortLabel, color = palette.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
           }
         }
@@ -277,7 +354,7 @@ fun WeatherRadarScreen(
             .padding(horizontal = 10.dp),
         ) {
           Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            Icon(Icons.Filled.Layers, contentDescription = "Слой карты", tint = palette.textPrimary, modifier = Modifier.size(16.dp))
+            Icon(Icons.Filled.Layers, contentDescription = tr("Слой карты", "Map layer"), tint = palette.textPrimary, modifier = Modifier.size(16.dp))
             Text(layerStyle.label, color = palette.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
           }
         }
@@ -293,10 +370,49 @@ fun WeatherRadarScreen(
           } else {
             Icon(
               imageVector = Icons.Filled.Refresh,
-              contentDescription = "Обновить кадры метеорадара",
+              contentDescription = tr("Обновить кадры метеорадара", "Refresh weather radar frames"),
               tint = palette.metarAmber,
             )
           }
+        }
+      }
+    }
+
+    // Weather Phenomena Filter Bar (All / Precip / Clouds IR / Wind / Storms ⚡ / Press T° / SIGMET)
+    Row(
+      horizontalArrangement = Arrangement.spacedBy(6.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      modifier = Modifier
+        .fillMaxWidth()
+        .horizontalScroll(rememberScrollState())
+        .background(palette.panelSurface)
+        .border(1.dp, palette.border)
+        .padding(horizontal = 8.dp, vertical = 5.dp),
+    ) {
+      RadarPhenomenonLayer.entries.forEach { layer ->
+        val selected = activePhenomenon == layer
+        val label = if (appLanguage == AppLanguage.EN) layer.labelEn else layer.labelRu
+        val extra = if (layer == RadarPhenomenonLayer.SIGMET && activeSigmets.isNotEmpty()) {
+          " (${activeSigmets.size})"
+        } else {
+          ""
+        }
+        Box(
+          contentAlignment = Alignment.Center,
+          modifier = Modifier
+            .clip(RoundedCornerShape(4.dp))
+            .testTag("radar_layer_chip_${layer.id}")
+            .background(if (selected) palette.buttonActiveBackground else palette.secondaryFieldBackground)
+            .border(1.dp, if (selected) palette.metarAmber else palette.border, RoundedCornerShape(4.dp))
+            .clickable { activePhenomenon = layer }
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        ) {
+          Text(
+            text = "$label$extra",
+            color = if (selected) palette.metarAmber else palette.textPrimary,
+            fontSize = 11.sp,
+            fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.SemiBold,
+          )
         }
       }
     }
@@ -319,7 +435,7 @@ fun WeatherRadarScreen(
           modifier = Modifier.weight(1f),
         )
         Text(
-          text = "Источник",
+          text = tr("Источник", "Source"),
           color = palette.metarAmber,
           fontSize = 12.sp,
           fontWeight = FontWeight.Bold,
@@ -328,7 +444,7 @@ fun WeatherRadarScreen(
             .padding(horizontal = 8.dp, vertical = 4.dp),
         )
         Text(
-          text = "Повтор",
+          text = tr("Повтор", "Retry"),
           color = palette.metarAmber,
           fontSize = 12.sp,
           fontWeight = FontWeight.Bold,
@@ -350,7 +466,7 @@ fun WeatherRadarScreen(
       )
     }
 
-    // Interactive Map + Radar Overlay Canvas
+    // Interactive Map + Multi-Phenomena Radar Overlay Canvas
     BoxWithConstraints(
       modifier = Modifier
         .weight(1f)
@@ -372,11 +488,23 @@ fun WeatherRadarScreen(
         )
       }
       val baseRevision = rememberMapTileSnapshot(context = context, tiles = tiles, style = layerStyle)
+      val irRevision = rememberRadarTileSnapshot(
+        tiles = tiles,
+        host = timeline?.host ?: "https://tilecache.rainviewer.com",
+        frame = if (showClouds) activeIrFrame else null,
+        owmApiKey = owmApiKey,
+      )
+      val owmExtraLayer = when {
+        sourceMode == RadarSourceMode.OPENWEATHER && activePhenomenon == RadarPhenomenonLayer.WIND -> "wind_new"
+        sourceMode == RadarSourceMode.OPENWEATHER && activePhenomenon == RadarPhenomenonLayer.PRESSURE_TEMP -> "pressure_new"
+        else -> null
+      }
       val radarRevision = rememberRadarTileSnapshot(
         tiles = tiles,
         host = timeline?.host ?: "https://tilecache.rainviewer.com",
-        frame = activeFrame,
+        frame = if (showPrecip || owmExtraLayer != null) activeFrame else null,
         owmApiKey = owmApiKey,
+        owmLayerOverride = owmExtraLayer,
       )
 
       Canvas(
@@ -393,11 +521,13 @@ fun WeatherRadarScreen(
             }
           },
       ) {
-        val touchRev = baseRevision + radarRevision
+        val touchRev = baseRevision + radarRevision + irRevision
         if (touchRev >= 0) {
           drawRect(color = Color(0xFF0E1726))
         }
         val activeHost = timeline?.host ?: "https://tilecache.rainviewer.com"
+
+        // 1. Base map + Infrared Clouds + Precipitation radar tiles
         tiles.forEach { tile ->
           val baseBmp = AndroidMapTileLoader.getCached(tile.cacheKey(layerStyle))
           if (baseBmp != null) {
@@ -407,8 +537,28 @@ fun WeatherRadarScreen(
               dstSize = IntSize(tile.tileSizePx.roundToInt() + 1, tile.tileSizePx.roundToInt() + 1),
             )
           }
-          if (activeFrame != null) {
-            val req = activeFrame.resolveTileRequest(activeHost, tile.z, tile.x, tile.y, owmApiKey)
+
+          if (showClouds && activeIrFrame != null) {
+            val irReq = activeIrFrame.resolveTileRequest(activeHost, tile.z, tile.x, tile.y, owmApiKey)
+            val irBmp = AndroidMapTileLoader.getCached(irReq.cacheKey)
+            if (irBmp != null) {
+              val srcW = (irBmp.width / irReq.subGridSize).coerceAtLeast(1)
+              val srcH = (irBmp.height / irReq.subGridSize).coerceAtLeast(1)
+              val srcX = (irReq.subCol * srcW).coerceIn(0, (irBmp.width - srcW).coerceAtLeast(0))
+              val srcY = (irReq.subRow * srcH).coerceIn(0, (irBmp.height - srcH).coerceAtLeast(0))
+              drawImage(
+                image = irBmp,
+                srcOffset = IntOffset(srcX, srcY),
+                srcSize = IntSize(srcW, srcH),
+                dstOffset = IntOffset(tile.drawX.roundToInt(), tile.drawY.roundToInt()),
+                dstSize = IntSize(tile.tileSizePx.roundToInt() + 1, tile.tileSizePx.roundToInt() + 1),
+                alpha = if (activePhenomenon == RadarPhenomenonLayer.CLOUDS_IR) 0.65f else 0.40f,
+              )
+            }
+          }
+
+          if ((showPrecip || owmExtraLayer != null) && activeFrame != null) {
+            val req = activeFrame.resolveTileRequest(activeHost, tile.z, tile.x, tile.y, owmApiKey, owmExtraLayer)
             val radarBmp = AndroidMapTileLoader.getCached(req.cacheKey)
             if (radarBmp != null) {
               val srcW = (radarBmp.width / req.subGridSize).coerceAtLeast(1)
@@ -427,7 +577,124 @@ fun WeatherRadarScreen(
           }
         }
 
-        // Airport Pins & Range Rings around Active Station
+        // 2. Keyless Open-Meteo Gridded Weather Phenomena (Clouds, Precip/Snow, Wind Barbs, Storms/CAPE/Lightning, Press/Temp)
+        phenomenaGrid.forEach { gp ->
+          val pt = AirportMapProjection.projectMercator(
+            lat = gp.latitude,
+            lon = gp.longitude,
+            camera = camera,
+            widthPx = size.width,
+            heightPx = size.height,
+          )
+          if (pt.x < -40f || pt.x > size.width + 40f || pt.y < -40f || pt.y > size.height + 40f) return@forEach
+
+          // Cloud cover soft shield
+          if (showClouds) {
+            val cover = (gp.cloudCoverPct ?: 0).coerceIn(0, 100)
+            if (cover >= 15) {
+              val cloudAlpha = (cover / 100f) * if (activePhenomenon == RadarPhenomenonLayer.CLOUDS_IR) 0.42f else 0.22f
+              drawCircle(
+                color = Color(0xFFCBD5E1).copy(alpha = cloudAlpha),
+                radius = 28f + (cover * 0.25f),
+                center = Offset(pt.x, pt.y),
+              )
+              if (activePhenomenon == RadarPhenomenonLayer.CLOUDS_IR || gp.label == null) {
+                drawRadarBadge(
+                  textMeasurer = textMeasurer,
+                  text = "☁ $cover%",
+                  center = Offset(pt.x, pt.y - if (showWind) 18f else 0f),
+                  bgColor = Color(0xCC1E293B),
+                  textColor = Color(0xFFE2E8F0),
+                )
+              }
+            }
+          }
+
+          // Precipitation / Snow / Fog indicators from Open-Meteo
+          if (showPrecip && (gp.hasPrecipitation || gp.isFogOrMist)) {
+            val tagText = when {
+              gp.isSnowOrFreezing -> "❄ ${String.format(Locale.US, "%.1f", gp.snowfallCm ?: gp.precipitationMm ?: 0.0)}"
+              gp.isFogOrMist -> "🌫 FG"
+              else -> "🌧 ${String.format(Locale.US, "%.1f", gp.precipitationMm ?: 0.0)}mm"
+            }
+            val badgeBg = if (gp.isSnowOrFreezing) Color(0xCC0369A1) else Color(0xCC1D4ED8)
+            drawRadarBadge(
+              textMeasurer = textMeasurer,
+              text = tagText,
+              center = Offset(pt.x, pt.y + 18f),
+              bgColor = badgeBg,
+              textColor = Color.White,
+            )
+          }
+
+          // Thunderstorms, Lightning ⚡ & High CAPE convection cells
+          if (showStorms && (gp.isThunderstorm || gp.hasLightning || (gp.capeJkg ?: 0.0) >= 450.0)) {
+            val stormRadius = if (gp.hasLightning) 42f else 30f
+            val stormColor = if (gp.hasLightning) Color(0xFFEF4444) else Color(0xFFA855F7)
+            drawCircle(
+              color = stormColor.copy(alpha = 0.22f),
+              radius = stormRadius,
+              center = Offset(pt.x, pt.y),
+            )
+            drawCircle(
+              color = stormColor.copy(alpha = 0.85f),
+              radius = stormRadius,
+              center = Offset(pt.x, pt.y),
+              style = Stroke(width = 2f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 4f))),
+            )
+            val capeVal = (gp.capeJkg ?: 0.0).roundToInt()
+            val stormLabel = if (gp.hasLightning) "⚡ TS" else "CB $capeVal"
+            drawRadarBadge(
+              textMeasurer = textMeasurer,
+              text = stormLabel,
+              center = Offset(pt.x, pt.y - 20f),
+              bgColor = Color(0xDD4C1D95),
+              textColor = Color(0xFFFDE047),
+            )
+          }
+
+          // Wind Barbs & Gusts
+          if (showWind && gp.windSpeedKt != null && gp.windDirectionDeg != null) {
+            drawWindBarb(
+              center = Offset(pt.x, pt.y),
+              directionFromDeg = gp.windDirectionDeg,
+              speedKt = gp.windSpeedKt,
+              color = if ((gp.windGustKt ?: gp.windSpeedKt) >= 25.0) Color(0xFFFF981A) else Color(0xFF38BDF8),
+            )
+            if (activePhenomenon == RadarPhenomenonLayer.WIND || gp.label != null) {
+              val spdConv = UnitConverter.convertWindFromKnots(gp.windSpeedKt, windUnit).roundToInt()
+              val gustSuffix = gp.windGustKt?.takeIf { it > gp.windSpeedKt + 4.0 }?.let {
+                "G${UnitConverter.convertWindFromKnots(it, windUnit).roundToInt()}"
+              }.orEmpty()
+              drawRadarBadge(
+                textMeasurer = textMeasurer,
+                text = "${spdConv}$gustSuffix",
+                center = Offset(pt.x + 22f, pt.y + 12f),
+                bgColor = Color(0xCC0F172A),
+                textColor = Color(0xFF7DD3FC),
+              )
+            }
+          }
+
+          // MSL Pressure & Temperature
+          if (showPressureTemp && gp.pressureMslHpa != null && gp.temperatureC != null) {
+            val pressStr = if (pressureUnit == PressureUnit.HPA) {
+              "${gp.pressureMslHpa.roundToInt()}"
+            } else {
+              String.format(Locale.US, "%.2f", gp.pressureMslHpa * 0.02953)
+            }
+            val tempStr = "${gp.temperatureC.roundToInt()}°"
+            drawRadarBadge(
+              textMeasurer = textMeasurer,
+              text = "$pressStr · $tempStr",
+              center = Offset(pt.x, pt.y + if (showWind) 26f else 12f),
+              bgColor = Color(0xCC111827),
+              textColor = Color(0xFFFBBF24),
+            )
+          }
+        }
+
+        // 3. Airport Pins & Range Rings around Active Station
         val centerPt = AirportMapProjection.projectMercator(
           lat = activeStation.latitude,
           lon = activeStation.longitude,
@@ -441,6 +708,30 @@ fun WeatherRadarScreen(
           center = Offset(centerPt.x, centerPt.y),
           style = Stroke(width = 1.5f),
         )
+
+        // 4. Active SIGMET Hazard Ring / Badge near Active Station
+        if (showSigmet && activeSigmets.isNotEmpty()) {
+          drawCircle(
+            color = Color(0xFFEF4444).copy(alpha = 0.14f),
+            radius = 86f,
+            center = Offset(centerPt.x, centerPt.y),
+          )
+          drawCircle(
+            color = Color(0xFFEF4444).copy(alpha = 0.85f),
+            radius = 86f,
+            center = Offset(centerPt.x, centerPt.y),
+            style = Stroke(width = 2f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 6f))),
+          )
+          val sigSummary = activeSigmets.take(2).joinToString(" / ") { it.hazard.code }
+          drawRadarBadge(
+            textMeasurer = textMeasurer,
+            text = "⚠ SIGMET: $sigSummary",
+            center = Offset(centerPt.x, centerPt.y - 74f),
+            bgColor = Color(0xDD991B1B),
+            textColor = Color.White,
+          )
+        }
+
         stations.forEach { st ->
           val pt = AirportMapProjection.projectMercator(
             lat = st.latitude,
@@ -449,6 +740,7 @@ fun WeatherRadarScreen(
             widthPx = size.width,
             heightPx = size.height,
           )
+          if (pt.x < -30f || pt.x > size.width + 30f || pt.y < -30f || pt.y > size.height + 30f) return@forEach
           val isCur = st.icao == activeStation.icao
           drawCircle(
             color = if (isCur) Color(0xFFFF981A) else Color(0xFF38BDF8),
@@ -460,6 +752,13 @@ fun WeatherRadarScreen(
             radius = if (isCur) 9f else 6.5f,
             center = Offset(pt.x, pt.y),
             style = Stroke(width = 1.5f),
+          )
+          drawRadarBadge(
+            textMeasurer = textMeasurer,
+            text = st.icao,
+            center = Offset(pt.x, pt.y - 16f),
+            bgColor = Color(0xCC090F18),
+            textColor = if (isCur) Color(0xFFFFB74D) else Color(0xFFE2E8F0),
           )
         }
       }
@@ -509,7 +808,7 @@ fun WeatherRadarScreen(
             .background(palette.panelSurface.copy(alpha = 0.9f), RoundedCornerShape(4.dp))
             .border(1.dp, palette.border, RoundedCornerShape(4.dp)),
         ) {
-          Icon(Icons.Filled.Add, contentDescription = "Приблизить", tint = palette.textPrimary)
+          Icon(Icons.Filled.Add, contentDescription = tr("Приблизить", "Zoom in"), tint = palette.textPrimary)
         }
         IconButton(
           onClick = { camera = camera.copy(zoom = (camera.zoom - 0.8).coerceAtLeast(2.0)) },
@@ -518,19 +817,42 @@ fun WeatherRadarScreen(
             .background(palette.panelSurface.copy(alpha = 0.9f), RoundedCornerShape(4.dp))
             .border(1.dp, palette.border, RoundedCornerShape(4.dp)),
         ) {
-          Icon(Icons.Filled.Remove, contentDescription = "Отдалить", tint = palette.textPrimary)
+          Icon(Icons.Filled.Remove, contentDescription = tr("Отдалить", "Zoom out"), tint = palette.textPrimary)
         }
         IconButton(
           onClick = {
             camera = camera.copy(centerLat = activeStation.latitude, centerLon = activeStation.longitude, zoom = 5.5)
+            loadTimeline(targetLat = activeStation.latitude, targetLon = activeStation.longitude)
           },
           modifier = Modifier
             .size(48.dp)
             .background(palette.panelSurface.copy(alpha = 0.9f), RoundedCornerShape(4.dp))
             .border(1.dp, palette.border, RoundedCornerShape(4.dp)),
         ) {
-          Icon(Icons.Filled.CenterFocusStrong, contentDescription = "Центр на аэродром", tint = palette.metarAmber)
+          Icon(Icons.Filled.CenterFocusStrong, contentDescription = tr("Центр на аэродром", "Center on airport"), tint = palette.metarAmber)
         }
+      }
+
+      // Compact Legend Pill at bottom-left
+      Row(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+          .align(Alignment.BottomStart)
+          .padding(8.dp)
+          .background(palette.panelSurface.copy(alpha = 0.88f), RoundedCornerShape(4.dp))
+          .border(1.dp, palette.border, RoundedCornerShape(4.dp))
+          .padding(horizontal = 8.dp, vertical = 4.dp),
+      ) {
+        Text(
+          text = tr(
+            "🌧 Осадки · ☁ ИК облака · ↗ Ветер · ⚡ Грозы/CAPE · ⚠ SIGMET",
+            "🌧 Precip · ☁ IR Clouds · ↗ Wind · ⚡ Storms/CAPE · ⚠ SIGMET",
+          ),
+          color = palette.textSecondary,
+          fontSize = 10.sp,
+          fontFamily = FontFamily.Monospace,
+        )
       }
     }
 
@@ -552,7 +874,11 @@ fun WeatherRadarScreen(
       ) {
         Icon(
           imageVector = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-          contentDescription = if (isPlaying) "Пауза анимации радара" else "Запустить анимацию радара",
+          contentDescription = if (isPlaying) {
+            tr("Пауза анимации радара", "Pause radar animation")
+          } else {
+            tr("Запустить анимацию радара", "Play radar animation")
+          },
           tint = palette.metarAmber,
         )
       }
@@ -579,7 +905,7 @@ fun WeatherRadarScreen(
             fontFamily = FontFamily.Monospace,
           )
           Text(
-            text = activeFrame?.timeUtcLabel ?: "Ожидание кадров…",
+            text = activeFrame?.timeUtcLabel ?: tr("Ожидание кадров…", "Waiting for frames…"),
             color = palette.metarAmber,
             fontSize = 11.sp,
             fontFamily = FontFamily.Monospace,
@@ -607,7 +933,7 @@ fun WeatherRadarScreen(
       textContentColor = palette.textPrimary,
       title = {
         Text(
-          text = "Источник метеорадара и API",
+          text = tr("Источник метеорадара и API", "Weather Radar Source & API"),
           fontSize = 16.sp,
           fontWeight = FontWeight.Bold,
         )
@@ -620,7 +946,10 @@ fun WeatherRadarScreen(
             .verticalScroll(rememberScrollState()),
         ) {
           Text(
-            text = "Режимы «Авто», «RainViewer (до Z7)», «LibreWXR» и «NASA GIBS» работают бесплатно БЕЗ API-ключа. Если RainViewer сообщает об API/лимите, выберите «Авто» или «LibreWXR / NASA GIBS».",
+            text = tr(
+              "Режимы «Авто», «RainViewer (до Z7)», «LibreWXR» и «NASA GIBS» + явления Open-Meteo (ветер, грозы, облачность, давление) работают бесплатно БЕЗ API-ключа.",
+              "Auto, RainViewer (to Z7), LibreWXR & NASA GIBS + Open-Meteo phenomena (wind, storms, clouds, pressure) work for free with NO API key.",
+            ),
             color = palette.textSecondary,
             fontSize = 11.5.sp,
           )
@@ -647,14 +976,17 @@ fun WeatherRadarScreen(
 
           if (draftMode == RadarSourceMode.OPENWEATHER) {
             Text(
-              text = "Бесплатный ключ OpenWeatherMap можно получить после регистрации на openweathermap.org/api (раздел «My API keys»).",
+              text = tr(
+                "Бесплатный ключ OpenWeatherMap можно получить после регистрации на openweathermap.org/api (раздел «My API keys»).",
+                "A free OpenWeatherMap API key can be created at openweathermap.org/api («My API keys»).",
+              ),
               color = palette.textSecondary,
               fontSize = 11.sp,
             )
             OutlinedTextField(
               value = draftKey,
               onValueChange = { draftKey = it.trim() },
-              label = { Text("OpenWeatherMap API Key (необязательно)", fontSize = 11.sp) },
+              label = { Text(tr("OpenWeatherMap API Key (необязательно)", "OpenWeatherMap API Key (optional)"), fontSize = 11.sp) },
               singleLine = true,
               modifier = Modifier.fillMaxWidth(),
             )
@@ -674,14 +1006,90 @@ fun WeatherRadarScreen(
             loadTimeline(sourceMode, owmApiKey)
           },
         ) {
-          Text("Применить")
+          Text(tr("Применить", "Apply"))
         }
       },
       dismissButton = {
         TextButton(onClick = { showApiSettingsDialog = false }) {
-          Text("Закрыть")
+          Text(tr("Закрыть", "Close"))
         }
       },
     )
   }
+}
+
+private fun DrawScope.drawWindBarb(
+  center: Offset,
+  directionFromDeg: Int,
+  speedKt: Double,
+  color: Color,
+) {
+  val rad = (directionFromDeg - 90.0) * PI / 180.0
+  val ux = cos(rad).toFloat()
+  val uy = sin(rad).toFloat()
+  val shaftLen = 28f
+  val tip = Offset(center.x + ux * shaftLen, center.y + uy * shaftLen)
+  drawLine(color = color, start = center, end = tip, strokeWidth = 2.2f, cap = StrokeCap.Round)
+
+  // Perpendicular clockwise for Northern Hemisphere barbs
+  val px = -uy
+  val py = ux
+  var rem = speedKt.roundToInt().coerceAtLeast(0)
+  var posAlong = 0f
+
+  while (rem >= 50 && posAlong < shaftLen - 6f) {
+    val base1 = Offset(tip.x - ux * posAlong, tip.y - uy * posAlong)
+    val base2 = Offset(tip.x - ux * (posAlong + 7f), tip.y - uy * (posAlong + 7f))
+    val outer = Offset(base1.x + px * 10f - ux * 3.5f, base1.y + py * 10f - uy * 3.5f)
+    drawLine(color = color, start = base1, end = outer, strokeWidth = 2.5f)
+    drawLine(color = color, start = outer, end = base2, strokeWidth = 2.5f)
+    rem -= 50
+    posAlong += 9f
+  }
+  while (rem >= 10 && posAlong < shaftLen - 4f) {
+    val base = Offset(tip.x - ux * posAlong, tip.y - uy * posAlong)
+    val end = Offset(base.x + px * 9.5f + ux * 2.5f, base.y + py * 9.5f + uy * 2.5f)
+    drawLine(color = color, start = base, end = end, strokeWidth = 2.0f, cap = StrokeCap.Round)
+    rem -= 10
+    posAlong += 5.5f
+  }
+  if (rem >= 5 && posAlong < shaftLen - 2f) {
+    val base = Offset(tip.x - ux * posAlong, tip.y - uy * posAlong)
+    val end = Offset(base.x + px * 5.5f + ux * 1.5f, base.y + py * 5.5f + uy * 1.5f)
+    drawLine(color = color, start = base, end = end, strokeWidth = 2.0f, cap = StrokeCap.Round)
+  }
+}
+
+private fun DrawScope.drawRadarBadge(
+  textMeasurer: TextMeasurer,
+  text: String,
+  center: Offset,
+  bgColor: Color,
+  textColor: Color,
+) {
+  val measured = textMeasurer.measure(
+    text = text,
+    style = TextStyle(
+      color = textColor,
+      fontSize = 9.5.sp,
+      fontFamily = FontFamily.Monospace,
+      fontWeight = FontWeight.Bold,
+    ),
+  )
+  val padX = 4f
+  val padY = 2f
+  val boxW = measured.size.width + padX * 2f
+  val boxH = measured.size.height + padY * 2f
+  val left = center.x - boxW / 2f
+  val top = center.y - boxH / 2f
+  drawRoundRect(
+    color = bgColor,
+    topLeft = Offset(left, top),
+    size = Size(boxW, boxH),
+    cornerRadius = CornerRadius(4f, 4f),
+  )
+  drawText(
+    textLayoutResult = measured,
+    topLeft = Offset(left + padX, top + padY),
+  )
 }

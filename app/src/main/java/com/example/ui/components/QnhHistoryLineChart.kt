@@ -55,9 +55,12 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.domain.UnitConverter
+import com.example.model.AppLanguage
 import com.example.model.PressureUnit
 import com.example.model.QnhTrendSummary
+import com.example.ui.theme.LocalAppLanguage
 import com.example.ui.theme.LocalMeteoPalette
+import com.example.ui.theme.tr
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.ceil
@@ -65,9 +68,14 @@ import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.roundToInt
 
-enum class HistoryChartMetric(val label: String) {
-  PRESSURE("Давление QNH"),
-  TEMPERATURE("Температура T / DP"),
+enum class HistoryChartMetric(
+  val label: String,
+  val labelEn: String,
+) {
+  PRESSURE("Давление QNH", "Pressure QNH"),
+  TEMPERATURE("Температура T / DP", "Temperature T / DP");
+
+  fun localizedLabel(isEnglish: Boolean): String = if (isEnglish) labelEn else label
 }
 
 private data class ChartSample(
@@ -92,6 +100,7 @@ fun QnhHistoryLineChart(
   modifier: Modifier = Modifier,
 ) {
   val palette = LocalMeteoPalette.current
+  val isEn = LocalAppLanguage.current == AppLanguage.EN
   val textMeasurer = rememberTextMeasurer()
   var activeMetric by remember(initialMetric) { mutableStateOf(initialMetric) }
 
@@ -173,18 +182,18 @@ fun QnhHistoryLineChart(
   }
   val latestStatText = formatDisplayValue(samples.lastOrNull()?.primaryValue)
 
-  val (deltaText, deltaValueNum) = remember(samples, trend, activeMetric, useImperial) {
+  val (deltaText, deltaValueNum) = remember(samples, trend, activeMetric, useImperial, isEn) {
     if (samples.size < 2) {
       "—" to 0.0
     } else if (activeMetric == HistoryChartMetric.PRESSURE) {
       val dHpa = trend.delta24hHpa ?: 0
       if (!useImperial) {
         val sign = if (dHpa > 0) "+" else ""
-        "$sign$dHpa гПа" to dHpa.toDouble()
+        "$sign$dHpa ${if (isEn) "hPa" else "гПа"}" to dHpa.toDouble()
       } else {
         val dInHg = samples.last().primaryValue - samples.first().primaryValue
         val sign = if (dInHg > 0.004) "+" else ""
-        "$sign${String.format(Locale.US, "%.2f", dInHg)} дм" to dHpa.toDouble()
+        "$sign${String.format(Locale.US, "%.2f", dInHg)} ${if (isEn) "inHg" else "дм"}" to dHpa.toDouble()
       }
     } else {
       val dC = trend.delta24hTempC ?: 0
@@ -233,9 +242,9 @@ fun QnhHistoryLineChart(
         Icon(
           imageVector = if (activeMetric == HistoryChartMetric.PRESSURE) Icons.AutoMirrored.Filled.ShowChart else Icons.Filled.Thermostat,
           contentDescription = if (activeMetric == HistoryChartMetric.PRESSURE) {
-            "График давления QNH за 24 часа"
+            tr("График давления QNH за 24 часа", "24h QNH pressure chart")
           } else {
-            "График температуры и точки росы за 24 часа"
+            tr("График температуры и точки росы за 24 часа", "24h temperature and dew point chart")
           },
           tint = palette.metarAmber,
           modifier = Modifier.size(18.dp),
@@ -243,9 +252,9 @@ fun QnhHistoryLineChart(
         Column {
           Text(
             text = if (activeMetric == HistoryChartMetric.PRESSURE) {
-              "ТРЕНД QNH ЗА 24 ЧАСА · ${trend.icao}"
+              "${tr("ТРЕНД QNH ЗА 24 ЧАСА", "24H QNH TREND")} · ${trend.icao}"
             } else {
-              "ТРЕНД ТЕМПЕРАТУРЫ (T/DP) 24Ч · ${trend.icao}"
+              "${tr("ТРЕНД ТЕМПЕРАТУРЫ (T/DP) 24Ч", "24H TEMP (T/DP) TREND")} · ${trend.icao}"
             },
             color = palette.textPrimary,
             fontSize = if (compactMode) 11.5.sp else 12.5.sp,
@@ -254,11 +263,18 @@ fun QnhHistoryLineChart(
           )
           Text(
             text = if (samples.isEmpty()) {
-              "Нет архивных замеров"
+              tr("Нет архивных замеров", "No archived observations")
             } else if (activeMetric == HistoryChartMetric.PRESSURE) {
-              "Точек: ${samples.size} · стандарт ISA ${if (useImperial) "29.92 дм" else "1013 гПа"}"
+              val isaUnit = if (useImperial) tr("29.92 дм", "29.92 inHg") else tr("1013 гПа", "1013 hPa")
+              tr(
+                "Точек: ${samples.size} · стандарт ISA $isaUnit",
+                "Points: ${samples.size} · ISA standard $isaUnit",
+              )
             } else {
-              "Точек: ${samples.size} · T (янтарь) и точка росы DP (синий)"
+              tr(
+                "Точек: ${samples.size} · T (янтарь) и точка росы DP (синий)",
+                "Points: ${samples.size} · T (amber) and dew point DP (blue)",
+              )
             },
             color = palette.textSecondary,
             fontSize = 10.5.sp,
@@ -319,7 +335,7 @@ fun QnhHistoryLineChart(
             modifier = Modifier.size(14.dp),
           )
           Text(
-            text = metric.label,
+            text = metric.localizedLabel(isEn),
             color = if (selected) palette.textPrimary else palette.textSecondary,
             fontSize = 11.sp,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
@@ -340,8 +356,8 @@ fun QnhHistoryLineChart(
     ) {
       QnhStatPill(label = "MIN", value = "$minStatText $unitSuffix", accent = palette.textPrimary)
       QnhStatPill(label = "MAX", value = "$maxStatText $unitSuffix", accent = palette.textPrimary)
-      QnhStatPill(label = "ТЕК.", value = "$latestStatText $unitSuffix", accent = palette.metarAmber)
-      QnhStatPill(label = "Δ 24Ч", value = deltaText, accent = deltaColor)
+      QnhStatPill(label = tr("ТЕК.", "NOW"), value = "$latestStatText $unitSuffix", accent = palette.metarAmber)
+      QnhStatPill(label = tr("Δ 24Ч", "Δ 24H"), value = deltaText, accent = deltaColor)
     }
 
     // Legend row when Temperature + Dew Point mode is active
@@ -353,8 +369,8 @@ fun QnhHistoryLineChart(
           .fillMaxWidth()
           .testTag("chart_legend_row"),
       ) {
-        LegendDot(color = tempAccent, label = "Температура (T)")
-        LegendDot(color = dewPointColor, label = "Точка росы (DP)")
+        LegendDot(color = tempAccent, label = tr("Температура (T)", "Temperature (T)"))
+        LegendDot(color = dewPointColor, label = tr("Точка росы (DP)", "Dew Point (DP)"))
       }
     }
 
@@ -364,17 +380,26 @@ fun QnhHistoryLineChart(
       val headline = when (activeMetric) {
         HistoryChartMetric.PRESSURE -> {
           val selVal = formatDisplayValue(activeSample.primaryValue)
-          "Замер ${activeSample.observationTimeUtc} · QNH $selVal $unitSuffix (${activeSample.rawHpa} гПа)"
+          tr(
+            "Замер ${activeSample.observationTimeUtc} · QNH $selVal $unitSuffix (${activeSample.rawHpa} гПа)",
+            "Obs ${activeSample.observationTimeUtc} · QNH $selVal $unitSuffix (${activeSample.rawHpa} hPa)",
+          )
         }
         HistoryChartMetric.TEMPERATURE -> {
           val tDisp = formatDisplayValue(activeSample.primaryValue)
           val dpDisp = activeSample.secondaryValue?.let { formatDisplayValue(it) } ?: "--"
           val spread = if (activeSample.rawTempC != null && activeSample.rawDewC != null) {
-            " · дефицит ${activeSample.rawTempC - activeSample.rawDewC}°C"
+            tr(
+              " · дефицит ${activeSample.rawTempC - activeSample.rawDewC}°C",
+              " · spread ${activeSample.rawTempC - activeSample.rawDewC}°C",
+            )
           } else {
             ""
           }
-          "Замер ${activeSample.observationTimeUtc} · T $tDisp$unitSuffix / DP $dpDisp$unitSuffix$spread"
+          tr(
+            "Замер ${activeSample.observationTimeUtc} · T $tDisp$unitSuffix / DP $dpDisp$unitSuffix$spread",
+            "Obs ${activeSample.observationTimeUtc} · T $tDisp$unitSuffix / DP $dpDisp$unitSuffix$spread",
+          )
         }
       }
       Row(
@@ -406,7 +431,7 @@ fun QnhHistoryLineChart(
           }
         }
         Text(
-          text = "Сброс",
+          text = tr("Сброс", "Reset"),
           color = palette.metarAmber,
           fontSize = 11.sp,
           fontWeight = FontWeight.Bold,
@@ -430,9 +455,15 @@ fun QnhHistoryLineChart(
       ) {
         Text(
           text = if (activeMetric == HistoryChartMetric.PRESSURE) {
-            "Исторические данные QNH появятся после загрузки сводок METAR или обновления 24ч архива."
+            tr(
+              "Исторические данные QNH появятся после загрузки сводок METAR или обновления 24ч архива.",
+              "Historical QNH data will appear after fetching METAR reports or refreshing the 24h archive.",
+            )
           } else {
-            "Исторические данные температуры появятся после загрузки сводок METAR или обновления 24ч архива."
+            tr(
+              "Исторические данные температуры появятся после загрузки сводок METAR или обновления 24ч архива.",
+              "Historical temperature data will appear after fetching METAR reports or refreshing the 24h archive.",
+            )
           },
           color = palette.textSecondary,
           fontSize = 12.sp,
@@ -491,9 +522,15 @@ fun QnhHistoryLineChart(
       }
 
       val accessibilitySummary = if (activeMetric == HistoryChartMetric.PRESSURE) {
-        "График давления QNH для ${trend.icao}: минимум $minStatText, максимум $maxStatText, текущее $latestStatText $unitSuffix"
+        tr(
+          "График давления QNH для ${trend.icao}: минимум $minStatText, максимум $maxStatText, текущее $latestStatText $unitSuffix",
+          "QNH pressure chart for ${trend.icao}: min $minStatText, max $maxStatText, current $latestStatText $unitSuffix",
+        )
       } else {
-        "График температуры для ${trend.icao}: минимум $minStatText, максимум $maxStatText, текущее $latestStatText $unitSuffix"
+        tr(
+          "График температуры для ${trend.icao}: минимум $minStatText, максимум $maxStatText, текущее $latestStatText $unitSuffix",
+          "Temperature chart for ${trend.icao}: min $minStatText, max $maxStatText, current $latestStatText $unitSuffix",
+        )
       }
 
       Box(

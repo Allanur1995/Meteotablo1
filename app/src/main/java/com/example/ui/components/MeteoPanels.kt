@@ -70,6 +70,7 @@ import com.example.data.AutoRefreshInterval
 import com.example.data.DataSourceMode
 import com.example.data.ServerConfig
 import com.example.domain.UnitConverter
+import com.example.model.AppLanguage
 import com.example.model.AirportStation
 import com.example.model.CloudAltitudeUnit
 import com.example.model.DecodedWeather
@@ -79,7 +80,9 @@ import com.example.model.SavedWeatherPreset
 import com.example.model.VisibilityUnit
 import com.example.model.WindSpeedUnit
 import com.example.model.WindTrendSummary
+import com.example.ui.theme.LocalAppLanguage
 import com.example.ui.theme.LocalMeteoPalette
+import com.example.ui.theme.tr
 import java.util.Locale
 import androidx.compose.material.icons.automirrored.filled.MenuBook
 
@@ -140,6 +143,7 @@ fun MeteoTopToolbar(
   modifier: Modifier = Modifier,
 ) {
   val palette = LocalMeteoPalette.current
+  val isEn = LocalAppLanguage.current == AppLanguage.EN
   var stationMenuExpanded by remember { mutableStateOf(false) }
   var sourceMenuExpanded by remember { mutableStateOf(false) }
   var presetsMenuExpanded by remember { mutableStateOf(false) }
@@ -192,7 +196,7 @@ fun MeteoTopToolbar(
           )
           Icon(
             imageVector = Icons.Filled.ArrowDropDown,
-            contentDescription = "Выбрать аэропорт",
+            contentDescription = tr("Выбрать аэропорт", "Select airport"),
             tint = palette.textSecondary,
             modifier = Modifier.size(16.dp),
           )
@@ -205,7 +209,7 @@ fun MeteoTopToolbar(
             DropdownMenuItem(
               text = {
                 Text(
-                  text = "Сохранённые ВПП / профили:",
+                  text = tr("Сохранённые ВПП / профили:", "Saved runways / profiles:"),
                   color = palette.textSecondary,
                   fontSize = 11.sp,
                   fontWeight = FontWeight.Bold,
@@ -235,7 +239,7 @@ fun MeteoTopToolbar(
             DropdownMenuItem(
               text = {
                 Text(
-                  text = "${preset.icao} — ${preset.city}",
+                  text = "${preset.icao} — ${preset.localizedCity(isEn)}",
                   fontWeight = if (preset.icao == station.icao) FontWeight.Bold else FontWeight.Normal,
                 )
               },
@@ -248,7 +252,7 @@ fun MeteoTopToolbar(
           }
           HorizontalDivider()
           DropdownMenuItem(
-            text = { Text("Все аэропорты / Ввод METAR…") },
+            text = { Text(tr("Все аэропорты / Ввод METAR…", "All airports / Enter METAR…")) },
             onClick = {
               stationMenuExpanded = false
               onOpenStationDialog()
@@ -259,7 +263,11 @@ fun MeteoTopToolbar(
       Spacer(modifier = Modifier.width(4.dp))
       Icon(
         imageVector = if (isFavorite) Icons.Filled.Star else Icons.Outlined.StarBorder,
-        contentDescription = if (isFavorite) "Убрать из Моих аэропортов" else "Добавить в Мои аэропорты",
+        contentDescription = if (isFavorite) {
+          tr("Убрать из Моих аэропортов", "Remove from My Airports")
+        } else {
+          tr("Добавить в Мои аэропорты", "Add to My Airports")
+        },
         tint = if (isFavorite) palette.metarAmber else palette.textMuted,
         modifier = Modifier
           .size(22.dp)
@@ -304,7 +312,7 @@ fun MeteoTopToolbar(
               .padding(start = 8.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
           ) {
             Text(
-              text = activeMode.shortLabel,
+              text = activeMode.localizedShortLabel(isEn),
               color = palette.textPrimary,
               fontSize = 12.sp,
               fontWeight = FontWeight.Bold,
@@ -312,7 +320,7 @@ fun MeteoTopToolbar(
             )
             Icon(
               imageVector = Icons.Filled.ArrowDropDown,
-              contentDescription = "Выбрать источник данных",
+              contentDescription = tr("Выбрать источник данных", "Select data source"),
               tint = palette.textSecondary,
               modifier = Modifier.size(16.dp),
             )
@@ -326,7 +334,7 @@ fun MeteoTopToolbar(
               DropdownMenuItem(
                 text = {
                   Text(
-                    text = mode.displayName,
+                    text = mode.localizedDisplayName(isEn),
                     fontWeight = if (mode == activeMode) FontWeight.Bold else FontWeight.Normal,
                   )
                 },
@@ -339,7 +347,13 @@ fun MeteoTopToolbar(
             }
             HorizontalDivider()
             DropdownMenuItem(
-              text = { Text("Источники данных и авто-вход…", color = palette.metarAmber, fontWeight = FontWeight.SemiBold) },
+              text = {
+                Text(
+                  tr("Источники данных и авто-вход…", "Data sources & auto-login…"),
+                  color = palette.metarAmber,
+                  fontWeight = FontWeight.SemiBold,
+                )
+              },
               onClick = {
                 sourceMenuExpanded = false
                 onOpenServerDialog()
@@ -347,7 +361,7 @@ fun MeteoTopToolbar(
               modifier = Modifier.testTag("source_mode_open_settings"),
             )
             DropdownMenuItem(
-              text = { Text("О программе…") },
+              text = { Text(tr("О программе…", "About…")) },
               onClick = {
                 sourceMenuExpanded = false
                 onOpenAboutDialog()
@@ -360,12 +374,12 @@ fun MeteoTopToolbar(
         // Direct Presets Menu Button (Профили)
         Box {
           ToolbarButton(
-            label = if (savedPresets.isEmpty()) "Профили" else "Профили (${savedPresets.size})",
+            label = if (savedPresets.isEmpty()) tr("Профили", "Profiles") else tr("Профили (${savedPresets.size})", "Profiles (${savedPresets.size})"),
             isActive = savedPresets.isNotEmpty(),
             icon = {
               Icon(
                 imageVector = Icons.Filled.Bookmark,
-                contentDescription = "Сохранённые профили погоды",
+                contentDescription = tr("Сохранённые профили погоды", "Saved weather profiles"),
                 tint = if (savedPresets.isNotEmpty()) palette.metarAmber else palette.textPrimary,
                 modifier = Modifier.size(14.dp),
               )
@@ -380,7 +394,7 @@ fun MeteoTopToolbar(
             DropdownMenuItem(
               text = {
                 Text(
-                  text = "+ Сохранить текущую ВПП (${station.icao})",
+                  text = tr("+ Сохранить текущую ВПП (${station.icao})", "+ Save current RWY (${station.icao})"),
                   color = palette.metarAmber,
                   fontWeight = FontWeight.Bold,
                 )
@@ -403,7 +417,7 @@ fun MeteoTopToolbar(
             }
             HorizontalDivider()
             DropdownMenuItem(
-              text = { Text("Управление профилями…") },
+              text = { Text(tr("Управление профилями…", "Manage profiles…")) },
               onClick = {
                 presetsMenuExpanded = false
                 onOpenStationDialog()
@@ -414,12 +428,12 @@ fun MeteoTopToolbar(
         }
 
         ToolbarButton(
-          label = "Обновить",
+          label = tr("Обновить", "Refresh"),
           isLoading = isLoading,
           icon = {
             Icon(
               imageVector = Icons.Filled.Refresh,
-              contentDescription = "Обновить метеоданные вручную",
+              contentDescription = tr("Обновить метеоданные вручную", "Refresh weather data manually"),
               tint = palette.metarAmber,
               modifier = Modifier.size(15.dp),
             )
@@ -429,11 +443,11 @@ fun MeteoTopToolbar(
         )
 
         ToolbarButton(
-          label = if (isNightMode) "День" else "Ночь",
+          label = if (isNightMode) tr("День", "Day") else tr("Ночь", "Night"),
           icon = {
             Icon(
               imageVector = if (isNightMode) Icons.Filled.LightMode else Icons.Filled.DarkMode,
-              contentDescription = if (isNightMode) "Дневной режим" else "Ночной режим",
+              contentDescription = if (isNightMode) tr("Дневной режим", "Day mode") else tr("Ночной режим", "Night mode"),
               tint = palette.textPrimary,
               modifier = Modifier.size(14.dp),
             )
@@ -457,25 +471,25 @@ fun MeteoTopToolbar(
         )
 
         ToolbarButton(
-          label = "Обл:${cloudAltitudeUnit.label}",
+          label = tr("Обл:", "Cld:") + cloudAltitudeUnit.label,
           isActive = cloudAltitudeUnit != CloudAltitudeUnit.METERS,
           testTag = "toolbar_cloud_unit_toggle",
           onClick = onToggleCloudAltitudeUnit,
         )
 
         ToolbarButton(
-          label = "Вид:${if (visibilityUnit == VisibilityUnit.METERS) "м" else "SM"}",
+          label = tr("Вид:", "Vis:") + if (visibilityUnit == VisibilityUnit.METERS) tr("м", "m") else "SM",
           isActive = visibilityUnit != VisibilityUnit.METERS,
           testTag = "toolbar_visibility_unit_toggle",
           onClick = onToggleVisibilityUnit,
         )
 
         ToolbarButton(
-          label = "Таблица",
+          label = tr("Таблица", "Table"),
           icon = {
             Icon(
               imageVector = Icons.Filled.TableChart,
-              contentDescription = "Таблица METAR",
+              contentDescription = tr("Таблица METAR", "METAR Table"),
               tint = palette.textPrimary,
               modifier = Modifier.size(14.dp),
             )
@@ -485,11 +499,11 @@ fun MeteoTopToolbar(
         )
 
         ToolbarButton(
-          label = "Декодер",
+          label = tr("Декодер", "Decoder"),
           icon = {
             Icon(
               imageVector = Icons.Filled.Description,
-              contentDescription = "Открытый декодер METAR и TAF",
+              contentDescription = tr("Открытый декодер METAR и TAF", "METAR & TAF decoder"),
               tint = palette.metarAmber,
               modifier = Modifier.size(14.dp),
             )
@@ -499,11 +513,11 @@ fun MeteoTopToolbar(
         )
 
         ToolbarButton(
-          label = "Коды",
+          label = tr("Коды", "Codes"),
           icon = {
             Icon(
               imageVector = Icons.AutoMirrored.Filled.MenuBook,
-              contentDescription = "Справочник сокращений METAR и TAF",
+              contentDescription = tr("Справочник сокращений METAR и TAF", "METAR/TAF abbreviations glossary"),
               tint = palette.metarAmber,
               modifier = Modifier.size(14.dp),
             )
@@ -513,11 +527,11 @@ fun MeteoTopToolbar(
         )
 
         ToolbarButton(
-          label = "Карта",
+          label = tr("Карта", "Map"),
           icon = {
             Icon(
               imageVector = Icons.Filled.Map,
-              contentDescription = "Карта аэропортов",
+              contentDescription = tr("Карта аэропортов", "Airports map"),
               tint = palette.textPrimary,
               modifier = Modifier.size(14.dp),
             )
@@ -527,11 +541,11 @@ fun MeteoTopToolbar(
         )
 
         ToolbarButton(
-          label = "Радар",
+          label = tr("Радар", "Radar"),
           icon = {
             Icon(
               imageVector = Icons.Filled.Radar,
-              contentDescription = "Радар погоды и осадков",
+              contentDescription = tr("Радар погоды и осадков", "Weather & precipitation radar"),
               tint = palette.metarAmber,
               modifier = Modifier.size(14.dp),
             )
@@ -546,7 +560,7 @@ fun MeteoTopToolbar(
           icon = {
             Icon(
               imageVector = Icons.Filled.WarningAmber,
-              contentDescription = "Предупреждения SIGMET и AIRMET",
+              contentDescription = tr("Предупреждения SIGMET и AIRMET", "SIGMET & AIRMET advisories"),
               tint = if (activeSigmetCount > 0) palette.tailwindNegative else palette.metarAmber,
               modifier = Modifier.size(14.dp),
             )
@@ -556,11 +570,11 @@ fun MeteoTopToolbar(
         )
 
         ToolbarButton(
-          label = "24ч",
+          label = tr("24ч", "24h"),
           icon = {
             Icon(
               imageVector = Icons.Filled.History,
-              contentDescription = "История 24ч и график QNH",
+              contentDescription = tr("История 24ч и график QNH", "24h history & QNH chart"),
               tint = palette.metarAmber,
               modifier = Modifier.size(14.dp),
             )
@@ -570,12 +584,12 @@ fun MeteoTopToolbar(
         )
 
         ToolbarButton(
-          label = if (unreadAlertCount > 0) "Тревога ($unreadAlertCount)" else "Оповещ.",
+          label = if (unreadAlertCount > 0) tr("Тревога ($unreadAlertCount)", "Alert ($unreadAlertCount)") else tr("Оповещ.", "Alerts"),
           isActive = unreadAlertCount > 0,
           icon = {
             Icon(
               imageVector = if (unreadAlertCount > 0) Icons.Filled.NotificationsActive else Icons.Filled.Notifications,
-              contentDescription = "Метеооповещения избранных аэродромов",
+              contentDescription = tr("Метеооповещения избранных аэродромов", "Favorite airport weather alerts"),
               tint = when {
                 unreadAlertCount > 0 -> palette.tailwindNegative
                 alertsEnabled -> palette.metarAmber
@@ -589,17 +603,17 @@ fun MeteoTopToolbar(
         )
 
         ToolbarButton(
-          label = "Лог",
+          label = tr("Лог", "Log"),
           testTag = "log_button",
           onClick = onOpenLog,
         )
 
         ToolbarButton(
-          label = "Настройки",
+          label = tr("Настройки", "Settings"),
           icon = {
             Icon(
               imageVector = Icons.Filled.Settings,
-              contentDescription = "Настройки единиц, темы и обновления",
+              contentDescription = tr("Настройки единиц, темы и обновления", "Unit, theme & refresh settings"),
               tint = palette.textPrimary,
               modifier = Modifier.size(14.dp),
             )
@@ -609,11 +623,11 @@ fun MeteoTopToolbar(
         )
 
         ToolbarButton(
-          label = if (isFullscreen) "Окно" else "Весь экран",
+          label = if (isFullscreen) tr("Окно", "Window") else tr("Весь экран", "Fullscreen"),
           icon = {
             Icon(
               imageVector = if (isFullscreen) Icons.Filled.FullscreenExit else Icons.Filled.Fullscreen,
-              contentDescription = "Полноэкранный режим",
+              contentDescription = tr("Полноэкранный режим", "Fullscreen mode"),
               tint = palette.textPrimary,
               modifier = Modifier.size(14.dp),
             )
@@ -623,12 +637,12 @@ fun MeteoTopToolbar(
         )
 
         ToolbarButton(
-          label = "2× ВПП",
+          label = tr("2× ВПП", "2× RWY"),
           isActive = showDualWindRose,
           icon = {
             Icon(
               imageVector = Icons.Filled.FlightLand,
-              contentDescription = "Двойная роза ветров ВПП",
+              contentDescription = tr("Двойная роза ветров ВПП", "Dual runway wind rose"),
               tint = if (showDualWindRose) palette.metarAmber else palette.textPrimary,
               modifier = Modifier.size(14.dp),
             )
@@ -638,11 +652,11 @@ fun MeteoTopToolbar(
         )
 
         ToolbarButton(
-          label = if (favoriteIcaos.isEmpty()) "Мои" else "Мои (${favoriteIcaos.size})",
+          label = if (favoriteIcaos.isEmpty()) tr("Мои", "Mine") else tr("Мои (${favoriteIcaos.size})", "Mine (${favoriteIcaos.size})"),
           icon = {
             Icon(
               imageVector = Icons.Filled.Bookmarks,
-              contentDescription = "Мои аэропорты",
+              contentDescription = tr("Мои аэропорты", "My Airports"),
               tint = palette.metarAmber,
               modifier = Modifier.size(14.dp),
             )
@@ -652,11 +666,11 @@ fun MeteoTopToolbar(
         )
 
         ToolbarButton(
-          label = "D3 · 24ч",
+          label = tr("D3 · 24ч", "D3 · 24h"),
           icon = {
             Icon(
               imageVector = Icons.AutoMirrored.Filled.ShowChart,
-              contentDescription = "Графики D3.js давления и ветра 24ч",
+              contentDescription = tr("Графики D3.js давления и ветра 24ч", "D3.js 24h pressure & wind charts"),
               tint = palette.metarAmber,
               modifier = Modifier.size(14.dp),
             )
@@ -666,11 +680,11 @@ fun MeteoTopToolbar(
         )
 
         ToolbarButton(
-          label = "Бок. ветер",
+          label = tr("Бок. ветер", "Crosswind"),
           icon = {
             Icon(
               imageVector = Icons.Filled.Air,
-              contentDescription = "Калькулятор бокового и встречного ветра",
+              contentDescription = tr("Калькулятор бокового и встречного ветра", "Crosswind & headwind calculator"),
               tint = palette.metarAmber,
               modifier = Modifier.size(14.dp),
             )
@@ -680,11 +694,11 @@ fun MeteoTopToolbar(
         )
 
         ToolbarButton(
-          label = "Поделиться",
+          label = tr("Поделиться", "Share"),
           icon = {
             Icon(
               imageVector = Icons.Filled.Share,
-              contentDescription = "Поделиться метеосводкой",
+              contentDescription = tr("Поделиться метеосводкой", "Share weather brief"),
               tint = palette.metarAmber,
               modifier = Modifier.size(14.dp),
             )
@@ -698,7 +712,7 @@ fun MeteoTopToolbar(
           icon = {
             Icon(
               imageVector = Icons.Filled.Compress,
-              contentDescription = "Калькулятор давления QNH и QFE (hPa / inHg)",
+              contentDescription = tr("Калькулятор давления QNH и QFE (hPa / inHg)", "QNH & QFE pressure calculator"),
               tint = palette.metarAmber,
               modifier = Modifier.size(14.dp),
             )
@@ -708,11 +722,11 @@ fun MeteoTopToolbar(
         )
 
         ToolbarButton(
-          label = "Экспорт",
+          label = tr("Экспорт", "Export"),
           icon = {
             Icon(
               imageVector = Icons.Filled.PictureAsPdf,
-              contentDescription = "Экспорт погоды и трендов в PDF или текст",
+              contentDescription = tr("Экспорт погоды и трендов в PDF или текст", "Export weather & trends to PDF/TXT"),
               tint = palette.metarAmber,
               modifier = Modifier.size(14.dp),
             )
@@ -721,9 +735,9 @@ fun MeteoTopToolbar(
           onClick = onOpenExportDialog,
         )
 
-        val autoIntervalLabel = AutoRefreshInterval.fromMinutes(autoRefreshIntervalMinutes).shortLabel
+        val autoIntervalLabel = AutoRefreshInterval.fromMinutes(autoRefreshIntervalMinutes).localizedShortLabel(isEn)
         Text(
-          text = if (autoRefreshEnabled) "АВТО $autoIntervalLabel" else "РУЧН.",
+          text = if (autoRefreshEnabled) tr("АВТО $autoIntervalLabel", "AUTO $autoIntervalLabel") else tr("РУЧН.", "MANUAL"),
           color = if (autoRefreshEnabled) palette.headwindPositive else palette.textMuted,
           fontSize = 10.5.sp,
           fontFamily = FontFamily.Monospace,
@@ -811,6 +825,7 @@ fun RunwayColumnPanel(
   modifier: Modifier = Modifier,
 ) {
   val palette = LocalMeteoPalette.current
+  val isEn = LocalAppLanguage.current == AppLanguage.EN
   var dropdownExpanded by remember { mutableStateOf(false) }
 
   Column(
@@ -845,7 +860,7 @@ fun RunwayColumnPanel(
           Spacer(modifier = Modifier.width(6.dp))
           Icon(
             imageVector = Icons.Filled.ArrowDropDown,
-            contentDescription = "Выбрать ВПП или аэропорт",
+            contentDescription = tr("Выбрать ВПП или аэропорт", "Select runway or airport"),
             tint = palette.textSecondary,
             modifier = Modifier.size(18.dp),
           )
@@ -871,7 +886,7 @@ fun RunwayColumnPanel(
             DropdownMenuItem(
               text = {
                 Text(
-                  text = "${preset.icao} — ${preset.city}",
+                  text = "${preset.icao} — ${preset.localizedCity(isEn)}",
                   fontWeight = if (preset.icao == station.icao) FontWeight.Bold else FontWeight.Normal,
                 )
               },
@@ -886,7 +901,7 @@ fun RunwayColumnPanel(
             DropdownMenuItem(
               text = {
                 Text(
-                  text = "Управлять ВПП (${station.icao})…",
+                  text = tr("Управлять ВПП (${station.icao})…", "Manage runways (${station.icao})…"),
                   color = palette.metarAmber,
                   fontWeight = FontWeight.SemiBold,
                 )
@@ -900,7 +915,7 @@ fun RunwayColumnPanel(
             HorizontalDivider()
           }
           DropdownMenuItem(
-            text = { Text("Другой аэропорт / Ввести METAR…") },
+            text = { Text(tr("Другой аэропорт / Ввести METAR…", "Other airport / Enter METAR…")) },
             onClick = {
               dropdownExpanded = false
               onOpenStationDialog()
@@ -1010,7 +1025,7 @@ fun RunwayColumnPanel(
         InstrumentValueRow(
           label = "",
           value = weather.qfeMmHg?.toString() ?: "---",
-          unit = "мм.",
+          unit = tr("мм.", "mm"),
           isHighlighted = false,
         )
         val altValue = if (pressureUnit == PressureUnit.HPA) {
@@ -1018,7 +1033,7 @@ fun RunwayColumnPanel(
         } else {
           weather.qfeHpa?.toString() ?: "----"
         }
-        val altUnit = if (pressureUnit == PressureUnit.HPA) "дм." else "гПа"
+        val altUnit = if (pressureUnit == PressureUnit.HPA) tr("дм.", "in") else tr("гПа", "hPa")
         InstrumentValueRow(
           label = "",
           value = altValue,
@@ -1068,9 +1083,9 @@ fun CenterWeatherPanel(
         horizontalArrangement = Arrangement.spacedBy(5.dp),
         modifier = Modifier.fillMaxWidth(),
       ) {
-        CompactLabeledBox(label = "Время UTC", value = localClock, strong = true, modifier = Modifier.weight(1f))
-        CompactLabeledBox(label = "Восх. UTC", value = weather.sunriseLocal, strong = false, modifier = Modifier.weight(1f))
-        CompactLabeledBox(label = "Зах. UTC", value = weather.sunsetLocal, strong = false, modifier = Modifier.weight(1f))
+        CompactLabeledBox(label = tr("Время UTC", "Time UTC"), value = localClock, strong = true, modifier = Modifier.weight(1f))
+        CompactLabeledBox(label = tr("Восх. UTC", "Sunr. UTC"), value = weather.sunriseLocal, strong = false, modifier = Modifier.weight(1f))
+        CompactLabeledBox(label = tr("Зах. UTC", "Suns. UTC"), value = weather.sunsetLocal, strong = false, modifier = Modifier.weight(1f))
       }
 
       // Row 2: QNH + secondary mmHg/inHg/hPa
@@ -1138,7 +1153,7 @@ fun CenterWeatherPanel(
         modifier = Modifier.fillMaxWidth(),
       ) {
         Text(
-          text = "Явления",
+          text = tr("Явления", "Weather"),
           color = palette.textSecondary,
           fontSize = 11.sp,
           fontWeight = FontWeight.Medium,
@@ -1191,7 +1206,7 @@ fun CenterWeatherPanel(
             ),
         )
         CompactInlineMetric(
-          label = "ВНГО",
+          label = tr("ВНГО", "Ceil"),
           value = compactCeilVal,
           unit = if (weather.ceilingFeet != null || weather.ceilingMeters != null) compactCeilUnit else "",
           modifier = Modifier
@@ -1243,7 +1258,7 @@ fun CenterWeatherPanel(
   ) {
     // Время UTC
     Text(
-      text = "Время UTC",
+      text = tr("Время UTC", "Time UTC"),
       color = palette.textSecondary,
       fontSize = 13.sp,
       fontWeight = FontWeight.Medium,
@@ -1276,7 +1291,7 @@ fun CenterWeatherPanel(
         modifier = Modifier.weight(1f),
       ) {
         Text(
-          text = "Восход UTC",
+          text = tr("Восход UTC", "Sunrise UTC"),
           color = palette.textSecondary,
           fontSize = 12.sp,
         )
@@ -1303,7 +1318,7 @@ fun CenterWeatherPanel(
         modifier = Modifier.weight(1f),
       ) {
         Text(
-          text = "Заход UTC",
+          text = tr("Заход UTC", "Sunset UTC"),
           color = palette.textSecondary,
           fontSize = 12.sp,
         )
@@ -1349,7 +1364,7 @@ fun CenterWeatherPanel(
     InstrumentValueRow(
       label = "",
       value = weather.qnhMmHg?.toString() ?: "---",
-      unit = "мм.",
+      unit = tr("мм.", "mm"),
       isHighlighted = false,
     )
     val qnhAltVal = if (pressureUnit == PressureUnit.HPA) {
@@ -1357,7 +1372,7 @@ fun CenterWeatherPanel(
     } else {
       weather.qnhHpa?.toString() ?: "----"
     }
-    val qnhAltUnit = if (pressureUnit == PressureUnit.HPA) "дм." else "гПа"
+    val qnhAltUnit = if (pressureUnit == PressureUnit.HPA) tr("дм.", "in") else tr("гПа", "hPa")
     InstrumentValueRow(
       label = "",
       value = qnhAltVal,
@@ -1381,7 +1396,7 @@ fun CenterWeatherPanel(
 
     // Явления погоды
     Text(
-      text = "Явления погоды",
+      text = tr("Явления погоды", "Weather Phenomena"),
       color = palette.textSecondary,
       fontSize = 13.sp,
       fontWeight = FontWeight.Medium,
@@ -1441,7 +1456,7 @@ fun CenterWeatherPanel(
         ),
     ) {
       InstrumentValueRow(
-        label = "ВНГО",
+        label = tr("ВНГО", "Ceiling"),
         value = ceilVal,
         unit = if (weather.ceilingFeet != null || weather.ceilingMeters != null) ceilUnit else "",
         isHighlighted = true,
@@ -1725,7 +1740,10 @@ fun MetarTafFooter(
         .padding(horizontal = 6.dp, vertical = if (compactMode) 2.5.dp else 4.dp),
     ) {
       Text(
-        text = "Источник: ${weather.sourceLabel} · Особые условия: ${weather.specialConditions} · наблюдение ${weather.observationTimeUtc} (UTC) · получено ${weather.receivedTimeLocal}",
+        text = tr(
+          "Источник: ${weather.sourceLabel} · Особые условия: ${weather.specialConditions} · наблюдение ${weather.observationTimeUtc} (UTC) · получено ${weather.receivedTimeLocal}",
+          "Source: ${weather.sourceLabel} · Special: ${weather.specialConditions} · obs ${weather.observationTimeUtc} (UTC) · rx ${weather.receivedTimeLocal}",
+        ),
         color = palette.textSecondary,
         fontSize = if (compactMode) 10.sp else 11.sp,
         lineHeight = if (compactMode) 12.sp else 14.sp,
@@ -1754,7 +1772,7 @@ fun MetarTafFooter(
         modifier = Modifier.padding(end = 8.dp),
       )
       Text(
-        text = "О программе",
+        text = tr("О программе", "About"),
         color = palette.textMuted,
         fontSize = if (compactMode) 9.5.sp else 10.sp,
         textAlign = TextAlign.End,

@@ -46,10 +46,13 @@ import com.example.domain.AirportMapProjection
 import com.example.domain.FlightCategory
 import com.example.domain.UnitConverter
 import com.example.model.AirportStation
+import com.example.model.AppLanguage
 import com.example.model.DecodedWeather
 import com.example.model.PressureUnit
 import com.example.model.WindSpeedUnit
+import com.example.ui.theme.LocalAppLanguage
 import com.example.ui.theme.LocalMeteoPalette
+import com.example.ui.theme.tr
 import java.util.Locale
 import kotlin.math.abs
 
@@ -68,14 +71,15 @@ fun AirportMapSummaryCard(
   modifier: Modifier = Modifier,
 ) {
   val palette = LocalMeteoPalette.current
+  val isEn = LocalAppLanguage.current == AppLanguage.EN
   val category = AirportMapProjection.evaluateFlightCategory(weather)
   val categoryColor = flightCategoryColor(category)
 
-  val windText = formatSummaryWind(weather, windUnit)
-  val visibilityText = formatSummaryVisibility(weather)
+  val windText = formatSummaryWind(weather, windUnit, isEn)
+  val visibilityText = formatSummaryVisibility(weather, isEn)
   val tempText = formatSummaryTemperature(weather)
   val pressureText = formatSummaryPressure(weather, pressureUnit)
-  val coordsText = formatCoordinates(station)
+  val coordsText = formatCoordinates(station, isEn)
 
   Column(
     verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -113,7 +117,7 @@ fun AirportMapSummaryCard(
               .padding(horizontal = 7.dp, vertical = 2.dp),
           ) {
             Text(
-              text = category.code,
+              text = category.localizedCode(isEn),
               color = categoryColor,
               fontSize = 11.sp,
               fontWeight = FontWeight.Bold,
@@ -129,7 +133,7 @@ fun AirportMapSummaryCard(
                 .padding(horizontal = 6.dp, vertical = 2.dp),
             ) {
               Text(
-                text = "На табло",
+                text = tr("На табло", "On Board"),
                 color = palette.textPrimary,
                 fontSize = 10.sp,
                 fontWeight = FontWeight.SemiBold,
@@ -169,7 +173,7 @@ fun AirportMapSummaryCard(
         } else {
           Icon(
             imageVector = Icons.Filled.Refresh,
-            contentDescription = "Обновить погоду для ${station.icao}",
+            contentDescription = tr("Обновить погоду для ${station.icao}", "Refresh weather for ${station.icao}"),
             tint = palette.textSecondary,
           )
         }
@@ -183,7 +187,11 @@ fun AirportMapSummaryCard(
       ) {
         Icon(
           imageVector = if (isFavorite) Icons.Filled.Star else Icons.Outlined.StarBorder,
-          contentDescription = if (isFavorite) "Убрать ${station.icao} из избранного" else "Добавить ${station.icao} в избранное",
+          contentDescription = if (isFavorite) {
+            tr("Убрать ${station.icao} из избранного", "Remove ${station.icao} from favorites")
+          } else {
+            tr("Добавить ${station.icao} в избранное", "Add ${station.icao} to favorites")
+          },
           tint = if (isFavorite) palette.metarAmber else palette.textMuted,
         )
       }
@@ -196,14 +204,14 @@ fun AirportMapSummaryCard(
     ) {
       SummaryMetricTile(
         icon = Icons.Filled.Air,
-        label = "Ветер",
+        label = tr("Ветер", "Wind"),
         value = windText,
         testTag = "map_summary_wind",
         modifier = Modifier.weight(1f),
       )
       SummaryMetricTile(
         icon = Icons.Filled.Visibility,
-        label = "Видимость / Облака",
+        label = tr("Видимость / Облака", "Visibility / Clouds"),
         value = visibilityText,
         testTag = "map_summary_visibility",
         modifier = Modifier.weight(1f),
@@ -216,14 +224,14 @@ fun AirportMapSummaryCard(
     ) {
       SummaryMetricTile(
         icon = Icons.Filled.Thermostat,
-        label = "Темп. / Точка росы",
+        label = tr("Темп. / Точка росы", "Temp / Dew Point"),
         value = tempText,
         testTag = "map_summary_temperature",
         modifier = Modifier.weight(1f),
       )
       SummaryMetricTile(
         icon = Icons.Filled.Compress,
-        label = "Давление QNH",
+        label = tr("Давление QNH", "QNH Pressure"),
         value = pressureText,
         testTag = "map_summary_pressure",
         modifier = Modifier.weight(1f),
@@ -234,7 +242,10 @@ fun AirportMapSummaryCard(
     val obsLabel = if (weather != null && weather.observationTimeUtc != "--:--Z") {
       "METAR ${weather.observationTimeUtc} · ${weather.weatherPhenomena} (${weather.sourceLabel})"
     } else {
-      "Нет загруженного METAR — нажмите обновление или откройте станцию"
+      tr(
+        "Нет загруженного METAR — нажмите обновление или откройте станцию",
+        "No METAR loaded — tap refresh or open station",
+      )
     }
     Column(
       verticalArrangement = Arrangement.spacedBy(2.dp),
@@ -253,7 +264,7 @@ fun AirportMapSummaryCard(
         overflow = TextOverflow.Ellipsis,
       )
       Text(
-        text = weather?.rawMetar ?: "METAR ${station.icao} — ожидание данных",
+        text = weather?.rawMetar ?: "METAR ${station.icao} — ${tr("ожидание данных", "awaiting data")}",
         color = palette.metarAmber,
         fontSize = 12.5.sp,
         fontFamily = FontFamily.Monospace,
@@ -283,7 +294,7 @@ fun AirportMapSummaryCard(
       )
       Spacer(modifier = Modifier.width(8.dp))
       Text(
-        text = "Открыть ${station.icao} на табло",
+        text = tr("Открыть ${station.icao} на табло", "Open ${station.icao} on Board"),
         fontWeight = FontWeight.Bold,
         fontSize = 13.sp,
       )
@@ -349,10 +360,10 @@ fun flightCategoryColor(category: FlightCategory): Color {
   }
 }
 
-private fun formatSummaryWind(weather: DecodedWeather?, unit: WindSpeedUnit): String {
+private fun formatSummaryWind(weather: DecodedWeather?, unit: WindSpeedUnit, isEnglish: Boolean): String {
   if (weather == null || weather.observationTimeUtc == "--:--Z") return "—"
   val wind = weather.wind
-  if (wind.isCalm) return "Штиль"
+  if (wind.isCalm) return if (isEnglish) "Calm" else "Штиль"
   val dir = when {
     wind.isVariable -> "VRB"
     wind.directionDeg != null -> String.format(Locale.US, "%03d°", wind.directionDeg)
@@ -364,13 +375,13 @@ private fun formatSummaryWind(weather: DecodedWeather?, unit: WindSpeedUnit): St
   return "$dir $speedVal$gustPart ${unit.label}"
 }
 
-private fun formatSummaryVisibility(weather: DecodedWeather?): String {
+private fun formatSummaryVisibility(weather: DecodedWeather?, isEnglish: Boolean): String {
   if (weather == null || weather.observationTimeUtc == "--:--Z") return "—"
-  if (weather.isCavok) return "CAVOK (>10 км)"
+  if (weather.isCavok) return if (isEnglish) "CAVOK (>10 km)" else "CAVOK (>10 км)"
   val visStr = when (val m = weather.visibilityMeters) {
     null -> "—"
-    in 0..999 -> "$m м"
-    else -> "${m / 1000} км"
+    in 0..999 -> "$m ${if (isEnglish) "m" else "м"}"
+    else -> "${m / 1000} ${if (isEnglish) "km" else "км"}"
   }
   val cloudStr = weather.clouds.firstOrNull()?.let { "${it.cover} ${it.baseFeet} ft" } ?: weather.ceilingCode
   return if (cloudStr != null) "$visStr · $cloudStr" else visStr
@@ -393,12 +404,12 @@ private fun formatSummaryPressure(weather: DecodedWeather?, unit: PressureUnit):
   return "$primary $label"
 }
 
-private fun formatCoordinates(station: AirportStation): String {
+private fun formatCoordinates(station: AirportStation, isEnglish: Boolean): String {
   val latDir = if (station.latitude >= 0) "N" else "S"
   val lonDir = if (station.longitude >= 0) "E" else "W"
   return String.format(
     Locale.US,
-    "%.2f°%s · %.2f°%s · %d м",
+    "%.2f°%s · %.2f°%s · %d ${if (isEnglish) "m" else "м"}",
     abs(station.latitude),
     latDir,
     abs(station.longitude),

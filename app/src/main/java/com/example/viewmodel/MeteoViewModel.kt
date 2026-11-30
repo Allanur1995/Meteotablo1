@@ -38,7 +38,9 @@ import com.example.domain.WeatherChangeDetector
 import com.example.domain.WeatherHistoryAnalyzer
 import com.example.domain.WindTrendAnalyzer
 import com.example.model.AirportStation
+import com.example.model.AppLanguage
 import com.example.model.CloudAltitudeUnit
+import com.example.model.CockpitThemeMode
 import com.example.model.DecodedWeather
 import com.example.model.FavoriteWeatherSnapshot
 import com.example.model.LogEntry
@@ -78,6 +80,9 @@ data class MeteoUiState(
   val primaryRunwayCalc: RunwayCalculation,
   val reciprocalRunwayCalc: RunwayCalculation,
   val isNightMode: Boolean = false,
+  val themeMode: CockpitThemeMode = if (isNightMode) CockpitThemeMode.NIGHT_RED else CockpitThemeMode.DAY,
+  val preferredNightTheme: CockpitThemeMode = CockpitThemeMode.NIGHT_RED,
+  val appLanguage: AppLanguage = AppLanguage.RU,
   val isFullscreen: Boolean = false,
   val windUnit: WindSpeedUnit = WindSpeedUnit.KT,
   val pressureUnit: PressureUnit = PressureUnit.HPA,
@@ -196,7 +201,10 @@ class MeteoViewModel(
         weather = initialWeather,
         primaryRunwayCalc = primaryCalc,
         reciprocalRunwayCalc = reciprocalCalc,
-        isNightMode = initialUnitPrefs.isNightMode,
+        isNightMode = initialUnitPrefs.resolvedThemeMode().isNight,
+        themeMode = initialUnitPrefs.resolvedThemeMode(),
+        preferredNightTheme = initialUnitPrefs.preferredNightTheme.let { if (it.isNight) it else CockpitThemeMode.NIGHT_RED },
+        appLanguage = initialUnitPrefs.appLanguage,
         windUnit = initialUnitPrefs.windUnit,
         pressureUnit = initialUnitPrefs.pressureUnit,
         cloudAltitudeUnit = initialUnitPrefs.cloudAltitudeUnit,
@@ -322,48 +330,96 @@ class MeteoViewModel(
 
   fun toggleNightMode() {
     _uiState.update { state ->
-      val next = !state.isNightMode
+      val nextTheme = if (state.isNightMode) {
+        CockpitThemeMode.DAY
+      } else {
+        state.preferredNightTheme.let { if (it.isNight) it else CockpitThemeMode.NIGHT_RED }
+      }
+      val nextNightPref = if (nextTheme.isNight) nextTheme else state.preferredNightTheme
       persistPreferences(
-        state.windUnit,
-        state.pressureUnit,
-        state.autoRefreshEnabled,
-        state.autoRefreshIntervalMinutes,
-        next,
-        state.cloudAltitudeUnit,
-        state.visibilityUnit,
+        windUnit = state.windUnit,
+        pressureUnit = state.pressureUnit,
+        autoRefreshEnabled = state.autoRefreshEnabled,
+        autoRefreshIntervalMinutes = state.autoRefreshIntervalMinutes,
+        isNightMode = nextTheme.isNight,
+        cloudAltitudeUnit = state.cloudAltitudeUnit,
+        visibilityUnit = state.visibilityUnit,
+        themeMode = nextTheme,
+        preferredNightTheme = nextNightPref,
+        appLanguage = state.appLanguage,
       )
       state.copy(
-        isNightMode = next,
+        isNightMode = nextTheme.isNight,
+        themeMode = nextTheme,
+        preferredNightTheme = nextNightPref,
         logs = appendLog(
           state.logs,
           "UI",
-          if (next) "Включен ночной кокпит (Dark)" else "Включен дневной кокпит (Light)",
+          if (nextTheme.isNight) "Включен ночной кокпит (${nextTheme.labelRu})" else "Включен дневной кокпит (Day)",
         ),
       )
     }
   }
 
   fun setNightMode(nightMode: Boolean) {
+    val targetTheme = if (nightMode) {
+      _uiState.value.preferredNightTheme.let { if (it.isNight) it else CockpitThemeMode.NIGHT_RED }
+    } else {
+      CockpitThemeMode.DAY
+    }
+    setThemeMode(targetTheme)
+  }
+
+  fun setThemeMode(mode: CockpitThemeMode) {
     _uiState.update { state ->
-      if (state.isNightMode == nightMode) return@update state
+      if (state.themeMode == mode) return@update state
+      val nextNightPref = if (mode.isNight) mode else state.preferredNightTheme
       persistPreferences(
-        state.windUnit,
-        state.pressureUnit,
-        state.autoRefreshEnabled,
-        state.autoRefreshIntervalMinutes,
-        nightMode,
-        state.cloudAltitudeUnit,
-        state.visibilityUnit,
+        windUnit = state.windUnit,
+        pressureUnit = state.pressureUnit,
+        autoRefreshEnabled = state.autoRefreshEnabled,
+        autoRefreshIntervalMinutes = state.autoRefreshIntervalMinutes,
+        isNightMode = mode.isNight,
+        cloudAltitudeUnit = state.cloudAltitudeUnit,
+        visibilityUnit = state.visibilityUnit,
+        themeMode = mode,
+        preferredNightTheme = nextNightPref,
+        appLanguage = state.appLanguage,
       )
       state.copy(
-        isNightMode = nightMode,
-        logs = appendLog(
-          state.logs,
-          "UI",
-          if (nightMode) "Включен ночной кокпит (Dark)" else "Включен дневной кокпит (Light)",
-        ),
+        isNightMode = mode.isNight,
+        themeMode = mode,
+        preferredNightTheme = nextNightPref,
+        logs = appendLog(state.logs, "UI", "Тема интерфейса: ${mode.labelRu}"),
       )
     }
+  }
+
+  fun setAppLanguage(language: AppLanguage) {
+    _uiState.update { state ->
+      if (state.appLanguage == language) return@update state
+      persistPreferences(
+        windUnit = state.windUnit,
+        pressureUnit = state.pressureUnit,
+        autoRefreshEnabled = state.autoRefreshEnabled,
+        autoRefreshIntervalMinutes = state.autoRefreshIntervalMinutes,
+        isNightMode = state.isNightMode,
+        cloudAltitudeUnit = state.cloudAltitudeUnit,
+        visibilityUnit = state.visibilityUnit,
+        themeMode = state.themeMode,
+        preferredNightTheme = state.preferredNightTheme,
+        appLanguage = language,
+      )
+      state.copy(
+        appLanguage = language,
+        logs = appendLog(state.logs, "UI", "Язык интерфейса / Language: ${language.label}"),
+      )
+    }
+  }
+
+  fun toggleAppLanguage() {
+    val next = if (_uiState.value.appLanguage == AppLanguage.RU) AppLanguage.EN else AppLanguage.RU
+    setAppLanguage(next)
   }
 
   fun toggleFullscreen() {
@@ -380,6 +436,9 @@ class MeteoViewModel(
     isNightMode: Boolean = _uiState.value.isNightMode,
     cloudAltitudeUnit: CloudAltitudeUnit = _uiState.value.cloudAltitudeUnit,
     visibilityUnit: VisibilityUnit = _uiState.value.visibilityUnit,
+    themeMode: CockpitThemeMode = _uiState.value.themeMode,
+    preferredNightTheme: CockpitThemeMode = _uiState.value.preferredNightTheme,
+    appLanguage: AppLanguage = _uiState.value.appLanguage,
   ) {
     unitPreferencesStorage.savePreferences(
       UnitPreferences(
@@ -387,9 +446,12 @@ class MeteoViewModel(
         pressureUnit = pressureUnit,
         autoRefreshEnabled = autoRefreshEnabled,
         autoRefreshIntervalMinutes = AutoRefreshInterval.fromMinutes(autoRefreshIntervalMinutes).minutes,
-        isNightMode = isNightMode,
+        isNightMode = themeMode.isNight,
         cloudAltitudeUnit = cloudAltitudeUnit,
         visibilityUnit = visibilityUnit,
+        themeMode = themeMode,
+        preferredNightTheme = preferredNightTheme,
+        appLanguage = appLanguage,
       ),
     )
   }

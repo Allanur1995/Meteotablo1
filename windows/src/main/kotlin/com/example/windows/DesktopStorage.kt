@@ -276,14 +276,27 @@ class DesktopUnitPreferencesStorage(
         ?: com.example.data.AutoRefreshInterval.ONE_MIN.minutes,
     ).minutes
     val isNightMode = props.getProperty(KEY_NIGHT_MODE, "false").toBooleanStrictOrNull() ?: false
+    val themeMode = com.example.model.CockpitThemeMode.fromId(
+      props.getProperty(KEY_THEME_MODE, null),
+      fallbackNight = isNightMode,
+    )
+    val preferredNightRaw = com.example.model.CockpitThemeMode.fromId(
+      props.getProperty(KEY_PREFERRED_NIGHT_THEME, null),
+      fallbackNight = true,
+    )
+    val preferredNightTheme = if (preferredNightRaw.isNight) preferredNightRaw else com.example.model.CockpitThemeMode.NIGHT_RED
+    val appLanguage = com.example.model.AppLanguage.fromCode(props.getProperty(KEY_APP_LANGUAGE, null))
     return com.example.data.UnitPreferences(
       windUnit = windUnit,
       pressureUnit = pressureUnit,
       autoRefreshEnabled = autoRefreshEnabled,
       autoRefreshIntervalMinutes = intervalMin,
-      isNightMode = isNightMode,
+      isNightMode = themeMode.isNight,
       cloudAltitudeUnit = cloudAltitudeUnit,
       visibilityUnit = visibilityUnit,
+      themeMode = themeMode,
+      preferredNightTheme = preferredNightTheme,
+      appLanguage = appLanguage,
     )
   }
 
@@ -298,7 +311,11 @@ class DesktopUnitPreferencesStorage(
       KEY_AUTO_REFRESH_MINUTES,
       com.example.data.AutoRefreshInterval.fromMinutes(preferences.autoRefreshIntervalMinutes).minutes.toString(),
     )
-    props.setProperty(KEY_NIGHT_MODE, preferences.isNightMode.toString())
+    val resolvedTheme = preferences.resolvedThemeMode()
+    props.setProperty(KEY_NIGHT_MODE, resolvedTheme.isNight.toString())
+    props.setProperty(KEY_THEME_MODE, resolvedTheme.id)
+    props.setProperty(KEY_PREFERRED_NIGHT_THEME, preferences.preferredNightTheme.id)
+    props.setProperty(KEY_APP_LANGUAGE, preferences.appLanguage.code)
     saveProps(configFile, props)
   }
 
@@ -310,6 +327,9 @@ class DesktopUnitPreferencesStorage(
     const val KEY_AUTO_REFRESH_ENABLED = "pref_auto_refresh_enabled"
     const val KEY_AUTO_REFRESH_MINUTES = "pref_auto_refresh_minutes"
     const val KEY_NIGHT_MODE = "pref_night_mode"
+    const val KEY_THEME_MODE = "pref_cockpit_theme_mode"
+    const val KEY_PREFERRED_NIGHT_THEME = "pref_preferred_night_theme"
+    const val KEY_APP_LANGUAGE = "pref_app_language"
   }
 }
 

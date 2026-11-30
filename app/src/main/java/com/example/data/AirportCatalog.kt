@@ -12,12 +12,12 @@ object AirportCatalog {
       city = "Мары",
       latitude = 37.6197,
       longitude = 61.8961,
-      elevationMeters = 193,
+      elevationMeters = 222,
       utcOffsetHours = 5,
       timezoneLabel = "Ашхабад",
       runways = listOf(
-        RunwayPair("35L", 350, "17R", 170),
-        RunwayPair("35R", 350, "17L", 170),
+        RunwayPair("35L", 354, "17R", 174),
+        RunwayPair("35R", 354, "17L", 174),
       ),
     ),
     AirportStation(
@@ -40,7 +40,7 @@ object AirportCatalog {
       city = "Туркменбаши",
       latitude = 40.0333,
       longitude = 53.0072,
-      elevationMeters = 86,
+      elevationMeters = 85,
       utcOffsetHours = 5,
       timezoneLabel = "Ашхабад",
       runways = listOf(
@@ -58,7 +58,7 @@ object AirportCatalog {
       utcOffsetHours = 5,
       timezoneLabel = "Ашхабад",
       runways = listOf(
-        RunwayPair("04", 41, "22", 221),
+        RunwayPair("08", 83, "26", 263),
       ),
     ),
     AirportStation(
@@ -67,11 +67,11 @@ object AirportCatalog {
       city = "Туркменабад",
       latitude = 39.0833,
       longitude = 63.6133,
-      elevationMeters = 191,
+      elevationMeters = 198,
       utcOffsetHours = 5,
       timezoneLabel = "Ашхабад",
       runways = listOf(
-        RunwayPair("13", 131, "31", 311),
+        RunwayPair("13", 125, "31", 305),
       ),
     ),
     AirportStation(
@@ -80,7 +80,7 @@ object AirportCatalog {
       city = "Балканабат",
       latitude = 39.6783,
       longitude = 54.2078,
-      elevationMeters = -8,
+      elevationMeters = 2,
       utcOffsetHours = 5,
       timezoneLabel = "Ашхабад",
       runways = listOf(
@@ -93,7 +93,7 @@ object AirportCatalog {
       city = "Керки",
       latitude = 37.8222,
       longitude = 65.1353,
-      elevationMeters = 236,
+      elevationMeters = 230,
       utcOffsetHours = 5,
       timezoneLabel = "Ашхабад",
       runways = listOf(

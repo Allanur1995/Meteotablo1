@@ -79,3 +79,36 @@ val NightDesktopPalette = DesktopPalette(
   headerGradientTop = Color(0x16, 0x21, 0x31),
   headerGradientBottom = Color(0x0F, 0x17, 0x24),
 )
+
+val NightRedDesktopPalette = DesktopPalette(
+  outerFrame = Color(0x03, 0x01, 0x02),
+  bezelSurface = Color(0x09, 0x03, 0x04),
+  panelSurface = Color(0x12, 0x07, 0x09),
+  fieldBackground = Color(0x1A, 0x0B, 0x0E),
+  secondaryFieldBackground = Color(0x0F, 0x05, 0x07),
+  buttonBackground = Color(0x22, 0x0E, 0x12),
+  buttonActiveBackground = Color(0x42, 0x14, 0x1A),
+  border = Color(0x4B, 0x1D, 0x23),
+  borderStrong = Color(0x7D, 0x29, 0x32),
+  textPrimary = Color(0xF0, 0xC4, 0xC4),
+  textSecondary = Color(0xC4, 0x7F, 0x83),
+  textMuted = Color(0x8F, 0x52, 0x58),
+  metarAmber = Color(0xFF, 0x52, 0x52),
+  windArrow = Color(0xFF, 0x45, 0x3A),
+  headwindPositive = Color(0x4A, 0xDE, 0x80),
+  tailwindNegative = Color(0xFF, 0x6B, 0x6B),
+  runwayFill = Color(0x1C, 0x0C, 0x0F),
+  runwayStroke = Color(0xD6, 0x78, 0x78),
+  compassStroke = Color(0x8E, 0x41, 0x48),
+  statusBarBg = Color(0x0B, 0x04, 0x05),
+  accentCyan = Color(0xFF, 0x7A, 0x59),
+  headerGradientTop = Color(0x18, 0x09, 0x0B),
+  headerGradientBottom = Color(0x0E, 0x05, 0x07),
+)
+
+fun desktopPaletteFor(mode: com.example.model.CockpitThemeMode): DesktopPalette = when (mode) {
+  com.example.model.CockpitThemeMode.DAY -> DayDesktopPalette
+  com.example.model.CockpitThemeMode.NIGHT_DARK_BLUE -> NightDesktopPalette
+  com.example.model.CockpitThemeMode.NIGHT_RED -> NightRedDesktopPalette
+}
+

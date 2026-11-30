@@ -78,6 +78,7 @@ import com.example.domain.MapRegionPreset
 import com.example.domain.MapViewportCamera
 import com.example.domain.UnitConverter
 import com.example.model.AirportStation
+import com.example.model.AppLanguage
 import com.example.model.DecodedWeather
 import com.example.model.PressureUnit
 import com.example.model.WindSpeedUnit
@@ -86,7 +87,9 @@ import com.example.ui.components.AndroidMapTileLoader
 import com.example.ui.components.MyAirportsCoordinatePlot
 import com.example.ui.components.flightCategoryColor
 import com.example.ui.components.rememberMapTileSnapshot
+import com.example.ui.theme.LocalAppLanguage
 import com.example.ui.theme.LocalMeteoPalette
+import com.example.ui.theme.tr
 import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.ln
@@ -115,6 +118,7 @@ fun AirportMapScreen(
   BackHandler(onBack = onBack)
 
   val palette = LocalMeteoPalette.current
+  val isEn = LocalAppLanguage.current == AppLanguage.EN
   var selectedIcao by remember(activeStationIcao) { mutableStateOf(activeStationIcao) }
   var regionPreset by remember {
     mutableStateOf(
@@ -214,7 +218,7 @@ fun AirportMapScreen(
         ) {
           Icon(
             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-            contentDescription = "Назад к табло",
+            contentDescription = tr("Назад к табло", "Back to board"),
             tint = palette.textPrimary,
           )
         }
@@ -227,14 +231,17 @@ fun AirportMapScreen(
         Spacer(modifier = Modifier.width(6.dp))
         Column {
           Text(
-            text = "Карта аэродромов",
+            text = tr("Карта аэродромов", "Airport Map"),
             color = palette.textPrimary,
             fontSize = 15.sp,
             fontWeight = FontWeight.Bold,
           )
           val loadedCount = stations.count { weatherByIcao[it.icao] != null }
           Text(
-            text = "${stations.size} аэродр. · погода: $loadedCount/${stations.size} · ${layerStyle.label}",
+            text = tr(
+              "${stations.size} аэродр. · погода: $loadedCount/${stations.size} · ${layerStyle.localizedLabel(false)}",
+              "${stations.size} airports · wx: $loadedCount/${stations.size} · ${layerStyle.localizedLabel(true)}",
+            ),
             color = palette.textSecondary,
             fontSize = 11.sp,
           )
@@ -262,13 +269,13 @@ fun AirportMapScreen(
         } else {
           Icon(
             imageVector = Icons.Filled.Refresh,
-            contentDescription = "Обновить погоду всех станций на карте",
+            contentDescription = tr("Обновить погоду всех станций на карте", "Refresh weather for all map stations"),
             tint = palette.textPrimary,
             modifier = Modifier.size(16.dp),
           )
         }
         Text(
-          text = "Обновить",
+          text = tr("Обновить", "Refresh"),
           color = palette.textPrimary,
           fontSize = 12.sp,
           fontWeight = FontWeight.SemiBold,
@@ -302,12 +309,12 @@ fun AirportMapScreen(
       ) {
         Icon(
           imageVector = Icons.Filled.MyLocation,
-          contentDescription = "Координатная сетка Моих аэропортов",
+          contentDescription = tr("Координатная сетка Моих аэропортов", "My Airports coordinate plot"),
           tint = if (showMyAirportsPlot) palette.metarAmber else palette.textSecondary,
           modifier = Modifier.size(14.dp),
         )
         Text(
-          text = "Мои (${favoriteIcaos.size})",
+          text = "${tr("Мои", "My")} (${favoriteIcaos.size})",
           color = if (showMyAirportsPlot) palette.metarAmber else palette.textPrimary,
           fontSize = 12.sp,
           fontWeight = if (showMyAirportsPlot) FontWeight.Bold else FontWeight.Medium,
@@ -334,12 +341,12 @@ fun AirportMapScreen(
         ) {
           Icon(
             imageVector = Icons.Filled.Layers,
-            contentDescription = style.label,
+            contentDescription = style.localizedLabel(isEn),
             tint = if (active) palette.metarAmber else palette.textSecondary,
             modifier = Modifier.size(14.dp),
           )
           Text(
-            text = style.label,
+            text = style.localizedLabel(isEn),
             color = if (active) palette.metarAmber else palette.textPrimary,
             fontSize = 12.sp,
             fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
@@ -365,7 +372,7 @@ fun AirportMapScreen(
             .padding(horizontal = 10.dp, vertical = 6.dp),
         ) {
           Text(
-            text = preset.label,
+            text = preset.localizedLabel(isEn),
             color = if (active) palette.metarAmber else palette.textPrimary,
             fontSize = 12.sp,
             fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
@@ -759,7 +766,7 @@ private fun AviationTileMapViewport(
         val shortWeather = if (weather != null && weather.observationTimeUtc != "--:--Z") {
           val temp = weather.temperatureC?.let { "${it}°" } ?: ""
           val wind = if (weather.wind.isCalm) {
-            "Шт"
+            tr("Шт", "Clm")
           } else {
             "${UnitConverter.formatWindSpeedValue(weather.wind.speedKt, windUnit)}${windUnit.label}"
           }
@@ -824,7 +831,7 @@ private fun AviationTileMapViewport(
             if (isFav) {
               Icon(
                 imageVector = Icons.Filled.Star,
-                contentDescription = "Избранный аэродром",
+                contentDescription = tr("Избранный аэродром", "Favorite airport"),
                 tint = palette.metarAmber,
                 modifier = Modifier.size(10.dp),
               )
@@ -892,19 +899,19 @@ private fun AviationTileMapViewport(
     ) {
       MapControlButton(
         icon = Icons.Filled.Add,
-        contentDescription = "Увеличить карту",
+        contentDescription = tr("Увеличить карту", "Zoom in"),
         testTag = "map_zoom_in_button",
         onClick = onZoomIn,
       )
       MapControlButton(
         icon = Icons.Filled.Remove,
-        contentDescription = "Уменьшить карту",
+        contentDescription = tr("Уменьшить карту", "Zoom out"),
         testTag = "map_zoom_out_button",
         onClick = onZoomOut,
       )
       MapControlButton(
         icon = Icons.Filled.CenterFocusStrong,
-        contentDescription = "Сбросить масштаб карты",
+        contentDescription = tr("Сбросить масштаб карты", "Reset map view"),
         testTag = "map_reset_view_button",
         onClick = onResetView,
       )

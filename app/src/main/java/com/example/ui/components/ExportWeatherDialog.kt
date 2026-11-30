@@ -50,7 +50,10 @@ import androidx.compose.ui.unit.sp
 import com.example.domain.WeatherExportPayload
 import com.example.domain.WeatherReportFormatter
 import com.example.export.AndroidWeatherReportExporter
+import com.example.model.AppLanguage
+import com.example.ui.theme.LocalAppLanguage
 import com.example.ui.theme.LocalMeteoPalette
+import com.example.ui.theme.tr
 
 @Composable
 fun ExportWeatherDialog(
@@ -59,6 +62,7 @@ fun ExportWeatherDialog(
   onDismiss: () -> Unit,
 ) {
   val palette = LocalMeteoPalette.current
+  val isEn = LocalAppLanguage.current == AppLanguage.EN
   val context = LocalContext.current
   val clipboardManager = LocalClipboardManager.current
 
@@ -78,12 +82,16 @@ fun ExportWeatherDialog(
     if (uri != null) {
       val result = AndroidWeatherReportExporter.exportPdfToUri(context, uri, payload)
       result.onSuccess {
-        val msg = "PDF-сводка ${payload.station.icao} сохранена"
+        val msg = if (isEn) "PDF summary ${payload.station.icao} saved" else "PDF-сводка ${payload.station.icao} сохранена"
         statusMessage = msg
         isErrorStatus = false
         onExportLogged(msg)
       }.onFailure { err ->
-        val msg = "Ошибка сохранения PDF: ${err.message ?: "неизвестная ошибка"}"
+        val msg = if (isEn) {
+          "PDF save error: ${err.message ?: "unknown error"}"
+        } else {
+          "Ошибка сохранения PDF: ${err.message ?: "неизвестная ошибка"}"
+        }
         statusMessage = msg
         isErrorStatus = true
         onExportLogged(msg)
@@ -97,12 +105,16 @@ fun ExportWeatherDialog(
     if (uri != null) {
       val result = AndroidWeatherReportExporter.exportTextToUri(context, uri, payload)
       result.onSuccess {
-        val msg = "Текстовая сводка ${payload.station.icao} сохранена"
+        val msg = if (isEn) "Text summary ${payload.station.icao} saved" else "Текстовая сводка ${payload.station.icao} сохранена"
         statusMessage = msg
         isErrorStatus = false
         onExportLogged(msg)
       }.onFailure { err ->
-        val msg = "Ошибка сохранения TXT: ${err.message ?: "неизвестная ошибка"}"
+        val msg = if (isEn) {
+          "TXT save error: ${err.message ?: "unknown error"}"
+        } else {
+          "Ошибка сохранения TXT: ${err.message ?: "неизвестная ошибка"}"
+        }
         statusMessage = msg
         isErrorStatus = true
         onExportLogged(msg)
@@ -115,12 +127,12 @@ fun ExportWeatherDialog(
     title = {
       Column {
         Text(
-          text = "Экспорт сводки · ${payload.station.icao}",
+          text = tr("Экспорт сводки · ${payload.station.icao}", "Export Summary · ${payload.station.icao}"),
           fontWeight = FontWeight.Bold,
           fontSize = 17.sp,
         )
         Text(
-          text = "Текущая погода, ВПП и тренды 24ч в PDF или TXT",
+          text = tr("Текущая погода, ВПП и тренды 24ч в PDF или TXT", "Current weather, runways & 24h trends in PDF or TXT"),
           color = palette.textSecondary,
           fontSize = 12.sp,
         )
@@ -180,7 +192,7 @@ fun ExportWeatherDialog(
           ) {
             Icon(
               imageVector = Icons.Filled.PictureAsPdf,
-              contentDescription = "Сохранить в PDF",
+              contentDescription = tr("Сохранить в PDF", "Save as PDF"),
               modifier = Modifier.size(16.dp),
             )
             Spacer(modifier = Modifier.width(6.dp))
@@ -201,7 +213,7 @@ fun ExportWeatherDialog(
           ) {
             Icon(
               imageVector = Icons.Filled.Description,
-              contentDescription = "Сохранить в TXT",
+              contentDescription = tr("Сохранить в TXT", "Save as TXT"),
               tint = palette.metarAmber,
               modifier = Modifier.size(16.dp),
             )
@@ -218,7 +230,11 @@ fun ExportWeatherDialog(
           OutlinedButton(
             onClick = {
               clipboardManager.setText(AnnotatedString(summaryText))
-              statusMessage = "Текстовая сводка ${payload.station.icao} скопирована в буфер"
+              statusMessage = if (isEn) {
+                "Text summary ${payload.station.icao} copied to clipboard"
+              } else {
+                "Текстовая сводка ${payload.station.icao} скопирована в буфер"
+              }
               isErrorStatus = false
             },
             shape = RoundedCornerShape(4.dp),
@@ -229,11 +245,11 @@ fun ExportWeatherDialog(
           ) {
             Icon(
               imageVector = Icons.Filled.ContentCopy,
-              contentDescription = "Копировать сводку",
+              contentDescription = tr("Копировать сводку", "Copy summary"),
               modifier = Modifier.size(15.dp),
             )
             Spacer(modifier = Modifier.width(5.dp))
-            Text("Копировать", fontSize = 12.sp)
+            Text(tr("Копировать", "Copy"), fontSize = 12.sp)
           }
 
           OutlinedButton(
@@ -245,10 +261,17 @@ fun ExportWeatherDialog(
                   putExtra(Intent.EXTRA_TEXT, summaryText)
                 }
                 context.startActivity(
-                  Intent.createChooser(shareIntent, "Поделиться сводкой ${payload.station.icao}"),
+                  Intent.createChooser(
+                    shareIntent,
+                    if (isEn) "Share summary ${payload.station.icao}" else "Поделиться сводкой ${payload.station.icao}",
+                  ),
                 )
               }.onFailure { err ->
-                statusMessage = "Не удалось открыть меню отправки: ${err.message ?: ""}"
+                statusMessage = if (isEn) {
+                  "Unable to open share sheet: ${err.message ?: ""}"
+                } else {
+                  "Не удалось открыть меню отправки: ${err.message ?: ""}"
+                }
                 isErrorStatus = true
               }
             },
@@ -260,16 +283,16 @@ fun ExportWeatherDialog(
           ) {
             Icon(
               imageVector = Icons.Filled.Share,
-              contentDescription = "Поделиться текстовой сводкой",
+              contentDescription = tr("Поделиться текстовой сводкой", "Share text summary"),
               modifier = Modifier.size(15.dp),
             )
             Spacer(modifier = Modifier.width(5.dp))
-            Text("Поделиться", fontSize = 12.sp)
+            Text(tr("Поделиться", "Share"), fontSize = 12.sp)
           }
         }
 
         Text(
-          text = "Предпросмотр отчёта:",
+          text = tr("Предпросмотр отчёта:", "Report preview:"),
           color = palette.textSecondary,
           fontSize = 11.5.sp,
           fontWeight = FontWeight.SemiBold,
@@ -300,7 +323,7 @@ fun ExportWeatherDialog(
         onClick = onDismiss,
         modifier = Modifier.testTag("export_close_button"),
       ) {
-        Text("Закрыть")
+        Text(tr("Закрыть", "Close"))
       }
     },
   )

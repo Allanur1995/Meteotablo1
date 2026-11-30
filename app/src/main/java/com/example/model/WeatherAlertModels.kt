@@ -3,7 +3,15 @@ package com.example.model
 enum class WeatherAlertSeverity(val label: String) {
   INFO("Инфо"),
   WARNING("Внимание"),
-  CRITICAL("Критично"),
+  CRITICAL("Критично");
+
+  fun localizedLabel(isEnglish: Boolean): String = if (!isEnglish) {
+    label
+  } else when (this) {
+    INFO -> "Info"
+    WARNING -> "Warning"
+    CRITICAL -> "Critical"
+  }
 }
 
 enum class AircraftTypePreset(
@@ -22,6 +30,15 @@ enum class AircraftTypePreset(
   A320_B737("A320_B737", "A320 / B737", 38),
   B777_WIDE("B777_WIDE", "B777 / A330", 40),
   CUSTOM("CUSTOM", "Свой тип ВС", 20);
+
+  fun localizedDisplayName(isEnglish: Boolean): String = if (!isEnglish) {
+    displayName
+  } else when (this) {
+    AN_2 -> "An-2"
+    ATR_72 -> "ATR 72 / An-24"
+    CUSTOM -> "Custom Aircraft"
+    else -> displayName
+  }
 
   companion object {
     fun fromId(id: String?): AircraftTypePreset =

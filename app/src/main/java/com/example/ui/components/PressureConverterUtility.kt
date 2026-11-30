@@ -52,9 +52,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.domain.UnitConverter
 import com.example.model.AirportStation
+import com.example.model.AppLanguage
 import com.example.model.DecodedWeather
 import com.example.model.PressureUnit
+import com.example.ui.theme.LocalAppLanguage
 import com.example.ui.theme.LocalMeteoPalette
+import com.example.ui.theme.tr
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -86,7 +89,7 @@ fun PressureConversionUtilityDialog(
           tint = palette.metarAmber,
         )
         Text(
-          text = "Калькулятор давления QNH / QFE",
+          text = tr("Калькулятор давления QNH / QFE", "QNH / QFE Pressure Calculator"),
           fontSize = 16.sp,
           fontWeight = FontWeight.Bold,
         )
@@ -113,7 +116,7 @@ fun PressureConversionUtilityDialog(
         onClick = onDismiss,
         modifier = Modifier.testTag("pressure_utility_close_button"),
       ) {
-        Text("Закрыть")
+        Text(tr("Закрыть", "Close"))
       }
     },
   )
@@ -128,6 +131,7 @@ fun PressureConversionUtilityPanel(
   modifier: Modifier = Modifier,
 ) {
   val palette = LocalMeteoPalette.current
+  val isEn = LocalAppLanguage.current == AppLanguage.EN
   var activeUnit by remember(boardPressureUnit) { mutableStateOf(boardPressureUnit) }
   var direction by remember { mutableStateOf(PressureCalcDirection.QNH_TO_QFE) }
   var autoSyncMetar by remember { mutableStateOf(true) }
@@ -221,13 +225,16 @@ fun PressureConversionUtilityPanel(
     ) {
       Column(modifier = Modifier.weight(1f)) {
         Text(
-          text = "Авто-обновление от METAR (${station.icao})",
+          text = tr("Авто-обновление от METAR (${station.icao})", "Auto-sync from METAR (${station.icao})"),
           color = palette.textPrimary,
           fontSize = 11.sp,
           fontWeight = FontWeight.SemiBold,
         )
         Text(
-          text = "METAR ${weather.observationTimeUtc} · QNH ${weather.qnhHpa ?: "--"} гПа",
+          text = tr(
+            "METAR ${weather.observationTimeUtc} · QNH ${weather.qnhHpa ?: "--"} гПа",
+            "METAR ${weather.observationTimeUtc} · QNH ${weather.qnhHpa ?: "--"} hPa",
+          ),
           color = palette.textSecondary,
           fontSize = 10.sp,
           fontFamily = FontFamily.Monospace,
@@ -248,7 +255,7 @@ fun PressureConversionUtilityPanel(
     ) {
       PressureUnit.entries.forEach { unit ->
         val selected = unit == activeUnit
-        val label = if (unit == PressureUnit.HPA) "hPa (гПа)" else "inHg (дм рт. ст.)"
+        val label = if (unit == PressureUnit.HPA) tr("hPa (гПа)", "hPa") else tr("inHg (дм рт. ст.)", "inHg")
         Box(
           contentAlignment = Alignment.Center,
           modifier = Modifier
@@ -342,7 +349,7 @@ fun PressureConversionUtilityPanel(
           val cleaned = raw.filterIndexed { idx, c -> c.isDigit() || (idx == 0 && c == '-') }.take(5)
           elevationInput = cleaned
         },
-        label = { Text("Превыш. (м)", fontSize = 11.sp) },
+        label = { Text(tr("Превыш. (м)", "Elev. (m)"), fontSize = 11.sp) },
         supportingText = {
           Text(
             text = "${elevFeet} ft",
@@ -438,18 +445,18 @@ fun PressureConversionUtilityPanel(
       modifier = Modifier.fillMaxWidth(),
     ) {
       PressureResultCard(
-        title = "QNH (Уровень моря)",
+        title = tr("QNH (Уровень моря)", "QNH (Sea Level)"),
         primaryText = when {
           qnhHpaExact == null -> "---"
-          activeUnit == PressureUnit.HPA -> "${qnhHpaExact.roundToInt()} гПа"
+          activeUnit == PressureUnit.HPA -> "${qnhHpaExact.roundToInt()} " + tr("гПа", "hPa")
           else -> "${String.format(Locale.US, "%.2f", qnhInHgExact)} inHg"
         },
         secondaryText = when {
-          qnhHpaExact == null -> "Введите корректное давление"
+          qnhHpaExact == null -> tr("Введите корректное давление", "Enter a valid pressure")
           activeUnit == PressureUnit.HPA ->
-            "${String.format(Locale.US, "%.2f", qnhInHgExact)} inHg · ${qnhMmHg} мм рт. ст."
+            "${String.format(Locale.US, "%.2f", qnhInHgExact)} inHg · ${qnhMmHg} " + tr("мм рт. ст.", "mmHg")
           else ->
-            "${qnhHpaExact.roundToInt()} гПа · ${qnhMmHg} мм рт. ст."
+            "${qnhHpaExact.roundToInt()} " + tr("гПа", "hPa") + " · ${qnhMmHg} " + tr("мм рт. ст.", "mmHg")
         },
         isHighlighted = direction == PressureCalcDirection.QFE_TO_QNH,
         testTag = "pressure_utility_qnh_result",
@@ -457,18 +464,18 @@ fun PressureConversionUtilityPanel(
       )
 
       PressureResultCard(
-        title = "QFE (Порог ВПП)",
+        title = tr("QFE (Порог ВПП)", "QFE (Field Level)"),
         primaryText = when {
           qfeHpaExact == null -> "---"
-          activeUnit == PressureUnit.HPA -> "${qfeHpaExact.roundToInt()} гПа"
+          activeUnit == PressureUnit.HPA -> "${qfeHpaExact.roundToInt()} " + tr("гПа", "hPa")
           else -> "${String.format(Locale.US, "%.2f", qfeInHgExact)} inHg"
         },
         secondaryText = when {
-          qfeHpaExact == null -> "Введите корректное давление"
+          qfeHpaExact == null -> tr("Введите корректное давление", "Enter a valid pressure")
           activeUnit == PressureUnit.HPA ->
-            "${String.format(Locale.US, "%.2f", qfeInHgExact)} inHg · ${qfeMmHg} мм рт. ст."
+            "${String.format(Locale.US, "%.2f", qfeInHgExact)} inHg · ${qfeMmHg} " + tr("мм рт. ст.", "mmHg")
           else ->
-            "${qfeHpaExact.roundToInt()} гПа · ${qfeMmHg} мм рт. ст."
+            "${qfeHpaExact.roundToInt()} " + tr("гПа", "hPa") + " · ${qfeMmHg} " + tr("мм рт. ст.", "mmHg")
         },
         isHighlighted = direction == PressureCalcDirection.QNH_TO_QFE,
         testTag = "pressure_utility_qfe_result",
@@ -490,14 +497,14 @@ fun PressureConversionUtilityPanel(
     ) {
       Column {
         Text(
-          text = "Баром. высота (PA)",
+          text = tr("Баром. высота (PA)", "Pressure Altitude (PA)"),
           color = palette.textMuted,
           fontSize = 10.sp,
         )
         Text(
           text = pressureAltFt?.let { paFt ->
             val paM = (paFt / 3.28084).roundToInt()
-            "$paFt ft ($paM м)"
+            "$paFt ft ($paM ${tr("м", "m")})"
           } ?: "---",
           color = palette.textPrimary,
           fontSize = 12.sp,
@@ -508,14 +515,14 @@ fun PressureConversionUtilityPanel(
 
       Column(horizontalAlignment = Alignment.End) {
         Text(
-          text = "Поправка (QNH − QFE)",
+          text = tr("Поправка (QNH − QFE)", "Offset (QNH − QFE)"),
           color = palette.textMuted,
           fontSize = 10.sp,
         )
         Text(
           text = deltaHpa?.let { dHpa ->
             val dIn = UnitConverter.convertHpaToInHg(dHpa)
-            String.format(Locale.US, "+%.1f гПа / +%.2f inHg", dHpa, dIn)
+            String.format(Locale.US, "+%.1f %s / +%.2f inHg", dHpa, if (isEn) "hPa" else "гПа", dIn)
           } ?: "---",
           color = palette.metarAmber,
           fontSize = 11.5.sp,
@@ -544,9 +551,9 @@ fun PressureConversionUtilityPanel(
         Spacer(modifier = Modifier.width(6.dp))
         Text(
           text = if (alreadySynced) {
-            "Табло отображает ${activeUnit.label}"
+            tr("Табло отображает ${activeUnit.label}", "Board displays ${activeUnit.label}")
           } else {
-            "Применить ${activeUnit.label} ко всему табло"
+            tr("Применить ${activeUnit.label} ко всему табло", "Apply ${activeUnit.label} to entire board")
           },
           fontSize = 12.sp,
         )

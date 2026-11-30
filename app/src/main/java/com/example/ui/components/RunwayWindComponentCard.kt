@@ -9,6 +9,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -21,6 +22,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -45,6 +47,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -70,6 +73,7 @@ import com.example.model.AirportStation
 import com.example.model.WindData
 import com.example.model.WindSpeedUnit
 import com.example.ui.theme.LocalMeteoPalette
+import com.example.ui.theme.tr
 import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.abs
@@ -195,18 +199,18 @@ fun RunwayOrientationWindVisualizer(
   val crossValDisp = UnitConverter.convertWindFromKnots(components.crosswindKt, windUnit)
   val limitValDisp = maxCrosswindKt?.let { UnitConverter.convertWindFromKnots(it.toDouble(), windUnit) }
   val headingText = runwayDesignator?.let {
-    String.format(Locale.US, "ВПП %s (%03d°)", it, components.runwayHeadingDeg)
-  } ?: String.format(Locale.US, "Курс ВПП %03d°", components.runwayHeadingDeg)
+    String.format(Locale.US, tr("ВПП %s (%03d°)", "RWY %s (%03d°)"), it, components.runwayHeadingDeg)
+  } ?: String.format(Locale.US, tr("Курс ВПП %03d°", "RWY HDG %03d°"), components.runwayHeadingDeg)
 
   val relAngleText = when {
-    components.isCalm -> "Штиль"
-    components.isVariable -> "Переменный (VRB)"
+    components.isCalm -> tr("Штиль", "Calm")
+    components.isVariable -> tr("Переменный (VRB)", "Variable (VRB)")
     components.relativeAngleDeg != null -> {
       val deg = components.relativeAngleDeg
       when {
-        deg > 0 -> "Ветер справа +${deg}°"
-        deg < 0 -> "Ветер слева ${deg}°"
-        else -> "Строго встречный 0°"
+        deg > 0 -> tr("Ветер справа +${deg}°", "Wind from right +${deg}°")
+        deg < 0 -> tr("Ветер слева ${deg}°", "Wind from left ${deg}°")
+        else -> tr("Строго встречный 0°", "Direct headwind 0°")
       }
     }
     else -> "--"
@@ -216,6 +220,7 @@ fun RunwayOrientationWindVisualizer(
     verticalArrangement = Arrangement.spacedBy(6.dp),
     modifier = modifier
       .fillMaxWidth()
+      .clipToBounds()
       .testTag("runway_orientation_visualizer")
       .background(palette.fieldBackground, RoundedCornerShape(4.dp))
       .border(
@@ -232,7 +237,7 @@ fun RunwayOrientationWindVisualizer(
     ) {
       Column(modifier = Modifier.weight(1f)) {
         Text(
-          text = "ОРИЕНТАЦИЯ ВПП И ВЕТЕР · $headingText",
+          text = tr("ОРИЕНТАЦИЯ ВПП И ВЕТЕР · $headingText", "RUNWAY ORIENTATION & WIND · $headingText"),
           color = palette.textPrimary,
           fontSize = 11.sp,
           fontFamily = FontFamily.Monospace,
@@ -242,8 +247,8 @@ fun RunwayOrientationWindVisualizer(
           text = buildString {
             append(relAngleText)
             if (maxCrosswindKt != null && limitValDisp != null) {
-              val ac = aircraftLabel?.takeIf { it.isNotBlank() } ?: "ВС"
-              append(String.format(Locale.US, " · Лимит %s: %.0f %s", ac, limitValDisp, windUnit.label))
+              val ac = aircraftLabel?.takeIf { it.isNotBlank() } ?: tr("ВС", "AC")
+              append(String.format(Locale.US, tr(" · Лимит %s: %.0f %s", " · Limit %s: %.0f %s"), ac, limitValDisp, windUnit.label))
             }
           },
           color = if (limitExceeded) palette.tailwindNegative else palette.textSecondary,
@@ -270,27 +275,34 @@ fun RunwayOrientationWindVisualizer(
 
     Box(
       contentAlignment = Alignment.Center,
-      modifier = Modifier
-        .fillMaxWidth()
-        .heightIn(min = 172.dp, max = 220.dp)
-        .aspectRatio(1.45f, matchHeightConstraintsFirst = true)
-        .clip(RoundedCornerShape(4.dp))
-        .background(palette.panelSurface)
-        .border(0.8.dp, palette.border, RoundedCornerShape(4.dp))
-        .semantics {
-          contentDescription = "$headingText, $relAngleText, боковой ветер ${String.format(Locale.US, "%.1f", crossValDisp)} ${windUnit.label}"
-        },
+      modifier = Modifier.fillMaxWidth(),
     ) {
+      Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+          .widthIn(min = 180.dp, max = 260.dp)
+          .fillMaxWidth()
+          .heightIn(max = 260.dp)
+          .aspectRatio(1.06f)
+          .clip(RoundedCornerShape(4.dp))
+          .clipToBounds()
+          .background(palette.panelSurface)
+          .border(0.8.dp, palette.border, RoundedCornerShape(4.dp))
+          .semantics {
+            contentDescription = "$headingText, $relAngleText, ${tr("боковой ветер", "crosswind")} ${String.format(Locale.US, "%.1f", crossValDisp)} ${windUnit.label}"
+          },
+      ) {
       Canvas(
         modifier = Modifier
           .fillMaxSize()
-          .padding(10.dp)
+          .clipToBounds()
+          .padding(12.dp)
           .testTag("runway_orientation_canvas"),
       ) {
         if (size.width <= 1f || size.height <= 1f) return@Canvas
         val cx = size.width / 2f
         val cy = size.height / 2f
-        val radius = (minOf(size.width, size.height) * 0.42f).coerceAtLeast(1f)
+        val radius = (minOf(size.width, size.height) * 0.35f).coerceAtLeast(1f)
 
         // Compass backdrop & radial rings
         drawCircle(
@@ -349,7 +361,7 @@ fun RunwayOrientationWindVisualizer(
               fontWeight = FontWeight.Bold,
             ),
           )
-          val lr = radius + 10.5.dp.toPx()
+          val lr = (radius + 10.5.dp.toPx()).coerceAtMost(minOf(cx, cy) - measured.size.height * 0.55f)
           drawText(
             measured,
             topLeft = Offset(cx + lr * cosA - measured.size.width / 2f, cy + lr * sinA - measured.size.height / 2f),
@@ -447,6 +459,7 @@ fun RunwayOrientationWindVisualizer(
           }
         }
       }
+      }
     }
 
     if (limitExceeded && maxCrosswindKt != null && limitValDisp != null) {
@@ -463,15 +476,18 @@ fun RunwayOrientationWindVisualizer(
       ) {
         Icon(
           imageVector = Icons.Filled.Warning,
-          contentDescription = "Превышение ограничения бокового ветра",
+          contentDescription = tr("Превышение ограничения бокового ветра", "Crosswind limit exceeded"),
           tint = palette.tailwindNegative,
           modifier = Modifier.size(15.dp),
         )
         Text(
           text = String.format(
             Locale.US,
-            "ПРЕВЫШЕНИЕ БОКОВОГО ВЕТРА (%s): %.1f %s > лимита %.0f %s",
-            aircraftLabel?.takeIf { it.isNotBlank() } ?: "ВС",
+            tr(
+              "ПРЕВЫШЕНИЕ БОКОВОГО ВЕТРА (%s): %.1f %s > лимита %.0f %s",
+              "CROSSWIND EXCEEDED (%s): %.1f %s > limit %.0f %s",
+            ),
+            aircraftLabel?.takeIf { it.isNotBlank() } ?: tr("ВС", "AC"),
             crossValDisp,
             windUnit.label,
             limitValDisp,
@@ -511,10 +527,10 @@ fun RunwayWindComponentsDisplay(
   val gustCrossVal = components.gustCrosswindKt?.let { UnitConverter.convertWindFromKnots(it, windUnit) }
 
   val headTitle = when {
-    components.isCalm -> "Штиль"
-    components.isVariable -> "Продольн. (VRB)"
-    components.isTailwind -> "Попутный (Tailwind)"
-    else -> "Встречный (Headwind)"
+    components.isCalm -> tr("Штиль", "Calm")
+    components.isVariable -> tr("Продольн. (VRB)", "Longit. (VRB)")
+    components.isTailwind -> tr("Попутный (Tailwind)", "Tailwind")
+    else -> tr("Встречный (Headwind)", "Headwind")
   }
   val headColor = when {
     components.isCalm || components.isVariable -> palette.textSecondary
@@ -523,10 +539,10 @@ fun RunwayWindComponentsDisplay(
   }
   val crossSide = when {
     components.isCalm -> ""
-    components.isVariable -> " (макс.)"
-    components.signedCrosswindKt > 0.35 -> " · справа"
-    components.signedCrosswindKt < -0.35 -> " · слева"
-    else -> " · по оси"
+    components.isVariable -> tr(" (макс.)", " (max)")
+    components.signedCrosswindKt > 0.35 -> tr(" · справа", " · right")
+    components.signedCrosswindKt < -0.35 -> tr(" · слева", " · left")
+    else -> tr(" · по оси", " · on axis")
   }
   val limitExceeded = maxCrosswindKt != null && (
     components.crosswindKt > maxCrosswindKt + 0.05 ||
@@ -539,7 +555,7 @@ fun RunwayWindComponentsDisplay(
   }
 
   val metarWindStr = when {
-    wind.isCalm -> "Штиль 0 ${windUnit.label}"
+    wind.isCalm -> "${tr("Штиль", "Calm")} 0 ${windUnit.label}"
     wind.isVariable -> "VRB ${UnitConverter.formatWindSpeedValue(wind.speedKt, windUnit)} ${windUnit.label}"
     wind.directionDeg != null -> {
       val spd = UnitConverter.formatWindSpeedValue(wind.speedKt, windUnit)
@@ -548,12 +564,13 @@ fun RunwayWindComponentsDisplay(
     }
     else -> "--"
   }
-  val headingLabel = runwayLabel ?: String.format(Locale.US, "Курс %03d°", components.runwayHeadingDeg)
+  val headingLabel = runwayLabel ?: String.format(Locale.US, tr("Курс %03d°", "HDG %03d°"), components.runwayHeadingDeg)
 
   Column(
     verticalArrangement = Arrangement.spacedBy(6.dp),
     modifier = modifier
       .fillMaxWidth()
+      .clipToBounds()
       .testTag("runway_wind_components_display")
       .background(palette.fieldBackground, RoundedCornerShape(4.dp))
       .border(1.dp, if (limitExceeded) palette.tailwindNegative else palette.border, RoundedCornerShape(4.dp))
@@ -639,7 +656,7 @@ fun RunwayWindComponentsDisplay(
           .padding(horizontal = 8.dp, vertical = 6.dp),
       ) {
         Text(
-          text = "Боковой (Crosswind)$crossSide",
+          text = "${tr("Боковой (Crosswind)", "Crosswind")}$crossSide",
           color = palette.textSecondary,
           fontSize = 10.sp,
           fontWeight = FontWeight.SemiBold,
@@ -714,6 +731,7 @@ fun InteractiveRunwayHeadingWindCard(
     verticalArrangement = Arrangement.spacedBy(8.dp),
     modifier = modifier
       .fillMaxWidth()
+      .clipToBounds()
       .testTag("interactive_runway_heading_calculator")
       .background(palette.secondaryFieldBackground, RoundedCornerShape(4.dp))
       .border(1.dp, palette.border, RoundedCornerShape(4.dp))
@@ -729,7 +747,7 @@ fun InteractiveRunwayHeadingWindCard(
         onValueChange = { raw ->
           headingInput = raw.filter { it.isDigit() }.take(3)
         },
-        label = { Text("Курс ВПП (°)", fontSize = 10.5.sp) },
+        label = { Text(tr("Курс ВПП (°)", "RWY HDG (°)"), fontSize = 10.5.sp) },
         singleLine = true,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
         modifier = Modifier
@@ -777,7 +795,7 @@ fun InteractiveRunwayHeadingWindCard(
         ) {
           Icon(
             imageVector = Icons.Filled.SwapVert,
-            contentDescription = "Обратный курс ВПП +180°",
+            contentDescription = tr("Обратный курс ВПП +180°", "Flip runway heading +180°"),
             modifier = Modifier.size(16.dp),
           )
           Spacer(modifier = Modifier.width(2.dp))
@@ -797,7 +815,7 @@ fun InteractiveRunwayHeadingWindCard(
           useCustomWind = true
           windDirInput = raw.filter { it.isDigit() }.take(3)
         },
-        label = { Text("Напр. ветра (°)", fontSize = 10.5.sp) },
+        label = { Text(tr("Напр. ветра (°)", "Wind Dir (°)"), fontSize = 10.5.sp) },
         singleLine = true,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
         modifier = Modifier
@@ -810,7 +828,7 @@ fun InteractiveRunwayHeadingWindCard(
           useCustomWind = true
           windSpeedInput = raw.filter { it.isDigit() || it == '.' || it == ',' }.replace(',', '.').take(5)
         },
-        label = { Text("Скор. (${windUnit.label})", fontSize = 10.5.sp) },
+        label = { Text("${tr("Скор.", "Speed")} (${windUnit.label})", fontSize = 10.5.sp) },
         singleLine = true,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
         modifier = Modifier
@@ -827,7 +845,7 @@ fun InteractiveRunwayHeadingWindCard(
           .heightIn(min = 48.dp)
           .testTag("custom_wind_reset_metar_button"),
       ) {
-        Text("Из METAR", fontSize = 11.sp)
+        Text(tr("Из METAR", "From METAR"), fontSize = 11.sp)
       }
     }
 
@@ -839,26 +857,63 @@ fun InteractiveRunwayHeadingWindCard(
       onToggleUnit = onToggleUnit,
     )
 
-    RunwayOrientationWindVisualizer(
-      runwayHeadingDeg = activeHeading,
-      wind = effectiveWind,
-      windUnit = windUnit,
-      maxCrosswindKt = maxCrosswindKt,
-      aircraftLabel = aircraftLabel,
-      onToggleUnit = onToggleUnit,
-    )
-
-    WindRoseView(
-      windDirectionDeg = effectiveWind.directionDeg,
-      windSpeedKt = effectiveWind.speedKt,
-      runwayHeadingDeg = activeHeading,
-      gustSpeedKt = effectiveWind.gustKt,
-      isVariable = effectiveWind.isVariable,
-      isCalm = effectiveWind.isCalm,
-      windUnit = windUnit,
-      maxCrosswindKt = maxCrosswindKt,
-      onToggleUnit = onToggleUnit,
-    )
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+      val sideBySideVisualizers = maxWidth >= 560.dp
+      if (sideBySideVisualizers) {
+        Row(
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+          verticalAlignment = Alignment.Top,
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          RunwayOrientationWindVisualizer(
+            runwayHeadingDeg = activeHeading,
+            wind = effectiveWind,
+            windUnit = windUnit,
+            maxCrosswindKt = maxCrosswindKt,
+            aircraftLabel = aircraftLabel,
+            onToggleUnit = onToggleUnit,
+            modifier = Modifier.weight(1f),
+          )
+          WindRoseView(
+            windDirectionDeg = effectiveWind.directionDeg,
+            windSpeedKt = effectiveWind.speedKt,
+            runwayHeadingDeg = activeHeading,
+            gustSpeedKt = effectiveWind.gustKt,
+            isVariable = effectiveWind.isVariable,
+            isCalm = effectiveWind.isCalm,
+            windUnit = windUnit,
+            maxCrosswindKt = maxCrosswindKt,
+            onToggleUnit = onToggleUnit,
+            modifier = Modifier.weight(1f),
+          )
+        }
+      } else {
+        Column(
+          verticalArrangement = Arrangement.spacedBy(8.dp),
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          RunwayOrientationWindVisualizer(
+            runwayHeadingDeg = activeHeading,
+            wind = effectiveWind,
+            windUnit = windUnit,
+            maxCrosswindKt = maxCrosswindKt,
+            aircraftLabel = aircraftLabel,
+            onToggleUnit = onToggleUnit,
+          )
+          WindRoseView(
+            windDirectionDeg = effectiveWind.directionDeg,
+            windSpeedKt = effectiveWind.speedKt,
+            runwayHeadingDeg = activeHeading,
+            gustSpeedKt = effectiveWind.gustKt,
+            isVariable = effectiveWind.isVariable,
+            isCalm = effectiveWind.isCalm,
+            windUnit = windUnit,
+            maxCrosswindKt = maxCrosswindKt,
+            onToggleUnit = onToggleUnit,
+          )
+        }
+      }
+    }
   }
 }
 
@@ -879,12 +934,15 @@ fun CrosswindCalculatorDialog(
     title = {
       Column {
         Text(
-          text = "Калькулятор бокового ветра · ${station.icao}",
+          text = "${tr("Калькулятор бокового ветра", "Crosswind Calculator")} · ${station.icao}",
           fontSize = 17.sp,
           fontWeight = FontWeight.Bold,
         )
         Text(
-          text = "Расчёт встречного/попутного и бокового ветра для любого курса ВПП",
+          text = tr(
+            "Расчёт встречного/попутного и бокового ветра для любого курса ВПП",
+            "Headwind/tailwind and crosswind calculation for any runway heading",
+          ),
           color = palette.textSecondary,
           fontSize = 11.5.sp,
         )
@@ -913,7 +971,7 @@ fun CrosswindCalculatorDialog(
         onClick = onDismiss,
         modifier = Modifier.testTag("crosswind_dialog_close_button"),
       ) {
-        Text("Закрыть")
+        Text(tr("Закрыть", "Close"))
       }
     },
   )

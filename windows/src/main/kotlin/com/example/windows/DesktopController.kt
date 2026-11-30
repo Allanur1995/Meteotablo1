@@ -38,7 +38,9 @@ import com.example.domain.WeatherChangeDetector
 import com.example.domain.WeatherHistoryAnalyzer
 import com.example.domain.WindTrendAnalyzer
 import com.example.model.AirportStation
+import com.example.model.AppLanguage
 import com.example.model.CloudAltitudeUnit
+import com.example.model.CockpitThemeMode
 import com.example.model.DecodedWeather
 import com.example.model.FavoriteWeatherSnapshot
 import com.example.model.LogEntry
@@ -77,6 +79,9 @@ data class DesktopUiState(
   val primaryRunwayCalc: RunwayCalculation,
   val reciprocalRunwayCalc: RunwayCalculation,
   val isNightMode: Boolean = false,
+  val themeMode: CockpitThemeMode = if (isNightMode) CockpitThemeMode.NIGHT_RED else CockpitThemeMode.DAY,
+  val preferredNightTheme: CockpitThemeMode = CockpitThemeMode.NIGHT_RED,
+  val appLanguage: AppLanguage = AppLanguage.RU,
   val windUnit: WindSpeedUnit = WindSpeedUnit.KT,
   val pressureUnit: PressureUnit = PressureUnit.HPA,
   val cloudAltitudeUnit: CloudAltitudeUnit = CloudAltitudeUnit.METERS,
@@ -129,7 +134,7 @@ data class DesktopUiState(
     get() = weatherAlerts.count { !it.isRead }
 
   val palette: DesktopPalette
-    get() = if (isNightMode) NightDesktopPalette else DayDesktopPalette
+    get() = desktopPaletteFor(themeMode)
 }
 
 class DesktopController(
@@ -190,7 +195,10 @@ class DesktopController(
       weather = initialWeather,
       primaryRunwayCalc = pCalc,
       reciprocalRunwayCalc = rCalc,
-      isNightMode = initialUnitPrefs.isNightMode,
+      isNightMode = initialUnitPrefs.resolvedThemeMode().isNight,
+      themeMode = initialUnitPrefs.resolvedThemeMode(),
+      preferredNightTheme = initialUnitPrefs.preferredNightTheme,
+      appLanguage = initialUnitPrefs.appLanguage,
       windUnit = initialUnitPrefs.windUnit,
       pressureUnit = initialUnitPrefs.pressureUnit,
       cloudAltitudeUnit = initialUnitPrefs.cloudAltitudeUnit,
@@ -325,6 +333,9 @@ class DesktopController(
     isNightMode: Boolean,
     cloudAltitudeUnit: CloudAltitudeUnit,
     visibilityUnit: VisibilityUnit,
+    themeMode: CockpitThemeMode = state.themeMode,
+    preferredNightTheme: CockpitThemeMode = state.preferredNightTheme,
+    appLanguage: AppLanguage = state.appLanguage,
   ) {
     unitPreferencesStorage.savePreferences(
       UnitPreferences(
@@ -332,9 +343,12 @@ class DesktopController(
         pressureUnit = pressureUnit,
         autoRefreshEnabled = autoRefreshEnabled,
         autoRefreshIntervalMinutes = AutoRefreshInterval.fromMinutes(autoRefreshIntervalMinutes).minutes,
-        isNightMode = isNightMode,
+        isNightMode = themeMode.isNight,
         cloudAltitudeUnit = cloudAltitudeUnit,
         visibilityUnit = visibilityUnit,
+        themeMode = themeMode,
+        preferredNightTheme = preferredNightTheme,
+        appLanguage = appLanguage,
       ),
     )
   }
@@ -344,25 +358,71 @@ class DesktopController(
   }
 
   fun setNightMode(nightMode: Boolean) {
+    val targetTheme = if (nightMode) {
+      if (state.preferredNightTheme.isNight) state.preferredNightTheme else CockpitThemeMode.NIGHT_RED
+    } else {
+      CockpitThemeMode.DAY
+    }
+    setThemeMode(targetTheme)
+  }
+
+  fun cycleThemeMode() {
+    val next = when (state.themeMode) {
+      CockpitThemeMode.DAY -> CockpitThemeMode.NIGHT_DARK_BLUE
+      CockpitThemeMode.NIGHT_DARK_BLUE -> CockpitThemeMode.NIGHT_RED
+      CockpitThemeMode.NIGHT_RED -> CockpitThemeMode.DAY
+    }
+    setThemeMode(next)
+  }
+
+  fun setThemeMode(mode: CockpitThemeMode) {
     updateState { cur ->
-      if (cur.isNightMode == nightMode) return@updateState cur
+      if (cur.themeMode == mode) return@updateState cur
+      val nextPreferredNight = if (mode.isNight) mode else cur.preferredNightTheme
       persistUnitPreferences(
         cur.windUnit,
         cur.pressureUnit,
         cur.autoRefreshEnabled,
         cur.autoRefreshIntervalMinutes,
-        nightMode,
+        mode.isNight,
         cur.cloudAltitudeUnit,
         cur.visibilityUnit,
+        mode,
+        nextPreferredNight,
+        cur.appLanguage,
       )
       cur.copy(
-        isNightMode = nightMode,
+        isNightMode = mode.isNight,
+        themeMode = mode,
+        preferredNightTheme = nextPreferredNight,
         logs = appendLog(
           cur.logs,
           "UI",
-          if (nightMode) "Включен ночной кокпит (Dark)" else "Включен дневной кокпит (Light)",
+          "Тема: ${if (cur.appLanguage == AppLanguage.EN) mode.labelEn else mode.labelRu}",
           cur.station,
         ),
+      )
+    }
+  }
+
+  fun setAppLanguage(language: AppLanguage) {
+    updateState { cur ->
+      if (cur.appLanguage == language) return@updateState cur
+      persistUnitPreferences(
+        cur.windUnit,
+        cur.pressureUnit,
+        cur.autoRefreshEnabled,
+        cur.autoRefreshIntervalMinutes,
+        cur.isNightMode,
+        cur.cloudAltitudeUnit,
+        cur.visibilityUnit,
+        cur.themeMode,
+        cur.preferredNightTheme,
+        language,
+      )
+      cur.copy(
+        appLanguage = language,
+        logs = appendLog(cur.logs, "UI", "Language: ${language.label}", cur.station),
       )
     }
   }

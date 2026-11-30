@@ -64,6 +64,7 @@ import com.example.domain.MetarTafDecoder
 import com.example.model.AirportStation
 import com.example.model.DecodedWeather
 import com.example.ui.theme.LocalMeteoPalette
+import com.example.ui.theme.tr
 
 private enum class DecoderViewTab(val label: String) {
   ALL("METAR + TAF"),
@@ -139,19 +140,22 @@ fun MetarTafDecoderScreen(
           ) {
             Icon(
               imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-              contentDescription = "Назад",
+              contentDescription = tr("Назад", "Back"),
               tint = palette.textPrimary,
             )
           }
           Column {
             Text(
-              text = "Декодер METAR / TAF · ${station.icao}",
+              text = tr("Декодер METAR / TAF · ${station.icao}", "METAR / TAF Decoder · ${station.icao}"),
               color = palette.textPrimary,
               fontSize = 15.sp,
               fontWeight = FontWeight.Bold,
             )
             Text(
-              text = "Полная открытая расшифровка каждого авиационного кода простым языком",
+              text = tr(
+                "Полная открытая расшифровка каждого авиационного кода простым языком",
+                "Full plain-language breakdown of every aviation weather group",
+              ),
               color = palette.textSecondary,
               fontSize = 11.sp,
             )
@@ -180,12 +184,12 @@ fun MetarTafDecoderScreen(
           ) {
             Icon(
               imageVector = Icons.Filled.ContentCopy,
-              contentDescription = "Копировать расшифровку",
+              contentDescription = tr("Копировать расшифровку", "Copy decoded report"),
               tint = if (copiedFeedback) palette.headwindPositive else palette.metarAmber,
               modifier = Modifier.size(15.dp),
             )
             Text(
-              text = if (copiedFeedback) "Скопировано" else "Копировать",
+              text = if (copiedFeedback) tr("Скопировано", "Copied") else tr("Копировать", "Copy"),
               color = if (copiedFeedback) palette.headwindPositive else palette.textPrimary,
               fontSize = 11.5.sp,
               fontWeight = FontWeight.Bold,
@@ -264,7 +268,7 @@ fun MetarTafDecoderScreen(
                 modifier = Modifier.size(15.dp),
               )
               Spacer(modifier = Modifier.width(6.dp))
-              Text("Сводка ${station.icao}", fontSize = 11.5.sp)
+              Text(tr("Сводка ${station.icao}", "${station.icao} Report"), fontSize = 11.5.sp)
             }
 
             OutlinedButton(
@@ -284,7 +288,7 @@ fun MetarTafDecoderScreen(
                 modifier = Modifier.size(15.dp),
               )
               Spacer(modifier = Modifier.width(6.dp))
-              Text("Пример со СМУ", fontSize = 11.5.sp)
+              Text(tr("Пример со СМУ", "IMC Sample"), fontSize = 11.5.sp)
             }
           }
 
@@ -295,7 +299,7 @@ fun MetarTafDecoderScreen(
                 rawMetarText = it
                 copiedFeedback = false
               },
-              label = { Text("Введите или вставьте код METAR для расшифровки", fontSize = 11.sp) },
+              label = { Text(tr("Введите или вставьте код METAR для расшифровки", "Enter or paste METAR string to decode"), fontSize = 11.sp) },
               minLines = 2,
               maxLines = 4,
               modifier = Modifier
@@ -311,7 +315,7 @@ fun MetarTafDecoderScreen(
                 rawTafText = it
                 copiedFeedback = false
               },
-              label = { Text("Введите или вставьте код TAF для расшифровки", fontSize = 11.sp) },
+              label = { Text(tr("Введите или вставьте код TAF для расшифровки", "Enter or paste TAF string to decode"), fontSize = 11.sp) },
               minLines = 2,
               maxLines = 4,
               modifier = Modifier
@@ -323,7 +327,7 @@ fun MetarTafDecoderScreen(
 
         if (activeTab == DecoderViewTab.ALL || activeTab == DecoderViewTab.METAR) {
           DecodedSectionBlock(
-            title = "ОТКРЫТАЯ РАСШИФРОВКА METAR",
+            title = tr("ОТКРЫТАЯ РАСШИФРОВКА METAR", "PLAIN-LANGUAGE METAR DECODER"),
             result = decodedMetar,
             summaryTestTag = "decoder_metar_plain_summary",
             tokenTagPrefix = "decoder_metar_token",
@@ -332,7 +336,7 @@ fun MetarTafDecoderScreen(
 
         if (activeTab == DecoderViewTab.ALL || activeTab == DecoderViewTab.TAF) {
           DecodedSectionBlock(
-            title = "ОТКРЫТАЯ РАСШИФРОВКА TAF",
+            title = tr("ОТКРЫТАЯ РАСШИФРОВКА TAF", "PLAIN-LANGUAGE TAF DECODER"),
             result = decodedTaf,
             summaryTestTag = "decoder_taf_plain_summary",
             tokenTagPrefix = "decoder_taf_token",
@@ -384,7 +388,7 @@ private fun DecodedSectionBlock(
         )
       }
       Text(
-        text = "${result.items.size} групп",
+        text = tr("${result.items.size} групп", "${result.items.size} groups"),
         color = palette.textMuted,
         fontSize = 11.sp,
         fontFamily = FontFamily.Monospace,
@@ -403,7 +407,7 @@ private fun DecodedSectionBlock(
         .padding(10.dp),
     ) {
       Text(
-        text = "ТЕКСТОВАЯ РАСШИФРОВКА (ОТКРЫТЫЙ ВИД):",
+        text = tr("ТЕКСТОВАЯ РАСШИФРОВКА (ОТКРЫТЫЙ ВИД):", "PLAIN-LANGUAGE DECODING:"),
         color = palette.metarAmber,
         fontSize = 10.sp,
         fontWeight = FontWeight.ExtraBold,

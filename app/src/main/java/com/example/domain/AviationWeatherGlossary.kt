@@ -1,12 +1,14 @@
 package com.example.domain
 
-enum class GlossaryCategory(val title: String) {
-  ALL("Все"),
-  PHENOMENA("Явления и осадки"),
-  DESCRIPTORS("Интенсивность и дескрипторы"),
-  CLOUDS("Облачность и ВНГО"),
-  VISIBILITY_RVR("Видимость и RVR"),
-  TRENDS_CODES("Тренды, TAF и коды"),
+enum class GlossaryCategory(val title: String, val titleEn: String) {
+  ALL("Все", "All"),
+  PHENOMENA("Явления и осадки", "Phenomena & Precip"),
+  DESCRIPTORS("Интенсивность и дескрипторы", "Intensity & Descriptors"),
+  CLOUDS("Облачность и ВНГО", "Clouds & Ceiling"),
+  VISIBILITY_RVR("Видимость и RVR", "Visibility & RVR"),
+  TRENDS_CODES("Тренды, TAF и коды", "Trends, TAF & Codes");
+
+  fun localizedTitle(isEnglish: Boolean): String = if (isEnglish) titleEn else title
 }
 
 data class WeatherAbbreviationEntry(
@@ -16,7 +18,13 @@ data class WeatherAbbreviationEntry(
   val descriptionRu: String,
   val example: String = "",
   val isHazardous: Boolean = false,
-)
+) {
+  fun localizedTitle(isEnglish: Boolean): String =
+    if (!isEnglish) titleRu else AviationWeatherGlossary.englishMeta[code]?.first ?: titleRu
+
+  fun localizedDescription(isEnglish: Boolean): String =
+    if (!isEnglish) descriptionRu else AviationWeatherGlossary.englishMeta[code]?.second ?: descriptionRu
+}
 
 object AviationWeatherGlossary {
 
@@ -425,6 +433,63 @@ object AviationWeatherGlossary {
     ),
   )
 
+  val englishMeta: Map<String, Pair<String, String>> = mapOf(
+    "-" to ("Light Intensity" to "Prefix before a weather code indicating light precipitation or weak weather phenomenon."),
+    "+" to ("Heavy Intensity" to "Prefix before a weather code indicating heavy, intense precipitation or severe hazard."),
+    "VC" to ("Vicinity of Aerodrome" to "Phenomenon observed within ~8–16 km (5–10 NM) of the aerodrome reference point, not at the station."),
+    "TS" to ("Thunderstorm" to "Thunderstorm activity with electrical discharges; may combine with precipitation (TSRA, TSGR) or be reported alone."),
+    "SH" to ("Showers" to "Convective precipitation with sudden onset, termination, and intensity fluctuations."),
+    "FZ" to ("Freezing / Supercooled" to "Supercooled droplets freezing on contact with ground, runway, or airframe (severe icing hazard)."),
+    "BL" to ("Blowing" to "Snow, dust, or sand raised by wind to 2 m (6 ft) or higher, reducing horizontal visibility."),
+    "DR" to ("Low Drifting" to "Snow, dust, or sand carried by wind below 2 m above ground without significant eye-level visibility loss."),
+    "MI" to ("Shallow" to "Fog layer less than 2 m (6 ft) above ground — typically reported as MIFG."),
+    "PR" to ("Partial" to "Fog covering part of the aerodrome while the rest remains clear."),
+    "BC" to ("Patches" to "Isolated patches of fog irregularly distributed across the aerodrome."),
+    "RE" to ("Recent Weather" to "Phenomenon observed since the previous routine report but ended before observation time."),
+    "RA" to ("Rain" to "Liquid precipitation in droplets larger than 0.5 mm in diameter."),
+    "DZ" to ("Drizzle" to "Fine uniform liquid droplets (< 0.5 mm) slowly settling through air."),
+    "SN" to ("Snow" to "Solid precipitation of ice crystals or snowflakes."),
+    "RASN / SNRA" to ("Rain and Snow Mixed" to "Mixed precipitation of rain and snow (predominant type listed first)."),
+    "GR" to ("Hail" to "Solid precipitation of ice balls or stones ≥ 5 mm in diameter associated with convective Cb clouds."),
+    "GS" to ("Small Hail / Snow Pellets" to "Translucent or white ice particles less than 5 mm in diameter."),
+    "PL" to ("Ice Pellets" to "Transparent ice pellets up to 5 mm formed when raindrops freeze in a cold surface layer."),
+    "SG" to ("Snow Grains" to "Very small white opaque ice grains (frozen drizzle equivalent at sub-zero temperatures)."),
+    "IC" to ("Ice Crystals (Diamond Dust)" to "Tiny unbranched ice crystals in clear sky during extreme cold."),
+    "FG" to ("Fog" to "Suspended microscopic water droplets or ice crystals near ground reducing visibility below 1000 m."),
+    "BR" to ("Mist" to "Atmospheric obscurity from water droplets with visibility 1000 m to 5000 m."),
+    "HZ" to ("Haze" to "Dry atmospheric turbidity caused by suspended dust, smoke, or aerosol particles."),
+    "FU" to ("Smoke" to "Suspended combustion products in air without other contaminants."),
+    "DU / SA" to ("Widespread Dust / Sand" to "DU — dust in suspension; SA — sand raised by wind reducing visibility."),
+    "DS / SS" to ("Duststorm / Sandstorm" to "DS / SS — strong winds carrying dense dust or sand causing sharp visibility drop."),
+    "SQ" to ("Squalls" to "Sudden sharp wind speed increase of at least 16 kt reaching 22 kt or more for at least 1 minute."),
+    "FC" to ("Funnel Cloud / Tornado" to "Rotating vortex funnel under a thunderstorm cloud; +FC indicates touchdown tornado/waterspout."),
+    "VA" to ("Volcanic Ash" to "Volcanic ash plume in atmosphere — extreme hazard to turbine engines and windshields."),
+    "PO" to ("Dust / Sand Whirls" to "Well-developed local dust or sand whirls in dry hot weather."),
+    "NSW" to ("No Significant Weather" to "Indicates cessation of previously reported or forecast weather phenomena (TREND / TAF)."),
+    "FEW" to ("Few Clouds (1–2 oktas)" to "Minor cloud cover of 1/8 to 2/8 sky. Height is in hundreds of feet (e.g., FEW030 = 3000 ft)."),
+    "SCT" to ("Scattered Clouds (3–4 oktas)" to "Scattered cloud layer (3/8–4/8 sky). Does not constitute a ceiling."),
+    "BKN" to ("Broken Clouds (5–7 oktas)" to "Significant cloud cover (5/8–7/8). Lowest BKN layer defines the ceiling."),
+    "OVC" to ("Overcast (8 oktas)" to "Full cloud cover (8/8 sky). Also defines the cloud ceiling."),
+    "VV" to ("Vertical Visibility" to "Reported when sky is obscured by fog, heavy snow, or smoke (VV/// = unmeasured)."),
+    "CB / TCU" to ("Cumulonimbus / Towering Cumulus" to "CB — thunderstorm clouds (turbulence, wind shear, hail, lightning); TCU — towering cumulus."),
+    "NSC / SKC / CLR / NCD" to ("No Significant Cloud / Clear" to "NSC — no clouds below 5000 ft and no CB/TCU; SKC/CLR — sky clear; NCD — automated sensor detects no cloud."),
+    "CAVOK" to ("Ceiling And Visibility OK" to "Replaces visibility, weather, and clouds when visibility ≥ 10 km, no cloud below 5000 ft, no CB/TCU, and no significant weather."),
+    "9999 / SM" to ("Prevailing Visibility (MOR)" to "4 digits in meters (9999 = 10 km or more; 0800 = 800 m) or statute miles (10SM, 1/2SM)."),
+    "Rxx/xxxx" to ("Runway Visual Range (RVR)" to "R12L/0550U — RVR on RWY 12L = 550 m. M = below min, P = above max; U (up), D (down), N (no change)."),
+    "Rxx/CLRDxx" to ("Runway State & Braking Action" to "Runway contamination and friction/braking code (last 2 digits, e.g., 70 = 0.70, 95 = good). CLRD = cleared."),
+    "METAR / SPECI" to ("Routine / Special Report" to "METAR — routine aerodrome weather report (30/60 min); SPECI — special report on rapid change."),
+    "TAF / AMD / COR" to ("Terminal Aerodrome Forecast" to "TAF — aerodrome forecast; AMD — amended; COR — corrected; CNL — cancelled; NIL — missing."),
+    "NOSIG" to ("No Significant Change" to "No significant change in wind, visibility, weather, or cloud is expected within next 2 hours."),
+    "BECMG / FM" to ("Becoming / From" to "BECMG — gradual transition to new steady conditions; FM — rapid permanent change from exact UTC time."),
+    "TEMPO / PROB30 / PROB40" to ("Temporary / Probability" to "TEMPO — temporary fluctuations < 1 hr; PROB30/40 — 30% or 40% probability of stated conditions."),
+    "AT / TL" to ("Trend Time Boundaries (At / Until)" to "In TREND section: AT — at exact UTC time; FM — from; TL — until UTC time."),
+    "VRB / G" to ("Variable Wind / Gusts" to "VRB — variable wind direction; G — peak gust speed (e.g., 27014G25KT); 240V310 — variable sector."),
+    "KT / MPS" to ("Wind Speed Units (Knots / m/s)" to "KT — knots (1 kt ≈ 0.514 m/s); MPS — meters per second (common in CIS/RU reports)."),
+    "WS / WS ALL RWY" to ("Low-Level Wind Shear" to "Warning of sharp wind speed/direction change on approach glidepath or takeoff path."),
+    "QNH / A / QFE" to ("Altimeter Pressure Settings" to "Q1013 — QNH in hPa; A2992 — altimeter in 0.01 inHg (29.92 inHg); QFE (RMK) — field elevation pressure."),
+    "AUTO / RMK" to ("Automated Station & Remarks" to "AUTO — automated report without human observer; RMK — national/local remarks section."),
+  )
+
   fun filter(
     query: String,
     category: GlossaryCategory = GlossaryCategory.ALL,
@@ -434,9 +499,12 @@ object AviationWeatherGlossary {
       val catMatch = category == GlossaryCategory.ALL || entry.category == category
       if (!catMatch) return@filter false
       if (cleanQuery.isEmpty()) return@filter true
+      val en = englishMeta[entry.code]
       entry.code.contains(cleanQuery, ignoreCase = true) ||
         entry.titleRu.contains(cleanQuery, ignoreCase = true) ||
         entry.descriptionRu.contains(cleanQuery, ignoreCase = true) ||
+        (en?.first?.contains(cleanQuery, ignoreCase = true) == true) ||
+        (en?.second?.contains(cleanQuery, ignoreCase = true) == true) ||
         entry.example.contains(cleanQuery, ignoreCase = true)
     }
   }

@@ -20,10 +20,12 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.FlightLand
@@ -40,6 +42,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -65,6 +68,7 @@ import com.example.model.WeatherAlertConfig
 import com.example.model.WindData
 import com.example.model.WindSpeedUnit
 import com.example.ui.theme.LocalMeteoPalette
+import com.example.ui.theme.tr
 import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.abs
@@ -93,7 +97,7 @@ fun DualRunwayWindRosePanel(
   val bestXw = UnitConverter.convertWindFromKnots(bestCalc.crosswindKt, windUnit)
 
   val windHeader = when {
-    wind.isCalm -> "Штиль · 0 ${windUnit.label}"
+    wind.isCalm -> "${tr("Штиль", "Calm")} · 0 ${windUnit.label}"
     wind.isVariable -> "VRB · ${UnitConverter.formatWindSpeedValue(wind.speedKt, windUnit)} ${windUnit.label}"
     wind.directionDeg != null -> {
       val spd = UnitConverter.formatWindSpeedValue(wind.speedKt, windUnit)
@@ -107,6 +111,7 @@ fun DualRunwayWindRosePanel(
     verticalArrangement = Arrangement.spacedBy(8.dp),
     modifier = modifier
       .fillMaxWidth()
+      .clipToBounds()
       .testTag("dual_runway_wind_rose_panel")
       .background(palette.panelSurface, RoundedCornerShape(4.dp))
       .border(1.dp, palette.borderStrong, RoundedCornerShape(4.dp))
@@ -131,14 +136,14 @@ fun DualRunwayWindRosePanel(
         )
         Column {
           Text(
-            text = "ДВОЙНАЯ РОЗА ВПП · ${station.icao}",
+            text = "${tr("ДВОЙНАЯ РОЗА ВПП", "DUAL RUNWAY WIND ROSE")} · ${station.icao}",
             color = palette.textPrimary,
             fontSize = 12.sp,
             fontWeight = FontWeight.ExtraBold,
             letterSpacing = 0.4.sp,
           )
           Text(
-            text = "Ветер: $windHeader · ВПП ${primaryCalc.designator} / ${reciprocalCalc.designator}",
+            text = "${tr("Ветер", "Wind")}: $windHeader · ${tr("ВПП", "RWY")} ${primaryCalc.designator} / ${reciprocalCalc.designator}",
             color = palette.textSecondary,
             fontSize = 11.sp,
             fontFamily = FontFamily.Monospace,
@@ -174,7 +179,7 @@ fun DualRunwayWindRosePanel(
         modifier = Modifier.fillMaxWidth(),
       ) {
         Text(
-          text = "Полоса:",
+          text = tr("Полоса:", "Runway:"),
           color = palette.textMuted,
           fontSize = 11.sp,
           fontWeight = FontWeight.Medium,
@@ -198,7 +203,7 @@ fun DualRunwayWindRosePanel(
               .padding(horizontal = 10.dp, vertical = 6.dp),
           ) {
             Text(
-              text = "ВПП ${pair.primaryDesignator} / ${pair.reciprocalDesignator}",
+              text = "${tr("ВПП", "RWY")} ${pair.primaryDesignator} / ${pair.reciprocalDesignator}",
               color = if (isSelected) palette.metarAmber else palette.textPrimary,
               fontSize = 11.5.sp,
               fontFamily = FontFamily.Monospace,
@@ -223,7 +228,7 @@ fun DualRunwayWindRosePanel(
     ) {
       val hwSign = if (bestHw >= -0.05) "+" else ""
       Text(
-        text = "Рекомендуется ВПП ${bestCalc.designator} (${String.format(Locale.US, "%03d°", bestCalc.headingDeg)})",
+        text = "${tr("Рекомендуется ВПП", "Recommended RWY")} ${bestCalc.designator} (${String.format(Locale.US, "%03d°", bestCalc.headingDeg)})",
         color = palette.headwindPositive,
         fontSize = 11.5.sp,
         fontWeight = FontWeight.ExtraBold,
@@ -231,7 +236,7 @@ fun DualRunwayWindRosePanel(
       Text(
         text = String.format(
           Locale.US,
-          "Встр: %s%.1f · Бок: %.1f %s",
+          tr("Встр: %s%.1f · Бок: %.1f %s", "HW: %s%.1f · XW: %.1f %s"),
           hwSign,
           bestHw,
           bestXw,
@@ -394,29 +399,40 @@ private fun DualRunwayCompassCanvas(
     }
   }
 
-  val accessDesc = "Двойная роза ВПП ${primaryCalc.designator} и ${reciprocalCalc.designator}, ветер ${wind.speedKt} узлов"
+  val accessDesc = tr(
+    "Двойная роза ВПП ${primaryCalc.designator} и ${reciprocalCalc.designator}, ветер ${wind.speedKt} узлов",
+    "Dual runway wind rose ${primaryCalc.designator} and ${reciprocalCalc.designator}, wind ${wind.speedKt} knots",
+  )
 
   Box(
     contentAlignment = Alignment.Center,
-    modifier = modifier
-      .testTag("dual_rwy_compass_canvas")
-      .semantics { contentDescription = accessDesc }
-      .sizeIn(minWidth = 190.dp, minHeight = 190.dp)
-      .aspectRatio(1.06f)
-      .clip(RoundedCornerShape(4.dp))
-      .background(palette.fieldBackground)
-      .border(1.dp, palette.border, RoundedCornerShape(4.dp))
-      .clickable(onClick = onToggleUnit),
+    modifier = modifier.fillMaxWidth(),
   ) {
-    Canvas(
+    Box(
+      contentAlignment = Alignment.Center,
       modifier = Modifier
-        .fillMaxSize()
-        .padding(14.dp),
+        .widthIn(min = 180.dp, max = 260.dp)
+        .fillMaxWidth()
+        .heightIn(max = 260.dp)
+        .aspectRatio(1f)
+        .testTag("dual_rwy_compass_canvas")
+        .semantics { contentDescription = accessDesc }
+        .clip(RoundedCornerShape(4.dp))
+        .clipToBounds()
+        .background(palette.fieldBackground)
+        .border(1.dp, palette.border, RoundedCornerShape(4.dp))
+        .clickable(onClick = onToggleUnit),
     ) {
+      Canvas(
+        modifier = Modifier
+          .fillMaxSize()
+          .clipToBounds()
+          .padding(12.dp),
+      ) {
       if (size.width <= 1f || size.height <= 1f) return@Canvas
       val cx = size.width / 2f
       val cy = size.height / 2f
-      val radius = (minOf(size.width, size.height) * 0.41f).coerceAtLeast(1f)
+      val radius = (minOf(size.width, size.height) * 0.36f).coerceAtLeast(1f)
 
       // Outer gradient fill
       drawCircle(
@@ -481,7 +497,7 @@ private fun DualRunwayCompassCanvas(
             fontWeight = if (isCardinal) FontWeight.ExtraBold else FontWeight.Medium,
           ),
         )
-        val labelR = radius + 12.5.dp.toPx()
+        val labelR = (radius + 11.dp.toPx()).coerceAtMost(minOf(cx, cy) - measured.size.height * 0.55f)
         drawText(
           measured,
           topLeft = Offset(
@@ -693,7 +709,7 @@ private fun DualRunwayCompassCanvas(
       val spdVal = UnitConverter.formatWindSpeedValue(wind.speedKt, windUnit)
       Text(
         text = when {
-          wind.isCalm -> "ШТИЛЬ"
+          wind.isCalm -> tr("ШТИЛЬ", "CALM")
           wind.isVariable -> "VRB"
           wind.directionDeg != null -> String.format(Locale.US, "%03d°", wind.directionDeg)
           else -> "---"
@@ -733,9 +749,9 @@ private fun DualRunwayComponentCard(
   } else {
     val rel = ((wind.directionDeg - calc.headingDeg + 540) % 360) - 180
     when {
-      rel > 2 -> " · справа"
-      rel < -2 -> " · слева"
-      else -> " · по оси"
+      rel > 2 -> tr(" · справа", " · right")
+      rel < -2 -> tr(" · слева", " · left")
+      else -> tr(" · по оси", " · on axis")
     }
   }
 
@@ -754,7 +770,7 @@ private fun DualRunwayComponentCard(
     val diffRad = (wind.directionDeg!! - calc.headingDeg) * PI / 180.0
     val gHw = UnitConverter.convertWindFromKnots(gKt * cos(diffRad), windUnit)
     val gXw = UnitConverter.convertWindFromKnots(abs(gKt * sin(diffRad)), windUnit)
-    String.format(Locale.US, "Порывы: встр %.1f · бок %.1f %s", gHw, gXw, windUnit.label)
+    String.format(Locale.US, tr("Порывы: встр %.1f · бок %.1f %s", "Gusts: HW %.1f · XW %.1f %s"), gHw, gXw, windUnit.label)
   }
 
   Column(
@@ -779,7 +795,7 @@ private fun DualRunwayComponentCard(
       modifier = Modifier.fillMaxWidth(),
     ) {
       Text(
-        text = "ВПП ${calc.designator} · ${String.format(Locale.US, "%03d°", calc.headingDeg)}",
+        text = "${tr("ВПП", "RWY")} ${calc.designator} · ${String.format(Locale.US, "%03d°", calc.headingDeg)}",
         color = palette.textPrimary,
         fontSize = 12.5.sp,
         fontFamily = FontFamily.Monospace,
@@ -787,7 +803,7 @@ private fun DualRunwayComponentCard(
       )
       if (isRecommended) {
         Text(
-          text = "РЕКОМЕНД.",
+          text = tr("РЕКОМЕНД.", "BEST RWY"),
           color = palette.headwindPositive,
           fontSize = 9.5.sp,
           fontFamily = FontFamily.Monospace,
@@ -806,7 +822,7 @@ private fun DualRunwayComponentCard(
         modifier = Modifier.fillMaxWidth(),
       ) {
         Text(
-          text = if (isTailwind) "Попутный (Tailwind)" else "Встречный (Headwind)",
+          text = if (isTailwind) tr("Попутный (Tailwind)", "Tailwind") else tr("Встречный (Headwind)", "Headwind"),
           color = palette.textSecondary,
           fontSize = 10.sp,
         )
@@ -848,7 +864,7 @@ private fun DualRunwayComponentCard(
         modifier = Modifier.fillMaxWidth(),
       ) {
         Text(
-          text = "Боковой (Crosswind)$crossSide",
+          text = "${tr("Боковой (Crosswind)", "Crosswind")}$crossSide",
           color = palette.textSecondary,
           fontSize = 10.sp,
         )

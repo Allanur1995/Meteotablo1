@@ -57,7 +57,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.example.data.AirportCatalog
+import com.example.model.AppLanguage
+import com.example.ui.theme.LocalAppLanguage
 import com.example.ui.theme.LocalMeteoPalette
+import com.example.ui.theme.tr
 
 @Composable
 fun AirportSearchBar(
@@ -75,6 +78,7 @@ fun AirportSearchBar(
   modifier: Modifier = Modifier,
 ) {
   val palette = LocalMeteoPalette.current
+  val isEn = LocalAppLanguage.current == AppLanguage.EN
   val context = LocalContext.current
   val focusManager = LocalFocusManager.current
   val keyboardController = LocalSoftwareKeyboardController.current
@@ -148,7 +152,11 @@ fun AirportSearchBar(
     val parsedLat = latInput.trim().replace(',', '.').toDoubleOrNull()
     val parsedLon = lonInput.trim().replace(',', '.').toDoubleOrNull()
     if (parsedLat == null || parsedLon == null || parsedLat !in -90.0..90.0 || parsedLon !in -180.0..180.0) {
-      coordError = "Введите корректные координаты: широта -90..90, долгота -180..180"
+      coordError = if (isEn) {
+        "Enter valid coordinates: latitude -90..90, longitude -180..180"
+      } else {
+        "Введите корректные координаты: широта -90..90, долгота -180..180"
+      }
       return
     }
     coordError = null
@@ -178,7 +186,7 @@ fun AirportSearchBar(
     ) {
       Icon(
         imageVector = Icons.Filled.Search,
-        contentDescription = "Поиск аэропорта по коду ICAO",
+        contentDescription = tr("Поиск аэропорта по коду ICAO", "Search airport by ICAO code"),
         tint = if (isFocused || isValidIcao) palette.metarAmber else palette.textSecondary,
         modifier = Modifier.size(18.dp),
       )
@@ -194,7 +202,10 @@ fun AirportSearchBar(
       ) {
         if (query.isEmpty()) {
           Text(
-            text = "Поиск по ICAO (напр. UTAA, OMDB, KJFK)… Сейчас: $currentIcao",
+            text = tr(
+              "Поиск по ICAO (напр. UTAA, OMDB, KJFK)… Сейчас: $currentIcao",
+              "Search by ICAO (e.g. UTAA, OMDB, KJFK)… Now: $currentIcao",
+            ),
             color = palette.textMuted,
             fontSize = if (compactMode) 11.5.sp else 12.5.sp,
             maxLines = 1,
@@ -236,7 +247,7 @@ fun AirportSearchBar(
         ) {
           Icon(
             imageVector = Icons.Filled.Close,
-            contentDescription = "Очистить поиск ICAO",
+            contentDescription = tr("Очистить поиск ICAO", "Clear ICAO search"),
             tint = palette.textSecondary,
             modifier = Modifier.size(16.dp),
           )
@@ -269,13 +280,13 @@ fun AirportSearchBar(
         } else {
           Icon(
             imageVector = Icons.Filled.FlightTakeoff,
-            contentDescription = "Загрузить погоду аэропорта",
+            contentDescription = tr("Загрузить погоду аэропорта", "Fetch airport weather"),
             tint = if (canSubmit) palette.metarAmber else palette.textMuted,
             modifier = Modifier.size(15.dp),
           )
         }
         Text(
-          text = if (isValidIcao) "METAR $normalizedLetters" else "Найти",
+          text = if (isValidIcao) "METAR $normalizedLetters" else tr("Найти", "Search"),
           color = if (canSubmit) palette.textPrimary else palette.textMuted,
           fontSize = 12.sp,
           fontWeight = if (canSubmit) FontWeight.Bold else FontWeight.Medium,
@@ -305,13 +316,13 @@ fun AirportSearchBar(
         } else {
           Icon(
             imageVector = Icons.Filled.MyLocation,
-            contentDescription = "Определить аэропорт по GPS",
+            contentDescription = tr("Определить аэропорт по GPS", "Detect nearest airport by GPS"),
             tint = palette.metarAmber,
             modifier = Modifier.size(16.dp),
           )
         }
         Text(
-          text = if (compactMode) "GPS" else "Моё место",
+          text = if (compactMode) "GPS" else tr("Моё место", "My Location"),
           color = palette.textPrimary,
           fontSize = 11.5.sp,
           fontWeight = FontWeight.Bold,
@@ -334,7 +345,7 @@ fun AirportSearchBar(
       ) {
         Icon(
           imageVector = Icons.Filled.Explore,
-          contentDescription = "Ввод широты и долготы",
+          contentDescription = tr("Ввод широты и долготы", "Enter latitude and longitude"),
           tint = if (showCoordEntry) palette.metarAmber else palette.textSecondary,
           modifier = Modifier.size(16.dp),
         )
@@ -362,12 +373,12 @@ fun AirportSearchBar(
       ) {
         Icon(
           imageVector = Icons.Filled.History,
-          contentDescription = "Недавние запросы ICAO",
+          contentDescription = tr("Недавние запросы ICAO", "Recent ICAO searches"),
           tint = palette.metarAmber,
           modifier = Modifier.size(15.dp),
         )
         Text(
-          text = "Недавние:",
+          text = tr("Недавние:", "Recent:"),
           color = palette.textSecondary,
           fontSize = 11.sp,
           fontWeight = FontWeight.SemiBold,
@@ -418,7 +429,7 @@ fun AirportSearchBar(
         ) {
           Icon(
             imageVector = Icons.Filled.Close,
-            contentDescription = "Очистить недавние поиски",
+            contentDescription = tr("Очистить недавние поиски", "Clear recent searches"),
             tint = palette.textMuted,
             modifier = Modifier.size(16.dp),
           )
@@ -428,7 +439,10 @@ fun AirportSearchBar(
 
     if (locationPermissionDeniedHint) {
       Text(
-        text = "Для автоопределения аэропорта разрешите геолокацию или введите координаты Lat/Lon вручную.",
+        text = tr(
+          "Для автоопределения аэропорта разрешите геолокацию или введите координаты Lat/Lon вручную.",
+          "Allow location permission to auto-detect nearest airport, or enter Lat/Lon coordinates manually.",
+        ),
         color = palette.metarAmber,
         fontSize = 11.sp,
         modifier = Modifier
@@ -442,7 +456,7 @@ fun AirportSearchBar(
 
     if (!detectedLocationSummary.isNullOrBlank()) {
       Text(
-        text = "Геолокация: $detectedLocationSummary",
+        text = "${tr("Геолокация", "Location")}: $detectedLocationSummary",
         color = palette.textSecondary,
         fontSize = 11.sp,
         fontFamily = FontFamily.Monospace,
@@ -473,14 +487,14 @@ fun AirportSearchBar(
           CoordinateField(
             value = latInput,
             onValueChange = { latInput = it },
-            placeholder = "Широта (напр. 39.0933)",
+            placeholder = tr("Широта (напр. 39.0933)", "Latitude (e.g. 39.0933)"),
             testTag = "coord_lat_input",
             modifier = Modifier.weight(1f),
           )
           CoordinateField(
             value = lonInput,
             onValueChange = { lonInput = it },
-            placeholder = "Долгота (напр. 63.6133)",
+            placeholder = tr("Долгота (напр. 63.6133)", "Longitude (e.g. 63.6133)"),
             testTag = "coord_lon_input",
             modifier = Modifier.weight(1f),
           )
@@ -496,7 +510,7 @@ fun AirportSearchBar(
               .padding(horizontal = 14.dp, vertical = 8.dp),
           ) {
             Text(
-              text = "По коорд.",
+              text = tr("По коорд.", "By Coords"),
               color = palette.metarAmber,
               fontSize = 12.sp,
               fontWeight = FontWeight.Bold,
@@ -540,7 +554,7 @@ fun AirportSearchBar(
               .padding(horizontal = 10.dp, vertical = 6.dp),
           ) {
             Text(
-              text = "$normalizedLetters · Загрузить METAR",
+              text = "$normalizedLetters · ${tr("Загрузить METAR", "Fetch METAR")}",
               color = palette.metarAmber,
               fontSize = 12.sp,
               fontFamily = FontFamily.Monospace,
@@ -574,7 +588,7 @@ fun AirportSearchBar(
               color = palette.metarAmber,
               fontSize = 12.sp,
               fontFamily = FontFamily.Monospace,
-              fontWeight = FontWeight.Bold,
+              fontWeight = FontWeight.ExtraBold,
             )
             Text(
               text = station.city,
@@ -586,7 +600,10 @@ fun AirportSearchBar(
 
         if (suggestions.isEmpty() && !isValidIcao) {
           Text(
-            text = "Введите 4 буквы ICAO (например: KJFK, EGLL, UTAA)",
+            text = tr(
+              "Введите 4 буквы ICAO (например: KJFK, EGLL, UTAA)",
+              "Enter 4 ICAO letters (e.g.: KJFK, EGLL, UTAA)",
+            ),
             color = palette.textMuted,
             fontSize = 11.5.sp,
             modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp),

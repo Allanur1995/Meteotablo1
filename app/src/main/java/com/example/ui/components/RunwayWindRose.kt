@@ -27,6 +27,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -48,6 +49,7 @@ import com.example.model.RunwayCalculation
 import com.example.model.WindData
 import com.example.model.WindSpeedUnit
 import com.example.ui.theme.LocalMeteoPalette
+import com.example.ui.theme.tr
 import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.cos
@@ -102,7 +104,7 @@ fun RunwayWindRose(
   val crosswindExceeded = maxCrosswindKt != null && calculation.crosswindKt > maxCrosswindKt + 0.05
 
   val windDirHeader = when {
-    wind.isCalm -> "Штиль"
+    wind.isCalm -> tr("Штиль", "Calm")
     wind.isVariable -> "VRB"
     wind.directionDeg != null -> String.format(Locale.US, "%03d°", wind.directionDeg)
     else -> "---°"
@@ -131,11 +133,12 @@ fun RunwayWindRose(
   Box(
     modifier = modifier
       .fillMaxWidth()
+      .clipToBounds()
       .then(
         if (compactMode) {
-          Modifier.aspectRatio(1.42f)
+          Modifier.aspectRatio(1.22f)
         } else {
-          Modifier.aspectRatio(1.12f)
+          Modifier.aspectRatio(1.08f)
         },
       )
       .background(palette.panelSurface),
@@ -172,7 +175,7 @@ fun RunwayWindRose(
         )
       }
       Text(
-        text = if (crosswindExceeded) "Бок.!" else "Бок.",
+        text = if (crosswindExceeded) tr("Бок.!", "XW!") else tr("Бок.", "XW"),
         color = if (crosswindExceeded) palette.tailwindNegative else palette.textSecondary,
         fontSize = 12.sp,
         fontWeight = if (crosswindExceeded) FontWeight.Bold else FontWeight.Medium,
@@ -201,7 +204,7 @@ fun RunwayWindRose(
         )
       }
       Text(
-        text = "Вст.",
+        text = tr("Вст.", "HW"),
         color = palette.textSecondary,
         fontSize = 12.sp,
         fontWeight = FontWeight.Medium,
@@ -216,7 +219,7 @@ fun RunwayWindRose(
         .padding(end = 6.dp, bottom = 4.dp),
     ) {
       Text(
-        text = "КСц",
+        text = tr("КСц", "BA/MU"),
         color = palette.textSecondary,
         fontSize = 12.sp,
         fontWeight = FontWeight.Medium,
@@ -241,6 +244,7 @@ fun RunwayWindRose(
     Canvas(
       modifier = Modifier
         .fillMaxSize()
+        .clipToBounds()
         .padding(
           horizontal = if (compactMode) 10.dp else 16.dp,
           vertical = if (compactMode) 8.dp else 14.dp,
@@ -249,7 +253,7 @@ fun RunwayWindRose(
       if (size.width <= 1f || size.height <= 1f) return@Canvas
       val cx = size.width / 2f
       val cy = size.height / 2f
-      val radius = (minOf(size.width, size.height) * 0.41f).coerceAtLeast(1f)
+      val radius = (minOf(size.width, size.height) * 0.36f).coerceAtLeast(1f)
 
       // Outer compass circle
       drawCircle(
@@ -291,7 +295,7 @@ fun RunwayWindRose(
             fontWeight = FontWeight.Medium,
           ),
         )
-        val labelR = radius + 14.dp.toPx()
+        val labelR = (radius + 11.dp.toPx()).coerceAtMost(minOf(cx, cy) - measured.size.height * 0.55f)
         val lx = cx + labelR * cosA - measured.size.width / 2f
         val ly = cy + labelR * sinA - measured.size.height / 2f
         drawText(measured, topLeft = Offset(lx, ly))

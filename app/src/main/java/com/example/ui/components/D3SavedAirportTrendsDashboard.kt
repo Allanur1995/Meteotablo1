@@ -57,20 +57,26 @@ import com.example.data.AirportCatalog
 import com.example.domain.D3TrendsChartDataBuilder
 import com.example.domain.D3TrendsDashboardModel
 import com.example.model.AirportStation
+import com.example.model.AppLanguage
 import com.example.model.DecodedWeather
 import com.example.model.PressureUnit
 import com.example.model.WeatherHistoryEntry
 import com.example.model.WindSpeedUnit
+import com.example.ui.theme.LocalAppLanguage
 import com.example.ui.theme.LocalMeteoPalette
+import com.example.ui.theme.tr
 import org.json.JSONObject
 import kotlin.math.roundToInt
 
 enum class D3TrendChartMode(
   val id: String,
   val label: String,
+  val labelEn: String,
 ) {
-  WIND_VIS("WIND_VIS", "Ветер + Видимость"),
-  WIND_QNH("WIND_QNH", "Ветер + QNH"),
+  WIND_VIS("WIND_VIS", "Ветер + Видимость", "Wind + Visibility"),
+  WIND_QNH("WIND_QNH", "Ветер + QNH", "Wind + QNH");
+
+  fun localizedLabel(isEnglish: Boolean): String = if (isEnglish) labelEn else label
 }
 
 @Composable
@@ -91,6 +97,7 @@ fun D3SavedAirportTrendsDashboard(
   modifier: Modifier = Modifier,
 ) {
   val palette = LocalMeteoPalette.current
+  val isEn = LocalAppLanguage.current == AppLanguage.EN
   var isExpanded by remember { mutableStateOf(true) }
   var chartMode by remember { mutableStateOf(D3TrendChartMode.WIND_VIS) }
 
@@ -161,23 +168,23 @@ fun D3SavedAirportTrendsDashboard(
       ) {
         Icon(
           imageVector = Icons.AutoMirrored.Filled.ShowChart,
-          contentDescription = "D3.js график ветра и давления за 24 часа",
+          contentDescription = tr("D3.js график ветра и давления за 24 часа", "D3.js 24h wind and pressure chart"),
           tint = palette.metarAmber,
           modifier = Modifier.size(18.dp),
         )
         Column {
           Text(
             text = if (chartMode == D3TrendChartMode.WIND_VIS) {
-              "D3.js · Ветер и видимость (24ч)"
+              tr("D3.js · Ветер и видимость (24ч)", "D3.js · Wind & Visibility (24h)")
             } else {
-              "D3.js · Ветер и давление QNH (24ч)"
+              tr("D3.js · Ветер и давление QNH (24ч)", "D3.js · Wind & QNH Pressure (24h)")
             },
             color = palette.textPrimary,
             fontSize = 13.sp,
             fontWeight = FontWeight.Bold,
           )
           Text(
-            text = "${model.icao} (${model.city}) · ${model.points.size} точек",
+            text = "${model.icao} (${model.city}) · ${model.points.size} ${tr("точек", "points")}",
             color = palette.textSecondary,
             fontSize = 11.sp,
             fontFamily = FontFamily.Monospace,
@@ -205,7 +212,7 @@ fun D3SavedAirportTrendsDashboard(
           } else {
             Icon(
               imageVector = Icons.Filled.Refresh,
-              contentDescription = "Обновить 24ч тренды для $activeIcao",
+              contentDescription = tr("Обновить 24ч тренды для $activeIcao", "Refresh 24h trends for $activeIcao"),
               tint = palette.metarAmber,
               modifier = Modifier.size(18.dp),
             )
@@ -219,7 +226,7 @@ fun D3SavedAirportTrendsDashboard(
         ) {
           Icon(
             imageVector = if (isExpanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
-            contentDescription = if (isExpanded) "Свернуть D3 панель" else "Развернуть D3 панель",
+            contentDescription = if (isExpanded) tr("Свернуть D3 панель", "Collapse D3 panel") else tr("Развернуть D3 панель", "Expand D3 panel"),
             tint = palette.textSecondary,
           )
         }
@@ -290,7 +297,7 @@ fun D3SavedAirportTrendsDashboard(
                 .padding(horizontal = 10.dp, vertical = 8.dp),
             ) {
               Text(
-                text = m.label,
+                text = m.localizedLabel(isEn),
                 color = if (selected) palette.metarAmber else palette.textPrimary,
                 fontSize = 12.sp,
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
@@ -314,7 +321,7 @@ fun D3SavedAirportTrendsDashboard(
               .padding(8.dp),
           ) {
             Text(
-              text = "Ветер (${windUnit.label})",
+              text = "${tr("Ветер", "Wind")} (${windUnit.label})",
               color = palette.textSecondary,
               fontSize = 10.5.sp,
               fontWeight = FontWeight.SemiBold,
@@ -338,7 +345,7 @@ fun D3SavedAirportTrendsDashboard(
               .padding(8.dp),
           ) {
             Text(
-              text = "Видимость",
+              text = tr("Видимость", "Visibility"),
               color = palette.textSecondary,
               fontSize = 10.5.sp,
               fontWeight = FontWeight.SemiBold,
@@ -480,7 +487,7 @@ private fun NativeWindPressureFallbackChart(
       modifier = modifier,
     ) {
       Text(
-        text = "Нажмите обновить для загрузки 24ч трендов ${model.icao}",
+        text = tr("Нажмите обновить для загрузки 24ч трендов ${model.icao}", "Tap refresh to load 24h trends for ${model.icao}"),
         color = palette.textMuted,
         fontSize = 12.sp,
       )
@@ -494,14 +501,14 @@ private fun NativeWindPressureFallbackChart(
       modifier = Modifier.fillMaxWidth(),
     ) {
       Text(
-        text = "Ветер: ${model.formattedWindRange()}",
+        text = "${tr("Ветер", "Wind")}: ${model.formattedWindRange()}",
         color = windColor,
         fontSize = 11.sp,
         fontWeight = FontWeight.Bold,
       )
       if (chartMode == D3TrendChartMode.WIND_VIS) {
         Text(
-          text = "Видимость: ${model.formattedVisibilityRange()}",
+          text = "${tr("Видимость", "Visibility")}: ${model.formattedVisibilityRange()}",
           color = visColor,
           fontSize = 11.sp,
           fontWeight = FontWeight.Bold,
@@ -633,7 +640,7 @@ private fun NativeWindPressureFallbackChart(
           } else {
             ""
           }
-          "Последний: ${it.windDisplay.roundToInt()} ${model.windUnit.label}$extra"
+          "${tr("Последний", "Latest")}: ${it.windDisplay.roundToInt()} ${model.windUnit.label}$extra"
         }.orEmpty(),
         color = palette.textSecondary,
         fontSize = 10.sp,

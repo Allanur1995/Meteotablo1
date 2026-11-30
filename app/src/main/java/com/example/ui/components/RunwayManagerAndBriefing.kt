@@ -59,12 +59,15 @@ import com.example.domain.DispatcherBriefingHelper
 import com.example.domain.FlightCategory
 import com.example.domain.UnitConverter
 import com.example.model.AirportStation
+import com.example.model.AppLanguage
 import com.example.model.DecodedWeather
 import com.example.model.PressureUnit
 import com.example.model.SigmetAlert
 import com.example.model.WeatherAlertConfig
 import com.example.model.WindSpeedUnit
+import com.example.ui.theme.LocalAppLanguage
 import com.example.ui.theme.LocalMeteoPalette
+import com.example.ui.theme.tr
 import java.util.Locale
 import kotlin.math.abs
 
@@ -132,7 +135,7 @@ fun DispatcherBriefingCard(
             .padding(horizontal = 6.dp, vertical = 2.dp),
         )
         Text(
-          text = "БРИФИНГ ДИСПЕТЧЕРА · ${station.icao}",
+          text = tr("БРИФИНГ ДИСПЕТЧЕРА · ${station.icao}", "DISPATCH BRIEFING · ${station.icao}"),
           color = palette.textPrimary,
           fontSize = 12.sp,
           fontWeight = FontWeight.Bold,
@@ -180,7 +183,7 @@ fun DispatcherBriefingCard(
             .padding(horizontal = 8.dp, vertical = 4.dp),
         ) {
           Text(
-            text = "ВПП (${station.runways.size})",
+            text = "${tr("ВПП", "RWY")} (${station.runways.size})",
             color = palette.textPrimary,
             fontSize = 11.sp,
             fontWeight = FontWeight.SemiBold,
@@ -197,11 +200,11 @@ fun DispatcherBriefingCard(
       briefing.recommendedRunway?.let { rec ->
         val crossDisp = UnitConverter.convertWindFromKnots(abs(rec.crosswindKt), windUnit)
         val headDisp = UnitConverter.convertWindFromKnots(rec.headwindKt, windUnit)
-        val headTag = if (headDisp >= 0) "встр." else "поп."
+        val headTag = if (headDisp >= 0) tr("встр.", "HW") else tr("поп.", "TW")
         Text(
           text = String.format(
             Locale.US,
-            "Реком. ВПП %s (%03d°): %s %.1f · бок. %.1f %s",
+            tr("Реком. ВПП %s (%03d°): %s %.1f · бок. %.1f %s", "Rec. RWY %s (%03d°): %s %.1f · XW %.1f %s"),
             rec.designator,
             rec.headingDeg,
             headTag,
@@ -228,7 +231,7 @@ fun DispatcherBriefingCard(
       briefing.gustSpreadKt?.takeIf { it > 0 }?.let { gustSpread ->
         val gDisp = UnitConverter.formatWindSpeedValue(gustSpread, windUnit)
         Text(
-          text = "Порывы: +$gDisp ${windUnit.label}",
+          text = "${tr("Порывы", "Gusts")}: +$gDisp ${windUnit.label}",
           color = if (gustSpread >= 10) palette.metarAmber else palette.textSecondary,
           fontSize = 11.5.sp,
           fontFamily = FontFamily.Monospace,
@@ -237,7 +240,7 @@ fun DispatcherBriefingCard(
 
       briefing.metarAgeMinutes?.let { age ->
         Text(
-          text = "Возраст METAR: ${age}м",
+          text = tr("Возраст METAR: ${age}м", "METAR age: ${age}m"),
           color = if (briefing.isMetarStale) palette.tailwindNegative else palette.textSecondary,
           fontSize = 11.5.sp,
           fontFamily = FontFamily.Monospace,
@@ -247,7 +250,7 @@ fun DispatcherBriefingCard(
 
     if (briefing.hazards.isNotEmpty()) {
       Text(
-        text = "Факторы: ${briefing.hazards.joinToString(" · ")}",
+        text = "${tr("Факторы", "Factors")}: ${briefing.hazards.joinToString(" · ")}",
         color = palette.tailwindNegative,
         fontSize = 11.sp,
         fontWeight = FontWeight.Medium,
@@ -302,6 +305,7 @@ fun RunwayManagerDialog(
   onDismiss: () -> Unit,
 ) {
   val palette = LocalMeteoPalette.current
+  val isEn = LocalAppLanguage.current == AppLanguage.EN
   var designatorInput by remember(station.icao) { mutableStateOf("") }
   var headingInput by remember(station.icao) { mutableStateOf("") }
   var errorText by remember { mutableStateOf<String?>(null) }
@@ -334,7 +338,7 @@ fun RunwayManagerDialog(
           tint = palette.metarAmber,
         )
         Text(
-          text = "ВПП аэродрома ${station.icao}",
+          text = tr("ВПП аэродрома ${station.icao}", "Airport Runways · ${station.icao}"),
           fontSize = 16.sp,
           fontWeight = FontWeight.Bold,
         )
@@ -349,7 +353,10 @@ fun RunwayManagerDialog(
           .verticalScroll(rememberScrollState()),
       ) {
         Text(
-          text = "Управление полосами и магнитными курсами для расчёта бокового и встречного ветра:",
+          text = tr(
+            "Управление полосами и магнитными курсами для расчёта бокового и встречного ветра:",
+            "Manage runways and magnetic headings for crosswind & headwind calculation:",
+          ),
           color = palette.textSecondary,
           fontSize = 11.5.sp,
         )
@@ -373,13 +380,13 @@ fun RunwayManagerDialog(
           ) {
             Column(modifier = Modifier.weight(1f)) {
               Text(
-                text = "ВПП ${pair.primaryDesignator} / ${pair.reciprocalDesignator}",
+                text = "${tr("ВПП", "RWY")} ${pair.primaryDesignator} / ${pair.reciprocalDesignator}",
                 color = palette.textPrimary,
                 fontSize = 13.sp,
                 fontWeight = FontWeight.Bold,
               )
               Text(
-                text = "МКпос: ${AirportRunwaysSerializer.formatMagneticHeading(pair.primaryHeadingDeg)} / ${AirportRunwaysSerializer.formatMagneticHeading(pair.reciprocalHeadingDeg)}",
+                text = "${tr("МКпос", "Mag HDG")}: ${AirportRunwaysSerializer.formatMagneticHeading(pair.primaryHeadingDeg)} / ${AirportRunwaysSerializer.formatMagneticHeading(pair.reciprocalHeadingDeg)}",
                 color = palette.textSecondary,
                 fontSize = 11.sp,
                 fontFamily = FontFamily.Monospace,
@@ -394,7 +401,7 @@ fun RunwayManagerDialog(
               ) {
                 Icon(
                   imageVector = Icons.Filled.Delete,
-                  contentDescription = "Удалить ВПП ${pair.primaryDesignator}",
+                  contentDescription = tr("Удалить ВПП ${pair.primaryDesignator}", "Remove RWY ${pair.primaryDesignator}"),
                   tint = palette.tailwindNegative,
                 )
               }
@@ -405,7 +412,7 @@ fun RunwayManagerDialog(
         HorizontalDivider(color = palette.border)
 
         Text(
-          text = "Добавить новую ВПП",
+          text = tr("Добавить новую ВПП", "Add New Runway"),
           color = palette.textPrimary,
           fontSize = 13.sp,
           fontWeight = FontWeight.SemiBold,
@@ -421,7 +428,7 @@ fun RunwayManagerDialog(
               designatorInput = it.uppercase(Locale.US).take(4)
               errorText = null
             },
-            label = { Text("Номер (09L)", fontSize = 11.sp) },
+            label = { Text(tr("Номер (09L)", "Designator (09L)"), fontSize = 11.sp) },
             singleLine = true,
             keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
             modifier = Modifier
@@ -434,7 +441,7 @@ fun RunwayManagerDialog(
               headingInput = it.filter(Char::isDigit).take(3)
               errorText = null
             },
-            label = { Text("Курс 1..360°", fontSize = 11.sp) },
+            label = { Text(tr("Курс 1..360°", "HDG 1..360°"), fontSize = 11.sp) },
             singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
             modifier = Modifier
@@ -445,7 +452,7 @@ fun RunwayManagerDialog(
 
         if (previewPair != null) {
           Text(
-            text = "Будет добавлена: ${previewPair.primaryDesignator} (${AirportRunwaysSerializer.formatMagneticHeading(previewPair.primaryHeadingDeg)}) / ${previewPair.reciprocalDesignator} (${AirportRunwaysSerializer.formatMagneticHeading(previewPair.reciprocalHeadingDeg)})",
+            text = "${tr("Будет добавлена", "Will be added")}: ${previewPair.primaryDesignator} (${AirportRunwaysSerializer.formatMagneticHeading(previewPair.primaryHeadingDeg)}) / ${previewPair.reciprocalDesignator} (${AirportRunwaysSerializer.formatMagneticHeading(previewPair.reciprocalHeadingDeg)})",
             color = palette.headwindPositive,
             fontSize = 11.sp,
             fontFamily = FontFamily.Monospace,
@@ -468,7 +475,11 @@ fun RunwayManagerDialog(
             onClick = {
               val hdg = headingInput.trim().toIntOrNull()
               if (hdg == null || hdg !in 1..360) {
-                errorText = "Введите магнитный курс от 1 до 360°"
+                errorText = if (isEn) {
+                  "Enter magnetic heading from 1 to 360°"
+                } else {
+                  "Введите магнитный курс от 1 до 360°"
+                }
               } else {
                 onAddRunwayPair(designatorInput, hdg)
                 designatorInput = ""
@@ -482,7 +493,7 @@ fun RunwayManagerDialog(
           ) {
             Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
             Spacer(modifier = Modifier.width(6.dp))
-            Text("Добавить")
+            Text(tr("Добавить", "Add"))
           }
 
           OutlinedButton(
@@ -493,7 +504,7 @@ fun RunwayManagerDialog(
           ) {
             Icon(Icons.Filled.RestartAlt, contentDescription = null, modifier = Modifier.size(16.dp))
             Spacer(modifier = Modifier.width(4.dp))
-            Text("Сброс")
+            Text(tr("Сброс", "Reset"))
           }
         }
       }
@@ -505,7 +516,7 @@ fun RunwayManagerDialog(
           .heightIn(min = 48.dp)
           .testTag("runway_manager_close_button"),
       ) {
-        Text("Закрыть", color = palette.metarAmber, fontWeight = FontWeight.Bold)
+        Text(tr("Закрыть", "Close"), color = palette.metarAmber, fontWeight = FontWeight.Bold)
       }
     },
   )
@@ -560,7 +571,7 @@ fun SigmetAlertsDialog(
           } else {
             Icon(
               imageVector = Icons.Filled.Refresh,
-              contentDescription = "Обновить SIGMET",
+              contentDescription = tr("Обновить SIGMET", "Refresh SIGMET"),
               tint = palette.metarAmber,
             )
           }
@@ -592,9 +603,15 @@ fun SigmetAlertsDialog(
             )
             Text(
               text = if (isLoading) {
-                "Загрузка активных SIGMET/AIRMET для района ${station.icao}…"
+                tr(
+                  "Загрузка активных SIGMET/AIRMET для района ${station.icao}…",
+                  "Loading active SIGMET/AIRMET advisories near ${station.icao}…",
+                )
               } else {
-                "Активных штормовых предупреждений SIGMET/AIRMET в радиусе 1400 км от ${station.icao} не обнаружено."
+                tr(
+                  "Активных штормовых предупреждений SIGMET/AIRMET в радиусе 1400 км от ${station.icao} не обнаружено.",
+                  "No active SIGMET/AIRMET advisories found within 1400 km of ${station.icao}.",
+                )
               },
               color = palette.textSecondary,
               fontSize = 12.sp,
@@ -625,7 +642,7 @@ fun SigmetAlertsDialog(
                 )
                 s.distanceKm?.let { d ->
                   Text(
-                    text = "~$d км",
+                    text = "~$d ${tr("км", "km")}",
                     color = palette.textSecondary,
                     fontSize = 11.sp,
                     fontFamily = FontFamily.Monospace,
@@ -633,12 +650,12 @@ fun SigmetAlertsDialog(
                 }
               }
               Text(
-                text = "FIR: ${s.firName.ifBlank { s.icaoId }} · Высоты: ${s.altitudeRangeLabel(pressureUnit)}",
+                text = "FIR: ${s.firName.ifBlank { s.icaoId }} · ${tr("Высоты", "Altitudes")}: ${s.altitudeRangeLabel(pressureUnit)}",
                 color = palette.textSecondary,
                 fontSize = 11.sp,
               )
               Text(
-                text = "Действует (UTC): ${s.validFromUtc} – ${s.validToUtc}",
+                text = "${tr("Действует (UTC)", "Valid (UTC)")}: ${s.validFromUtc} – ${s.validToUtc}",
                 color = palette.textSecondary,
                 fontSize = 11.sp,
                 fontFamily = FontFamily.Monospace,
@@ -662,7 +679,7 @@ fun SigmetAlertsDialog(
           .heightIn(min = 48.dp)
           .testTag("sigmet_close_button"),
       ) {
-        Text("Закрыть", color = palette.metarAmber, fontWeight = FontWeight.Bold)
+        Text(tr("Закрыть", "Close"), color = palette.metarAmber, fontWeight = FontWeight.Bold)
       }
     },
   )

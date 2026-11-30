@@ -51,11 +51,14 @@ import com.example.data.AirportCatalog
 import com.example.domain.AirportMapProjection
 import com.example.domain.FlightCategory
 import com.example.domain.UnitConverter
+import com.example.model.AppLanguage
 import com.example.model.AirportStation
 import com.example.model.DecodedWeather
 import com.example.model.PressureUnit
 import com.example.model.WindSpeedUnit
+import com.example.ui.theme.LocalAppLanguage
 import com.example.ui.theme.LocalMeteoPalette
+import com.example.ui.theme.tr
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -72,6 +75,7 @@ fun MyAirportsCoordinatePlot(
   modifier: Modifier = Modifier,
 ) {
   val palette = LocalMeteoPalette.current
+  val isEn = LocalAppLanguage.current == AppLanguage.EN
   val density = LocalDensity.current
 
   val knownStations = remember(myAirports) {
@@ -116,12 +120,12 @@ fun MyAirportsCoordinatePlot(
       ) {
         Icon(
           imageVector = Icons.Filled.MyLocation,
-          contentDescription = "Координатная карта Моих аэропортов",
+          contentDescription = tr("Координатная карта Моих аэропортов", "My Airports coordinate map"),
           tint = palette.metarAmber,
           modifier = Modifier.size(15.dp),
         )
         Text(
-          text = "Координатная карта «Моих аэропортов»",
+          text = tr("Координатная карта «Моих аэропортов»", "My Airports Coordinate Grid"),
           color = palette.textPrimary,
           fontSize = 12.sp,
           fontWeight = FontWeight.Bold,
@@ -129,7 +133,7 @@ fun MyAirportsCoordinatePlot(
       }
 
       Text(
-        text = "${knownStations.size} на сетке",
+        text = tr("${knownStations.size} на сетке", "${knownStations.size} plotted"),
         color = palette.metarAmber,
         fontSize = 10.5.sp,
         fontFamily = FontFamily.Monospace,
@@ -156,9 +160,15 @@ fun MyAirportsCoordinatePlot(
         )
         Text(
           text = if (myAirports.isEmpty()) {
-            "Добавьте аэропорты в «Мои аэропорты», чтобы увидеть их расположение по координатам."
+            tr(
+              "Добавьте аэропорты в «Мои аэропорты», чтобы увидеть их расположение по координатам.",
+              "Add airports to My Airports to plot their coordinates.",
+            )
           } else {
-            "Для добавленных кодов (${unknownIcaos.joinToString(", ")}) нет координат в локальном каталоге."
+            tr(
+              "Для добавленных кодов (${unknownIcaos.joinToString(", ")}) нет координат в локальном каталоге.",
+              "No coordinates found in local catalog for (${unknownIcaos.joinToString(", ")}).",
+            )
           },
           color = palette.textSecondary,
           fontSize = 11.5.sp,
@@ -407,7 +417,10 @@ fun MyAirportsCoordinatePlot(
         selectedStation.latitude,
         selectedStation.longitude,
       )
-      " · $km км (${String.format(Locale.US, "%03d°", brg)} от ${activeStation.icao})"
+      tr(
+        " · $km км (${String.format(Locale.US, "%03d°", brg)} от ${activeStation.icao})",
+        " · $km km (${String.format(Locale.US, "%03d°", brg)} from ${activeStation.icao})",
+      )
     } else {
       ""
     }
@@ -418,7 +431,7 @@ fun MyAirportsCoordinatePlot(
         selectedWeather.qnhInHg,
         pressureUnit,
       )
-      " · Ветер $spd ${windUnit.label}, QNH $qnh $qnhU"
+      tr(" · Ветер $spd ${windUnit.label}, QNH $qnh $qnhU", " · Wind $spd ${windUnit.label}, QNH $qnh $qnhU")
     } else {
       ""
     }
@@ -435,7 +448,7 @@ fun MyAirportsCoordinatePlot(
         .padding(horizontal = 8.dp, vertical = 5.dp),
     ) {
       Text(
-        text = "${selectedStation.icao} (${selectedStation.city}) · ${formatLatShort(selectedStation.latitude, decimals = 2)} ${formatLonShort(selectedStation.longitude, decimals = 2)}$distanceNote$wxSnippet",
+        text = "${selectedStation.icao} (${selectedStation.localizedCity(isEn)}) · ${formatLatShort(selectedStation.latitude, decimals = 2)} ${formatLonShort(selectedStation.longitude, decimals = 2)}$distanceNote$wxSnippet",
         color = palette.textPrimary,
         fontSize = 11.sp,
         fontFamily = FontFamily.Monospace,
@@ -445,7 +458,7 @@ fun MyAirportsCoordinatePlot(
       )
       if (unknownIcaos.isNotEmpty()) {
         Text(
-          text = "+${unknownIcaos.size} без коорд.",
+          text = tr("+${unknownIcaos.size} без коорд.", "+${unknownIcaos.size} no coords"),
           color = palette.textMuted,
           fontSize = 10.sp,
           modifier = Modifier.padding(start = 6.dp),

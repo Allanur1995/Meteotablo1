@@ -42,6 +42,7 @@ import com.example.model.WindSpeedUnit
 import com.example.ui.components.D3SavedAirportTrendsDashboard
 import com.example.ui.components.MyAirportsBar
 import com.example.ui.theme.LocalMeteoPalette
+import com.example.ui.theme.tr
 
 @Composable
 fun MyAirportsScreen(
@@ -106,19 +107,19 @@ fun MyAirportsScreen(
           ) {
             Icon(
               imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-              contentDescription = "Назад к табло",
+              contentDescription = tr("Назад к табло", "Back to board"),
               tint = palette.textPrimary,
             )
           }
           Column {
             Text(
-              text = "Мои аэропорты · ${favoriteIcaos.size}",
+              text = "${tr("Мои аэропорты", "My Airports")} · ${favoriteIcaos.size}",
               color = palette.textPrimary,
               fontSize = 15.sp,
               fontWeight = FontWeight.Bold,
             )
             Text(
-              text = "Активный аэродром: ${currentStation.icao} (${currentStation.city})",
+              text = "${tr("Активный аэродром", "Active airport")}: ${currentStation.icao} (${currentStation.city})",
               color = palette.textSecondary,
               fontSize = 11.5.sp,
             )
@@ -135,7 +136,7 @@ fun MyAirportsScreen(
             contentDescription = null,
             modifier = Modifier.size(16.dp),
           )
-          Text(" Карта", fontSize = 12.sp)
+          Text(tr(" Карта", " Map"), fontSize = 12.sp)
         }
       }
 
@@ -222,19 +223,22 @@ fun D3TrendsScreen(
           ) {
             Icon(
               imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-              contentDescription = "Назад к табло",
+              contentDescription = tr("Назад к табло", "Back to board"),
               tint = palette.textPrimary,
             )
           }
           Column {
             Text(
-              text = "D3.js · Давление и ветер (24ч)",
+              text = tr("D3.js · Давление и ветер (24ч)", "D3.js · Pressure & Wind (24h)"),
               color = palette.textPrimary,
               fontSize = 15.sp,
               fontWeight = FontWeight.Bold,
             )
             Text(
-              text = "График для сохранённых аэродромов (${windUnit.label} / ${pressureUnit.label})",
+              text = tr(
+                "График для сохранённых аэродромов (${windUnit.label} / ${pressureUnit.label})",
+                "Charts for saved airports (${windUnit.label} / ${pressureUnit.label})",
+              ),
               color = palette.textSecondary,
               fontSize = 11.5.sp,
             )
@@ -252,7 +256,7 @@ fun D3TrendsScreen(
               contentDescription = null,
               modifier = Modifier.size(16.dp),
             )
-            Text(" 24ч", fontSize = 12.sp)
+            Text(tr(" 24ч", " 24h"), fontSize = 12.sp)
           }
           OutlinedButton(
             onClick = onOpenExportDialog,
@@ -265,7 +269,7 @@ fun D3TrendsScreen(
               contentDescription = null,
               modifier = Modifier.size(16.dp),
             )
-            Text(" Экспорт", fontSize = 12.sp)
+            Text(tr(" Экспорт", " Export"), fontSize = 12.sp)
           }
         }
       }

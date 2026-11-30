@@ -222,19 +222,42 @@ class SharedPreferencesUnitPreferencesStorage(
     )
     val autoRefreshInterval = AutoRefreshInterval.fromMinutes(rawInterval).minutes
     val isNightMode = prefs.getBoolean(KEY_IS_NIGHT_MODE, false)
+    val preferredNightRaw = prefs.getString(KEY_PREFERRED_NIGHT_THEME, null)
+    val preferredNight = com.example.model.CockpitThemeMode.fromId(preferredNightRaw, fallbackNight = true)
+      .let { if (it.isNight) it else com.example.model.CockpitThemeMode.NIGHT_RED }
+    val rawTheme = prefs.getString(KEY_THEME_MODE, null)
+    val themeMode = if (rawTheme != null) {
+      com.example.model.CockpitThemeMode.fromId(rawTheme, fallbackNight = isNightMode)
+    } else if (isNightMode) {
+      preferredNight
+    } else {
+      com.example.model.CockpitThemeMode.DAY
+    }
+    val appLanguage = com.example.model.AppLanguage.fromCode(prefs.getString(KEY_APP_LANGUAGE, null))
     return UnitPreferences(
       windUnit = wind,
       pressureUnit = pressure,
       autoRefreshEnabled = autoRefreshEnabled,
       autoRefreshIntervalMinutes = autoRefreshInterval,
-      isNightMode = isNightMode,
+      isNightMode = themeMode.isNight,
       cloudAltitudeUnit = cloudAlt,
       visibilityUnit = vis,
+      themeMode = themeMode,
+      preferredNightTheme = preferredNight,
+      appLanguage = appLanguage,
     )
   }
 
   override fun savePreferences(preferences: UnitPreferences) {
     val validInterval = AutoRefreshInterval.fromMinutes(preferences.autoRefreshIntervalMinutes).minutes
+    val resolvedTheme = preferences.resolvedThemeMode()
+    val resolvedNightPref = if (resolvedTheme.isNight) {
+      resolvedTheme
+    } else if (preferences.preferredNightTheme.isNight) {
+      preferences.preferredNightTheme
+    } else {
+      com.example.model.CockpitThemeMode.NIGHT_RED
+    }
     prefs.edit()
       .putString(KEY_WIND_UNIT, preferences.windUnit.name)
       .putString(KEY_PRESSURE_UNIT, preferences.pressureUnit.name)
@@ -242,7 +265,10 @@ class SharedPreferencesUnitPreferencesStorage(
       .putString(KEY_VISIBILITY_UNIT, preferences.visibilityUnit.name)
       .putBoolean(KEY_AUTO_REFRESH_ENABLED, preferences.autoRefreshEnabled)
       .putInt(KEY_AUTO_REFRESH_INTERVAL_MINUTES, validInterval)
-      .putBoolean(KEY_IS_NIGHT_MODE, preferences.isNightMode)
+      .putBoolean(KEY_IS_NIGHT_MODE, resolvedTheme.isNight)
+      .putString(KEY_THEME_MODE, resolvedTheme.id)
+      .putString(KEY_PREFERRED_NIGHT_THEME, resolvedNightPref.id)
+      .putString(KEY_APP_LANGUAGE, preferences.appLanguage.code)
       .apply()
   }
 
@@ -255,6 +281,9 @@ class SharedPreferencesUnitPreferencesStorage(
     const val KEY_AUTO_REFRESH_ENABLED = "auto_refresh_enabled"
     const val KEY_AUTO_REFRESH_INTERVAL_MINUTES = "auto_refresh_interval_minutes"
     const val KEY_IS_NIGHT_MODE = "is_night_mode"
+    const val KEY_THEME_MODE = "cockpit_theme_mode"
+    const val KEY_PREFERRED_NIGHT_THEME = "preferred_night_theme_mode"
+    const val KEY_APP_LANGUAGE = "app_language_code"
   }
 }
 

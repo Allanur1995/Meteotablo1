@@ -152,16 +152,21 @@ fun rememberRadarTileSnapshot(
   host: String,
   frame: com.example.data.RadarFrame?,
   owmApiKey: String = "",
+  owmLayerOverride: String? = null,
 ): Int {
   var revision by remember { mutableIntStateOf(0) }
-  val requests = remember(tiles, host, frame, owmApiKey) {
+  val requests = remember(tiles, host, frame, owmApiKey, owmLayerOverride) {
     val f = frame ?: return@remember emptyList()
     tiles
-      .map { tile -> f.resolveTileRequest(host, tile.z, tile.x, tile.y, owmApiKey) }
+      .map { tile -> f.resolveTileRequest(host, tile.z, tile.x, tile.y, owmApiKey, owmLayerOverride) }
       .distinctBy { it.cacheKey }
   }
-  val signature = remember(requests, frame) {
-    if (frame == null) "none" else "${frame.sourceMode.id}:${frame.timestampEpochSec}:${requests.joinToString(",") { it.cacheKey }}"
+  val signature = remember(requests, frame, owmLayerOverride) {
+    if (frame == null) {
+      "none"
+    } else {
+      "${frame.sourceMode.id}:${frame.layerKind}:${owmLayerOverride ?: frame.owmLayer}:${frame.timestampEpochSec}:${requests.joinToString(",") { it.cacheKey }}"
+    }
   }
 
   LaunchedEffect(signature) {

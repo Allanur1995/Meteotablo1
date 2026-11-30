@@ -76,6 +76,30 @@ val NightMeteoPalette =
     statusBarBg = Color(0xFF0B0405),
   )
 
+val DarkBlueNightMeteoPalette =
+  MeteoPalette(
+    outerFrame = Color(0xFF030508),
+    bezelSurface = Color(0xFF090F18),
+    panelSurface = Color(0xFF111A27),
+    fieldBackground = Color(0xFF162233),
+    secondaryFieldBackground = Color(0xFF0D1521),
+    buttonBackground = Color(0xFF192537),
+    buttonActiveBackground = Color(0xFF1E3A5F),
+    border = Color(0xFF2B3C52),
+    borderStrong = Color(0xFF4B6584),
+    textPrimary = Color(0xFFEBF2FA),
+    textSecondary = Color(0xFFA9B9CC),
+    textMuted = Color(0xFF7B8FA6),
+    metarAmber = Color(0xFFFF981A),
+    windArrow = Color(0xFFFF8C1A),
+    headwindPositive = Color(0xFF34D399),
+    tailwindNegative = Color(0xFFF87171),
+    runwayFill = Color(0xFF1A2536),
+    runwayStroke = Color(0xFF94A3B8),
+    compassStroke = Color(0xFF64748B),
+    statusBarBg = Color(0xFF0C131E),
+  )
+
 val LocalMeteoPalette = staticCompositionLocalOf { DayMeteoPalette }
 
 object SplashColors {

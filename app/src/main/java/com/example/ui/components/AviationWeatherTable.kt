@@ -63,6 +63,7 @@ import com.example.domain.FlightCategory
 import com.example.domain.TafParser
 import com.example.domain.UnitConverter
 import com.example.model.AirportStation
+import com.example.model.AppLanguage
 import com.example.model.CloudAltitudeUnit
 import com.example.model.DecodedTaf
 import com.example.model.DecodedWeather
@@ -75,14 +76,18 @@ import com.example.model.WeatherAlertConfig
 import com.example.model.WindSpeedUnit
 import com.example.model.WindTrendDirection
 import com.example.model.WindTrendSummary
+import com.example.ui.theme.LocalAppLanguage
 import com.example.ui.theme.LocalMeteoPalette
+import com.example.ui.theme.tr
 import java.util.Locale
 import kotlin.math.roundToInt
 
-enum class AviationTableTab(val shortLabel: String) {
-  ALL("Все (METAR + TAF)"),
-  METAR("METAR"),
-  TAF("TAF"),
+enum class AviationTableTab(val shortLabel: String, val shortLabelEn: String) {
+  ALL("Все (METAR + TAF)", "All (METAR + TAF)"),
+  METAR("METAR", "METAR"),
+  TAF("TAF", "TAF");
+
+  fun localizedLabel(isEnglish: Boolean): String = if (isEnglish) shortLabelEn else shortLabel
 }
 
 private enum class RowSeverity {
@@ -125,13 +130,14 @@ fun AviationWeatherTable(
   onOpenThresholdConfig: (() -> Unit)? = null,
 ) {
   val palette = LocalMeteoPalette.current
+  val isEn = LocalAppLanguage.current == AppLanguage.EN
   var activeTab by remember(initialTab) { mutableStateOf(initialTab) }
 
   val flightCategory = remember(weather) {
     AirportMapProjection.evaluateFlightCategory(weather)
   }
-  val metarRows = remember(station, weather, windUnit, pressureUnit, cloudAltitudeUnit, visibilityUnit, alertConfig) {
-    buildAviationMetarRows(station, weather, windUnit, pressureUnit, cloudAltitudeUnit, visibilityUnit, alertConfig)
+  val metarRows = remember(station, weather, windUnit, pressureUnit, cloudAltitudeUnit, visibilityUnit, alertConfig, isEn) {
+    buildAviationMetarRows(station, weather, windUnit, pressureUnit, cloudAltitudeUnit, visibilityUnit, alertConfig, isEn)
   }
   val decodedTaf = remember(weather.rawTaf, windUnit, alertConfig, pressureUnit, cloudAltitudeUnit, visibilityUnit) {
     TafParser.parse(weather.rawTaf, windUnit, alertConfig, pressureUnit, cloudAltitudeUnit, visibilityUnit)
@@ -194,12 +200,12 @@ fun AviationWeatherTable(
           ) {
             Icon(
               imageVector = Icons.Filled.Timeline,
-              contentDescription = "Тренд ветра",
+              contentDescription = tr("Тренд ветра", "Wind trend"),
               tint = trendColor,
               modifier = Modifier.size(14.dp),
             )
             Text(
-              text = "${windTrend.direction.arrow} ${windTrend.direction.label}",
+              text = "${windTrend.direction.arrow} ${windTrend.direction.localizedLabel(isEn)}",
               color = trendColor,
               fontSize = 11.sp,
               fontWeight = FontWeight.SemiBold,
@@ -223,14 +229,14 @@ fun AviationWeatherTable(
         }
         if (onToggleCloudAltitudeUnit != null) {
           UnitPillButton(
-            text = "Обл: ${cloudAltitudeUnit.label}",
+            text = "${tr("Обл", "Cld")}: ${cloudAltitudeUnit.label}",
             onClick = onToggleCloudAltitudeUnit,
             testTag = "aviation_table_cloud_unit",
           )
         }
         if (onToggleVisibilityUnit != null) {
           UnitPillButton(
-            text = "Вид: ${if (visibilityUnit == VisibilityUnit.METERS) "м" else "SM"}",
+            text = "${tr("Вид", "Vis")}: ${if (visibilityUnit == VisibilityUnit.METERS) tr("м", "m") else "SM"}",
             onClick = onToggleVisibilityUnit,
             testTag = "aviation_table_visibility_unit",
           )
@@ -250,12 +256,12 @@ fun AviationWeatherTable(
           ) {
             Icon(
               imageVector = Icons.Filled.Tune,
-              contentDescription = "Настроить пороги тревоги",
+              contentDescription = tr("Настроить пороги тревоги", "Configure alert thresholds"),
               tint = palette.metarAmber,
               modifier = Modifier.size(14.dp),
             )
             Text(
-              text = "Пороги",
+              text = tr("Пороги", "Thresholds"),
               color = palette.textPrimary,
               fontSize = 11.5.sp,
               fontWeight = FontWeight.Bold,
@@ -309,7 +315,7 @@ fun AviationWeatherTable(
               .padding(horizontal = 8.dp, vertical = 10.dp),
           ) {
             Text(
-              text = tab.shortLabel,
+              text = tab.localizedLabel(isEn),
               color = if (selected) palette.textPrimary else palette.textSecondary,
               fontSize = 11.5.sp,
               fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
@@ -331,8 +337,8 @@ fun AviationWeatherTable(
     if (alertConfig.tableAlertsEnabled && (metarAlertLabels.isNotEmpty() || tafWindAlertCount > 0 || tafVisAlertCount > 0)) {
       val summaryParts = buildList {
         addAll(metarAlertLabels)
-        if (tafWindAlertCount > 0) add("TAF ветер ($tafWindAlertCount)")
-        if (tafVisAlertCount > 0) add("TAF видимость ($tafVisAlertCount)")
+        if (tafWindAlertCount > 0) add(tr("TAF ветер ($tafWindAlertCount)", "TAF wind ($tafWindAlertCount)"))
+        if (tafVisAlertCount > 0) add(tr("TAF видимость ($tafVisAlertCount)", "TAF visibility ($tafVisAlertCount)"))
       }.joinToString(" · ")
       Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -347,12 +353,12 @@ fun AviationWeatherTable(
       ) {
         Icon(
           imageVector = Icons.Filled.WarningAmber,
-          contentDescription = "Превышение порогов погоды",
+          contentDescription = tr("Превышение порогов погоды", "Weather thresholds exceeded"),
           tint = palette.tailwindNegative,
           modifier = Modifier.size(16.dp),
         )
         Text(
-          text = "ТРЕВОГА ПО ПОРОГАМ: $summaryParts",
+          text = tr("ТРЕВОГА ПО ПОРОГАМ: $summaryParts", "THRESHOLD ALERT: $summaryParts"),
           color = palette.tailwindNegative,
           fontSize = 11.5.sp,
           fontWeight = FontWeight.ExtraBold,
@@ -415,7 +421,7 @@ private fun MetarStructuredSection(
       ) {
         Icon(
           imageVector = Icons.Filled.FlightTakeoff,
-          contentDescription = "Расшифровка METAR",
+          contentDescription = tr("Расшифровка METAR", "Decoded METAR"),
           tint = palette.metarAmber,
           modifier = Modifier.size(16.dp),
         )
@@ -428,7 +434,7 @@ private fun MetarStructuredSection(
         )
       }
       Text(
-        text = flightCategory.code,
+        text = flightCategory.localizedCode(LocalAppLanguage.current == AppLanguage.EN),
         color = tableFlightCategoryColor(flightCategory),
         fontSize = 11.sp,
         fontFamily = FontFamily.Monospace,
@@ -447,7 +453,7 @@ private fun MetarStructuredSection(
         .padding(horizontal = 12.dp, vertical = 7.dp),
     ) {
       Text(
-        text = "ПАРАМЕТР",
+        text = tr("ПАРАМЕТР", "PARAMETER"),
         color = palette.textSecondary,
         fontSize = 10.5.sp,
         fontWeight = FontWeight.Bold,
@@ -455,7 +461,7 @@ private fun MetarStructuredSection(
         modifier = Modifier.weight(1.05f),
       )
       Text(
-        text = "ЗНАЧЕНИЕ / РАСШИФРОВКА",
+        text = tr("ЗНАЧЕНИЕ / РАСШИФРОВКА", "VALUE / DECODED"),
         color = palette.textSecondary,
         fontSize = 10.5.sp,
         fontWeight = FontWeight.Bold,
@@ -463,7 +469,7 @@ private fun MetarStructuredSection(
         modifier = Modifier.weight(1.55f),
       )
       Text(
-        text = "КОД",
+        text = tr("КОД", "CODE"),
         color = palette.textSecondary,
         fontSize = 10.5.sp,
         fontWeight = FontWeight.Bold,
@@ -658,14 +664,17 @@ private fun TafStructuredSection(
     ) {
       Column(modifier = Modifier.weight(1f)) {
         Text(
-          text = "TAF · ${decodedTaf.stationIcao} · ПРОГНОЗ ПО ПЕРИОДАМ",
+          text = tr("TAF · ${decodedTaf.stationIcao} · ПРОГНОЗ ПО ПЕРИОДАМ", "TAF · ${decodedTaf.stationIcao} · PERIOD FORECAST"),
           color = palette.textPrimary,
           fontSize = 12.sp,
           fontWeight = FontWeight.ExtraBold,
           letterSpacing = 0.4.sp,
         )
         Text(
-          text = "Выпущен: ${decodedTaf.issuedUtc} · Действует: ${decodedTaf.validityWindow} (${windUnit.label}, облачность в ${if (pressureUnit == PressureUnit.HPA) "м" else "ft"})",
+          text = tr(
+            "Выпущен: ${decodedTaf.issuedUtc} · Действует: ${decodedTaf.validityWindow} (${windUnit.label}, облачность в ${if (pressureUnit == PressureUnit.HPA) "м" else "ft"})",
+            "Issued: ${decodedTaf.issuedUtc} · Valid: ${decodedTaf.validityWindow} (${windUnit.label}, clouds in ${if (pressureUnit == PressureUnit.HPA) "m" else "ft"})",
+          ),
           color = palette.textSecondary,
           fontSize = 10.5.sp,
         )
@@ -689,12 +698,12 @@ private fun TafStructuredSection(
         ) {
           Icon(
             imageVector = Icons.Filled.ContentCopy,
-            contentDescription = "Копировать TAF",
+            contentDescription = tr("Копировать TAF", "Copy TAF"),
             tint = palette.textSecondary,
             modifier = Modifier.size(13.dp),
           )
           Text(
-            text = if (copiedTaf) "Скопировано" else "Копировать",
+            text = if (copiedTaf) tr("Скопировано", "Copied") else tr("Копировать", "Copy"),
             color = if (copiedTaf) palette.headwindPositive else palette.textPrimary,
             fontSize = 11.sp,
             fontWeight = FontWeight.Medium,
@@ -728,16 +737,22 @@ private fun TafStructuredSection(
       decodedTaf.isCancelled -> {
         TafEmptyOrStatusCard(
           icon = Icons.Filled.WarningAmber,
-          title = "Прогноз TAF отменён (CNL)",
-          subtitle = "Бюллетень содержит отметку отмены прогноза для ${decodedTaf.stationIcao}.",
+          title = tr("Прогноз TAF отменён (CNL)", "TAF Forecast Cancelled (CNL)"),
+          subtitle = tr(
+            "Бюллетень содержит отметку отмены прогноза для ${decodedTaf.stationIcao}.",
+            "Bulletin indicates forecast cancellation for ${decodedTaf.stationIcao}.",
+          ),
           accentColor = palette.tailwindNegative,
         )
       }
       decodedTaf.isNil || decodedTaf.periods.isEmpty() -> {
         TafEmptyOrStatusCard(
           icon = Icons.Filled.CloudQueue,
-          title = "Данные TAF недоступны",
-          subtitle = "Ожидается обновление прогноза аэродрома или сводка содержит NIL.",
+          title = tr("Данные TAF недоступны", "TAF Data Unavailable"),
+          subtitle = tr(
+            "Ожидается обновление прогноза аэродрома или сводка содержит NIL.",
+            "Awaiting aerodrome forecast update or bulletin contains NIL.",
+          ),
           accentColor = palette.textMuted,
         )
       }
@@ -751,7 +766,7 @@ private fun TafStructuredSection(
             .padding(horizontal = 12.dp, vertical = 7.dp),
         ) {
           Text(
-            text = "ГРУППА / ПЕРИОД (UTC)",
+            text = tr("ГРУППА / ПЕРИОД (UTC)", "GROUP / PERIOD (UTC)"),
             color = palette.textSecondary,
             fontSize = 10.5.sp,
             fontWeight = FontWeight.Bold,
@@ -759,7 +774,7 @@ private fun TafStructuredSection(
             modifier = Modifier.weight(1f),
           )
           Text(
-            text = "УСЛОВИЯ ПРОГНОЗА",
+            text = tr("УСЛОВИЯ ПРОГНОЗА", "FORECAST CONDITIONS"),
             color = palette.textSecondary,
             fontSize = 10.5.sp,
             fontWeight = FontWeight.Bold,
@@ -862,7 +877,7 @@ private fun TafForecastPeriodRow(
 
         if (period.isHazardous) {
           Text(
-            text = "СМУ",
+            text = tr("СМУ", "IMC"),
             color = palette.tailwindNegative,
             fontSize = 10.sp,
             fontWeight = FontWeight.ExtraBold,
@@ -882,7 +897,7 @@ private fun TafForecastPeriodRow(
         null
       }
       val visAlertBadge = if (period.isVisibilityAlert) {
-        "⚠ ≤ ${alertConfig.tableVisibilityAlertMeters} м"
+        "⚠ ≤ ${alertConfig.tableVisibilityAlertMeters} ${tr("м", "m")}"
       } else {
         null
       }
@@ -892,7 +907,7 @@ private fun TafForecastPeriodRow(
           modifier = Modifier.fillMaxWidth(),
         ) {
           TafCell(
-            label = "Ветер",
+            label = tr("Ветер", "Wind"),
             value = period.windSummary,
             isAlert = period.isWindAlert,
             alertBadgeText = windAlertBadge,
@@ -900,15 +915,15 @@ private fun TafForecastPeriodRow(
             modifier = Modifier.weight(1f),
           )
           TafCell(
-            label = "Видимость",
+            label = tr("Видимость", "Visibility"),
             value = period.visibilitySummary,
             isAlert = period.isVisibilityAlert,
             alertBadgeText = visAlertBadge,
             alertBadgeTestTag = "taf_vis_alert_badge_$index",
             modifier = Modifier.weight(1f),
           )
-          TafCell("Облачность", period.cloudsSummary, modifier = Modifier.weight(1f))
-          TafCell("Явления", period.phenomenaSummary, modifier = Modifier.weight(1f))
+          TafCell(tr("Облачность", "Clouds"), period.cloudsSummary, modifier = Modifier.weight(1f))
+          TafCell(tr("Явления", "Weather"), period.phenomenaSummary, modifier = Modifier.weight(1f))
         }
       } else {
         Column(
@@ -920,7 +935,7 @@ private fun TafForecastPeriodRow(
             modifier = Modifier.fillMaxWidth(),
           ) {
             TafCell(
-              label = "Ветер",
+              label = tr("Ветер", "Wind"),
               value = period.windSummary,
               isAlert = period.isWindAlert,
               alertBadgeText = windAlertBadge,
@@ -928,7 +943,7 @@ private fun TafForecastPeriodRow(
               modifier = Modifier.weight(1f),
             )
             TafCell(
-              label = "Видимость",
+              label = tr("Видимость", "Visibility"),
               value = period.visibilitySummary,
               isAlert = period.isVisibilityAlert,
               alertBadgeText = visAlertBadge,
@@ -940,8 +955,8 @@ private fun TafForecastPeriodRow(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             modifier = Modifier.fillMaxWidth(),
           ) {
-            TafCell("Облачность", period.cloudsSummary, modifier = Modifier.weight(1f))
-            TafCell("Явления", period.phenomenaSummary, modifier = Modifier.weight(1f))
+            TafCell(tr("Облачность", "Clouds"), period.cloudsSummary, modifier = Modifier.weight(1f))
+            TafCell(tr("Явления", "Weather"), period.phenomenaSummary, modifier = Modifier.weight(1f))
           }
         }
       }
@@ -1060,7 +1075,7 @@ private fun FlightCategoryChip(category: FlightCategory) {
       .padding(horizontal = 10.dp, vertical = 6.dp),
   ) {
     Text(
-      text = category.code,
+      text = category.localizedCode(LocalAppLanguage.current == AppLanguage.EN),
       color = if (category == FlightCategory.UNKNOWN) palette.textSecondary else color,
       fontSize = 12.sp,
       fontFamily = FontFamily.Monospace,
@@ -1100,7 +1115,7 @@ fun UnitSystemTableToggle(
       .padding(horizontal = 6.dp, vertical = 5.dp),
   ) {
     Text(
-      text = "СИСТЕМА:",
+      text = tr("СИСТЕМА:", "SYSTEM:"),
       color = palette.textMuted,
       fontSize = 10.sp,
       fontWeight = FontWeight.Bold,
@@ -1128,7 +1143,7 @@ fun UnitSystemTableToggle(
         .padding(horizontal = 8.dp, vertical = 7.dp),
     ) {
       Text(
-        text = "Metric · гПа, м/с, °C",
+        text = tr("Metric · гПа, м/с, °C", "Metric · hPa, m/s, °C"),
         color = if (isMetric) palette.metarAmber else palette.textSecondary,
         fontSize = 11.sp,
         fontWeight = if (isMetric) FontWeight.ExtraBold else FontWeight.Medium,
@@ -1208,7 +1223,9 @@ private fun buildAviationMetarRows(
   cloudAltitudeUnit: CloudAltitudeUnit = CloudAltitudeUnit.METERS,
   visibilityUnit: VisibilityUnit = VisibilityUnit.METERS,
   alertConfig: WeatherAlertConfig = WeatherAlertConfig(),
+  isEnglish: Boolean = false,
 ): List<MetarTableRowModel> {
+  fun l(ru: String, en: String): String = if (isEnglish) en else ru
   val tokens = weather.rawMetar.split(" ").filter { it.isNotBlank() }
 
   val windToken = tokens.firstOrNull { Regex("^(\\d{3}|VRB)\\d{2,3}(G\\d{2,3})?(KT|MPS)$").matches(it) } ?: "---"
@@ -1225,8 +1242,8 @@ private fun buildAviationMetarRows(
   }
 
   val windDirText = when {
-    weather.wind.isCalm -> "Штиль"
-    weather.wind.isVariable -> "Переменный (VRB)"
+    weather.wind.isCalm -> l("Штиль", "Calm")
+    weather.wind.isVariable -> l("Переменный (VRB)", "Variable (VRB)")
     weather.wind.directionDeg != null -> String.format(Locale.US, "%03d°", weather.wind.directionDeg)
     else -> "--"
   }
@@ -1235,14 +1252,14 @@ private fun buildAviationMetarRows(
   val speedMps = weather.wind.speedMps.roundToInt()
   val speedKph = UnitConverter.formatWindSpeedValue(weather.wind.speedKt, WindSpeedUnit.KPH)
   val windSpeedPrimary = "$activeSpeed ${windUnit.label}"
-  val allWindConversions = "$speedKt kt · $speedMps м/с · $speedKph км/ч"
+  val allWindConversions = "$speedKt kt · $speedMps ${l("м/с", "m/s")} · $speedKph ${l("км/ч", "km/h")}"
 
   val gustPart = weather.wind.gustKt?.let { gKt ->
     val gVal = UnitConverter.formatWindSpeedValue(gKt, windUnit)
-    " · порывы $gVal ${windUnit.label}"
+    " · ${l("порывы", "gusts")} $gVal ${windUnit.label}"
   }.orEmpty()
   val varPart = if (weather.wind.variableFromDeg != null && weather.wind.variableToDeg != null) {
-    " · сектор ${weather.wind.variableFromDeg}°–${weather.wind.variableToDeg}°"
+    " · ${l("сектор", "var")} ${weather.wind.variableFromDeg}°–${weather.wind.variableToDeg}°"
   } else {
     ""
   }
@@ -1264,27 +1281,29 @@ private fun buildAviationMetarRows(
   val isImperialVis = visibilityUnit == VisibilityUnit.STATUTE_MILES
   val isFeetClouds = cloudAltitudeUnit == CloudAltitudeUnit.FEET
   val isImperialTemp = pressureUnit == PressureUnit.INHG
+  val mUnit = l("м", "m")
+  val kmUnit = l("км", "km")
   val visPrimary = when {
-    weather.isCavok -> if (isImperialVis) "≥ 10 SM (CAVOK)" else "≥ 10 км (CAVOK)"
-    weather.visibilityMeters != null && weather.visibilityMeters >= 9999 -> if (isImperialVis) "≥ 6 SM (9999 м)" else "≥ 10 км (9999 м)"
+    weather.isCavok -> if (isImperialVis) "≥ 10 SM (CAVOK)" else "≥ 10 $kmUnit (CAVOK)"
+    weather.visibilityMeters != null && weather.visibilityMeters >= 9999 -> if (isImperialVis) "≥ 6 SM (9999 $mUnit)" else "≥ 10 $kmUnit (9999 $mUnit)"
     weather.visibilityMeters != null -> {
       if (isImperialVis) {
         val miles = weather.visibilityMeters / 1609.34
-        String.format(Locale.US, "%.1f SM (%d м)", miles, weather.visibilityMeters)
+        String.format(Locale.US, "%.1f SM (%d $mUnit)", miles, weather.visibilityMeters)
       } else {
-        "${weather.visibilityMeters} м"
+        "${weather.visibilityMeters} $mUnit"
       }
     }
-    else -> "Нет данных"
+    else -> l("Нет данных", "No data")
   }
   val rvrDetail = buildString {
-    append("Явления: ${weather.weatherPhenomena}")
+    append("${l("Явления", "Weather")}: ${weather.weatherPhenomena}")
     if (weather.rvrPrimaryMeters != null) {
       if (isImperialVis) {
         val rvrFt = (weather.rvrPrimaryMeters * 3.28084).roundToInt()
-        append(" · RVR $rvrFt ft (${weather.rvrPrimaryMeters} м)")
+        append(" · RVR $rvrFt ft (${weather.rvrPrimaryMeters} $mUnit)")
       } else {
-        append(" · RVR ${weather.rvrPrimaryMeters} м")
+        append(" · RVR ${weather.rvrPrimaryMeters} $mUnit")
       }
     }
   }
@@ -1298,7 +1317,7 @@ private fun buildAviationMetarRows(
     else -> RowSeverity.NORMAL
   }
   val visAlertBadge = if (visThresholdExceeded) {
-    "⚠ ≤ ${alertConfig.tableVisibilityAlertMeters} м"
+    "⚠ ≤ ${alertConfig.tableVisibilityAlertMeters} $mUnit"
   } else {
     null
   }
@@ -1320,22 +1339,22 @@ private fun buildAviationMetarRows(
     )
     if (weather.qfeHpa != null && weather.qfeMmHg != null) {
       val (qfeVal, qfeUnit) = UnitConverter.formatPressurePrimary(weather.qfeHpa, weather.qfeInHg, pressureUnit)
-      append("\nQFE (${UnitConverter.formatElevation(station.elevationMeters, cloudAltitudeUnit)}): $qfeVal $qfeUnit / ${weather.qfeMmHg} мм")
+      append("\nQFE (${UnitConverter.formatElevation(station.elevationMeters, cloudAltitudeUnit)}): $qfeVal $qfeUnit / ${weather.qfeMmHg} ${l("мм", "mmHg")}")
     }
   }
 
   val ceilingPrimary = if (isFeetClouds) {
-    weather.ceilingFeet?.let { "ВНГО $it ft" }
+    weather.ceilingFeet?.let { "${l("ВНГО", "Ceiling")} $it ft" }
   } else {
-    weather.ceilingMeters?.let { "ВНГО $it м" }
-      ?: weather.ceilingFeet?.let { "ВНГО ${UnitConverter.feetToMeters(it)} м" }
-  } ?: if (weather.isCavok) "CAVOK" else "Без значимой облачности"
+    weather.ceilingMeters?.let { "${l("ВНГО", "Ceiling")} $it $mUnit" }
+      ?: weather.ceilingFeet?.let { "${l("ВНГО", "Ceiling")} ${UnitConverter.feetToMeters(it)} $mUnit" }
+  } ?: if (weather.isCavok) "CAVOK" else l("Без значимой облачности", "No significant clouds")
   val cloudsDetail = if (weather.clouds.isNotEmpty()) {
     weather.clouds.joinToString(", ") {
-      if (isFeetClouds) "${it.cover} ${it.baseFeet} ft" else "${it.cover} ${it.baseMeters} м"
+      if (isFeetClouds) "${it.cover} ${it.baseFeet} ft" else "${it.cover} ${it.baseMeters} $mUnit"
     }
   } else {
-    "Слои облачности не зафиксированы"
+    l("Слои облачности не зафиксированы", "No cloud layers reported")
   }
   val cloudSeverity = when {
     weather.ceilingFeet != null && weather.ceilingFeet <= 500 -> RowSeverity.ALERT
@@ -1363,7 +1382,7 @@ private fun buildAviationMetarRows(
     if (isImperialTemp && weather.temperatureC != null && weather.dewPointC != null) {
       append("${weather.temperatureC} °C / ${weather.dewPointC} °C · ")
     }
-    spread?.let { append("Дефицит точки росы: $it °C") }
+    spread?.let { append("${l("Дефицит точки росы", "Dewpoint spread")}: $it °C") }
   }
   val tempSeverity = if (spread != null && spread <= 2) RowSeverity.CAUTION else RowSeverity.NORMAL
 
@@ -1376,8 +1395,8 @@ private fun buildAviationMetarRows(
   return listOf(
     MetarTableRowModel(
       icon = Icons.Filled.Air,
-      label = "Ветер",
-      subLabel = "Wind",
+      label = l("Ветер", "Wind"),
+      subLabel = l("Wind", "Surface Wind"),
       primaryValue = "$windDirText, $windSpeedPrimary",
       secondaryDetails = "$allWindConversions$gustPart$varPart",
       rawToken = windToken,
@@ -1388,7 +1407,7 @@ private fun buildAviationMetarRows(
     ),
     MetarTableRowModel(
       icon = Icons.Filled.Visibility,
-      label = "Видимость",
+      label = l("Видимость", "Visibility"),
       subLabel = "Visibility (MOR)",
       primaryValue = visPrimary,
       secondaryDetails = rvrDetail,
@@ -1400,7 +1419,7 @@ private fun buildAviationMetarRows(
     ),
     MetarTableRowModel(
       icon = Icons.Filled.Compress,
-      label = "Давление QNH",
+      label = l("Давление QNH", "Pressure QNH"),
       subLabel = "Altimeter / QNH",
       primaryValue = qnhPrimary,
       secondaryDetails = qnhSecondary,
@@ -1410,8 +1429,8 @@ private fun buildAviationMetarRows(
     ),
     MetarTableRowModel(
       icon = Icons.Filled.Cloud,
-      label = "Облачность",
-      subLabel = "Clouds / ВНГО",
+      label = l("Облачность", "Clouds"),
+      subLabel = l("Clouds / ВНГО", "Clouds / Ceiling"),
       primaryValue = ceilingPrimary,
       secondaryDetails = cloudsDetail,
       rawToken = cloudTokens,
@@ -1420,7 +1439,7 @@ private fun buildAviationMetarRows(
     ),
     MetarTableRowModel(
       icon = Icons.Filled.Thermostat,
-      label = "Температура / DP",
+      label = l("Температура / DP", "Temp / Dew Point"),
       subLabel = "Temp / Dew Point",
       primaryValue = tempPrimary,
       secondaryDetails = spreadDetail,
@@ -1430,20 +1449,20 @@ private fun buildAviationMetarRows(
     ),
     MetarTableRowModel(
       icon = Icons.Filled.WaterDrop,
-      label = "Состояние ВПП",
-      subLabel = "Runway / КСц",
-      primaryValue = weather.frictionCoeff?.let { String.format(Locale.US, "КСц %.2f", it) } ?: "Нет данных",
-      secondaryDetails = "Особые условия: ${weather.specialConditions}",
+      label = l("Состояние ВПП", "Runway State"),
+      subLabel = l("Runway / КСц", "Runway / Braking"),
+      primaryValue = weather.frictionCoeff?.let { String.format(Locale.US, "${l("КСц", "BA")} %.2f", it) } ?: l("Нет данных", "No data"),
+      secondaryDetails = "${l("Особые условия", "Remarks")}: ${weather.specialConditions}",
       rawToken = rwyStateToken,
       severity = runwaySeverity,
       testTag = "metar_row_runway",
     ),
     MetarTableRowModel(
       icon = Icons.Filled.Schedule,
-      label = "Время наблюдения",
+      label = l("Время наблюдения", "Observation Time"),
       subLabel = "Observation Time",
       primaryValue = "${weather.observationTimeUtc} (${weather.localObsTime} ${station.timezoneLabel})",
-      secondaryDetails = "Восход ${weather.sunriseLocal} · Заход ${weather.sunsetLocal}",
+      secondaryDetails = "${l("Восход", "Sunrise")} ${weather.sunriseLocal} · ${l("Заход", "Sunset")} ${weather.sunsetLocal}",
       rawToken = obsToken,
       severity = RowSeverity.NORMAL,
       testTag = "metar_row_time",

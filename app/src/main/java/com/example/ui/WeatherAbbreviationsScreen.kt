@@ -52,7 +52,10 @@ import androidx.compose.ui.unit.sp
 import com.example.domain.AviationWeatherGlossary
 import com.example.domain.GlossaryCategory
 import com.example.domain.WeatherAbbreviationEntry
+import com.example.model.AppLanguage
+import com.example.ui.theme.LocalAppLanguage
 import com.example.ui.theme.LocalMeteoPalette
+import com.example.ui.theme.tr
 
 @Composable
 fun WeatherAbbreviationsScreen(
@@ -118,7 +121,7 @@ fun WeatherAbbreviationsScreen(
           ) {
             Icon(
               imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-              contentDescription = "Назад",
+              contentDescription = tr("Назад", "Back"),
               tint = palette.textPrimary,
             )
           }
@@ -133,13 +136,16 @@ fun WeatherAbbreviationsScreen(
           Spacer(modifier = Modifier.size(6.dp))
           Column {
             Text(
-              text = "Справочник сокращений METAR / TAF",
+              text = tr("Справочник сокращений METAR / TAF", "METAR / TAF Abbreviations Glossary"),
               color = palette.textPrimary,
               fontSize = 15.5.sp,
               fontWeight = FontWeight.Bold,
             )
             Text(
-              text = "Явления погоды, облачность, видимость RVR и группы прогноза",
+              text = tr(
+                "Явления погоды, облачность, видимость RVR и группы прогноза",
+                "Weather phenomena, cloud cover, RVR visibility, and forecast groups",
+              ),
               color = palette.textSecondary,
               fontSize = 11.sp,
             )
@@ -180,7 +186,7 @@ fun WeatherAbbreviationsScreen(
           leadingIcon = {
             Icon(
               imageVector = Icons.Filled.Search,
-              contentDescription = "Поиск сокращения",
+              contentDescription = tr("Поиск сокращения", "Search abbreviation"),
               tint = palette.textSecondary,
             )
           },
@@ -194,7 +200,7 @@ fun WeatherAbbreviationsScreen(
               ) {
                 Icon(
                   imageVector = Icons.Filled.Clear,
-                  contentDescription = "Очистить поиск",
+                  contentDescription = tr("Очистить поиск", "Clear search"),
                   tint = palette.textSecondary,
                 )
               }
@@ -202,7 +208,10 @@ fun WeatherAbbreviationsScreen(
           },
           placeholder = {
             Text(
-              text = "Поиск: TS, FG, BKN, CAVOK, BECMG, гроза, туман…",
+              text = tr(
+                "Поиск: TS, FG, BKN, CAVOK, BECMG, гроза, туман…",
+                "Search: TS, FG, BKN, CAVOK, BECMG, storm, fog…",
+              ),
               fontSize = 12.5.sp,
             )
           },
@@ -217,6 +226,7 @@ fun WeatherAbbreviationsScreen(
             .fillMaxWidth()
             .horizontalScroll(rememberScrollState()),
         ) {
+          val isEn = LocalAppLanguage.current == AppLanguage.EN
           GlossaryCategory.entries.forEach { category ->
             val selected = category == selectedCategory
             Box(
@@ -235,7 +245,7 @@ fun WeatherAbbreviationsScreen(
                 .padding(horizontal = 12.dp, vertical = 8.dp),
             ) {
               Text(
-                text = category.title,
+                text = category.localizedTitle(isEn),
                 color = if (selected) palette.metarAmber else palette.textPrimary,
                 fontSize = 12.sp,
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
@@ -257,7 +267,7 @@ fun WeatherAbbreviationsScreen(
             .padding(24.dp),
         ) {
           Text(
-            text = "Ничего не найдено по запросу «$query»",
+            text = tr("Ничего не найдено по запросу «$query»", "Nothing found for «$query»"),
             color = palette.textSecondary,
             fontSize = 14.sp,
             fontWeight = FontWeight.Medium,
@@ -293,6 +303,7 @@ private fun AbbreviationEntryCard(
   index: Int,
 ) {
   val palette = LocalMeteoPalette.current
+  val isEn = LocalAppLanguage.current == AppLanguage.EN
   val borderColor = if (entry.isHazardous) palette.tailwindNegative.copy(alpha = 0.7f) else palette.border
 
   Column(
@@ -331,13 +342,13 @@ private fun AbbreviationEntryCard(
 
       Column(modifier = Modifier.weight(1f)) {
         Text(
-          text = entry.titleRu,
+          text = entry.localizedTitle(isEn),
           color = palette.textPrimary,
           fontSize = 13.5.sp,
           fontWeight = FontWeight.Bold,
         )
         Text(
-          text = entry.category.title,
+          text = entry.category.localizedTitle(isEn),
           color = palette.textMuted,
           fontSize = 10.5.sp,
         )
@@ -354,12 +365,12 @@ private fun AbbreviationEntryCard(
         ) {
           Icon(
             imageVector = Icons.Filled.WarningAmber,
-            contentDescription = "Опасное явление",
+            contentDescription = tr("Опасное явление", "Hazardous phenomenon"),
             tint = palette.tailwindNegative,
             modifier = Modifier.size(12.dp),
           )
           Text(
-            text = "ОПАСНО / СМУ",
+            text = tr("ОПАСНО / СМУ", "HAZARD / IMC"),
             color = palette.tailwindNegative,
             fontSize = 9.5.sp,
             fontWeight = FontWeight.ExtraBold,
@@ -369,7 +380,7 @@ private fun AbbreviationEntryCard(
     }
 
     Text(
-      text = entry.descriptionRu,
+      text = entry.localizedDescription(isEn),
       color = palette.textSecondary,
       fontSize = 12.5.sp,
       lineHeight = 17.sp,
@@ -386,7 +397,7 @@ private fun AbbreviationEntryCard(
           .padding(horizontal = 8.dp, vertical = 5.dp),
       ) {
         Text(
-          text = "Пример:",
+          text = tr("Пример:", "Example:"),
           color = palette.textMuted,
           fontSize = 10.5.sp,
           fontWeight = FontWeight.SemiBold,
