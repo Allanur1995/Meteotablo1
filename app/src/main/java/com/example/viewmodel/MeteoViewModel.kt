@@ -60,6 +60,7 @@ import com.example.model.WindSpeedUnit
 import com.example.model.WindTrendSummary
 import com.example.location.LocationService
 import com.example.location.NoOpLocationService
+import com.example.network.NetworkProxyHelper
 import com.example.notifications.LocalWeatherNotifier
 import com.example.notifications.NoOpWeatherNotifier
 import kotlinx.coroutines.Job
@@ -185,6 +186,7 @@ class MeteoViewModel(
     val initialRecentSearches = RecentSearchSerializer.normalizeIcaos(recentSearchesStorage.loadRecentSearches())
     val initialPresets = presetStorage.loadPresets()
     val initialServerConfig = serverConfigStorage.loadConfig()
+    NetworkProxyHelper.updateActiveConfig(initialServerConfig)
     val initialAlertConfig = alertStorage.loadConfig()
     val initialAlerts = alertStorage.loadAlerts()
     val initialUnitPrefs = unitPreferencesStorage.loadPreferences()
@@ -769,6 +771,7 @@ class MeteoViewModel(
     val nextServerConfig = target.sourceMode?.let { mode ->
       val cfg = current.serverConfig.withMode(mode)
       serverConfigStorage.saveConfig(cfg)
+      NetworkProxyHelper.updateActiveConfig(cfg)
       cfg
     } ?: current.serverConfig
 
@@ -847,6 +850,7 @@ class MeteoViewModel(
   fun setDataSourceMode(mode: DataSourceMode, fetchNow: Boolean = true) {
     val updated = _uiState.value.serverConfig.withMode(mode)
     serverConfigStorage.saveConfig(updated)
+    NetworkProxyHelper.updateActiveConfig(updated)
     _uiState.update { state ->
       state.copy(
         serverConfig = updated,
@@ -862,8 +866,12 @@ class MeteoViewModel(
     val normalized = config.copy(
       url = ServerConfig.normalizeServerUrl(config.url),
       username = config.username.trim(),
+      proxyHost = config.proxyHost.trim(),
+      proxyPort = config.proxyPort.coerceIn(1, 65535),
+      proxyUsername = config.proxyUsername.trim(),
     )
     serverConfigStorage.saveConfig(normalized)
+    NetworkProxyHelper.updateActiveConfig(normalized)
     _uiState.update { state ->
       state.copy(
         serverConfig = normalized,

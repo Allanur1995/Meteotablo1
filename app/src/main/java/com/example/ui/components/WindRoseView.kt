@@ -241,6 +241,10 @@ fun WindRoseView(
     }
 
     // Canvas Wind Rose + Runway Axis + Orthogonal Wind Component Vectors
+    val canvasContentDesc = tr(
+      "Роза ветров относительно ВПП $runwayDesignator: $windSummaryText, $headwindText, $crosswindText",
+      "Wind rose relative to RWY $runwayDesignator: $windSummaryText, $headwindText, $crosswindText",
+    )
     Box(
       contentAlignment = Alignment.Center,
       modifier = Modifier.fillMaxWidth(),
@@ -258,10 +262,7 @@ fun WindRoseView(
           .background(palette.secondaryFieldBackground)
           .border(1.dp, palette.border, RoundedCornerShape(4.dp))
           .semantics {
-            contentDescription = tr(
-              "Роза ветров относительно ВПП $runwayDesignator: $windSummaryText, $headwindText, $crosswindText",
-              "Wind rose relative to RWY $runwayDesignator: $windSummaryText, $headwindText, $crosswindText",
-            )
+            contentDescription = canvasContentDesc
           }
           .then(if (onToggleUnit != null) Modifier.clickable(onClick = onToggleUnit) else Modifier),
       ) {

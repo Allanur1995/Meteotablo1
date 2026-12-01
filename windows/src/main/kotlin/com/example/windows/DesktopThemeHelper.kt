@@ -15,6 +15,7 @@ import javax.swing.DefaultListCellRenderer
 import javax.swing.JButton
 import javax.swing.JCheckBox
 import javax.swing.JComboBox
+import javax.swing.JComponent
 import javax.swing.JDialog
 import javax.swing.JLabel
 import javax.swing.JList
@@ -24,6 +25,7 @@ import javax.swing.JPopupMenu
 import javax.swing.JRadioButton
 import javax.swing.JScrollPane
 import javax.swing.JSlider
+import javax.swing.JSpinner
 import javax.swing.JSplitPane
 import javax.swing.JTabbedPane
 import javax.swing.JTable
@@ -39,7 +41,43 @@ import javax.swing.plaf.basic.BasicButtonUI
 import javax.swing.plaf.basic.BasicComboBoxUI
 import javax.swing.plaf.basic.BasicMenuItemUI
 import javax.swing.plaf.basic.BasicTabbedPaneUI
+import javax.swing.plaf.basic.ComboPopup
 import javax.swing.table.DefaultTableCellRenderer
+
+private class MeteoDarkButtonUI : BasicButtonUI() {
+  override fun paint(g: Graphics, c: JComponent) {
+    val g2 = g.create() as Graphics2D
+    try {
+      g2.color = if (c.isEnabled) c.background else c.background.darker()
+      g2.fillRect(0, 0, c.width, c.height)
+    } finally {
+      g2.dispose()
+    }
+    super.paint(g, c)
+  }
+}
+
+private class MeteoComboBoxUI : BasicComboBoxUI() {
+  override fun createArrowButton(): JButton {
+    return JButton("▾").apply {
+      setUI(MeteoDarkButtonUI())
+      isContentAreaFilled = false
+      isOpaque = true
+      isFocusPainted = false
+      border = BorderFactory.createEmptyBorder(0, 5, 0, 5)
+    }
+  }
+
+  override fun paintCurrentValueBackground(g: Graphics, bounds: Rectangle, hasFocus: Boolean) {
+    val g2 = g.create() as Graphics2D
+    try {
+      g2.color = comboBox.background
+      g2.fillRect(bounds.x, bounds.y, bounds.width, bounds.height)
+    } finally {
+      g2.dispose()
+    }
+  }
+}
 
 object DesktopThemeHelper {
 
@@ -50,11 +88,11 @@ object DesktopThemeHelper {
     accentBorder: Color? = null,
     padding: Insets = Insets(4, 9, 4, 9),
   ) {
-    if (btn.ui !is BasicButtonUI) {
-      btn.setUI(BasicButtonUI())
+    if (btn.ui !is MeteoDarkButtonUI) {
+      btn.setUI(MeteoDarkButtonUI())
     }
+    btn.isContentAreaFilled = false
     btn.isOpaque = true
-    btn.isContentAreaFilled = true
     btn.isFocusPainted = false
     btn.cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
     btn.background = if (isActive) pal.buttonActiveBackground else pal.buttonBackground
@@ -75,34 +113,24 @@ object DesktopThemeHelper {
     fg: Color = Color.WHITE,
     padding: Insets = Insets(5, 12, 5, 12),
   ) {
-    if (btn.ui !is BasicButtonUI) {
-      btn.setUI(BasicButtonUI())
+    if (btn.ui !is MeteoDarkButtonUI) {
+      btn.setUI(MeteoDarkButtonUI())
     }
+    btn.putClientProperty("accentStyled", true)
+    btn.isContentAreaFilled = false
     btn.isOpaque = true
-    btn.isContentAreaFilled = true
     btn.isFocusPainted = false
     btn.cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
     btn.background = bg
-    btn.foreground = fg
+    val lum = 0.299 * bg.red + 0.587 * bg.green + 0.114 * bg.blue
+    btn.foreground = if (fg == Color.WHITE && lum > 145.0) Color(0x0B, 0x11, 0x1A) else fg
     btn.border = BorderFactory.createEmptyBorder(padding.top, padding.left, padding.bottom, padding.right)
   }
 
   @Suppress("UNCHECKED_CAST")
   fun <T> styleComboBox(combo: JComboBox<T>, pal: DesktopPalette) {
-    if (combo.ui !is BasicComboBoxUI) {
-      combo.setUI(object : BasicComboBoxUI() {
-        override fun createArrowButton(): JButton {
-          return JButton("▾").apply {
-            setUI(BasicButtonUI())
-            isOpaque = true
-            isContentAreaFilled = true
-            isFocusPainted = false
-            background = pal.buttonBackground
-            foreground = pal.textPrimary
-            border = BorderFactory.createMatteBorder(0, 1, 0, 0, pal.border)
-          }
-        }
-      })
+    if (combo.ui !is MeteoComboBoxUI) {
+      combo.setUI(MeteoComboBoxUI())
     }
     combo.isOpaque = true
     combo.background = pal.fieldBackground
@@ -125,12 +153,28 @@ object DesktopThemeHelper {
     for (i in 0 until combo.componentCount) {
       val child = combo.getComponent(i)
       if (child is JButton) {
-        if (child.ui !is BasicButtonUI) child.setUI(BasicButtonUI())
+        if (child.ui !is MeteoDarkButtonUI) child.setUI(MeteoDarkButtonUI())
+        child.isContentAreaFilled = false
         child.isOpaque = true
-        child.isContentAreaFilled = true
+        child.isFocusPainted = false
         child.background = pal.buttonBackground
         child.foreground = pal.textPrimary
         child.border = BorderFactory.createMatteBorder(0, 1, 0, 0, pal.border)
+      }
+    }
+    val popupChild = combo.accessibleContext.getAccessibleChild(0)
+    if (popupChild is ComboPopup) {
+      popupChild.list?.apply {
+        isOpaque = true
+        background = pal.fieldBackground
+        foreground = pal.textPrimary
+        selectionBackground = pal.buttonActiveBackground
+        selectionForeground = pal.textPrimary
+      }
+      (popupChild as? JComponent)?.apply {
+        isOpaque = true
+        background = pal.fieldBackground
+        border = BorderFactory.createLineBorder(pal.borderStrong, 1)
       }
     }
   }
@@ -287,6 +331,31 @@ object DesktopThemeHelper {
     UIManager.put("ToolTip.foreground", pal.textPrimary)
     UIManager.put("TableHeader.background", pal.secondaryFieldBackground)
     UIManager.put("TableHeader.foreground", pal.textPrimary)
+    UIManager.put("Button.background", pal.buttonBackground)
+    UIManager.put("Button.foreground", pal.textPrimary)
+    UIManager.put("ComboBox.background", pal.fieldBackground)
+    UIManager.put("ComboBox.foreground", pal.textPrimary)
+    UIManager.put("ComboBox.selectionBackground", pal.buttonActiveBackground)
+    UIManager.put("ComboBox.selectionForeground", pal.textPrimary)
+    UIManager.put("TextField.background", pal.fieldBackground)
+    UIManager.put("TextField.foreground", pal.textPrimary)
+    UIManager.put("TextField.caretForeground", pal.textPrimary)
+    UIManager.put("PasswordField.background", pal.fieldBackground)
+    UIManager.put("PasswordField.foreground", pal.textPrimary)
+    UIManager.put("TextArea.background", pal.fieldBackground)
+    UIManager.put("TextArea.foreground", pal.textPrimary)
+    UIManager.put("Spinner.background", pal.fieldBackground)
+    UIManager.put("Spinner.foreground", pal.textPrimary)
+    UIManager.put("List.background", pal.fieldBackground)
+    UIManager.put("List.foreground", pal.textPrimary)
+    UIManager.put("List.selectionBackground", pal.buttonActiveBackground)
+    UIManager.put("List.selectionForeground", pal.textPrimary)
+    UIManager.put("Table.background", pal.fieldBackground)
+    UIManager.put("Table.foreground", pal.textPrimary)
+    UIManager.put("ScrollPane.background", pal.panelSurface)
+    UIManager.put("Viewport.background", pal.panelSurface)
+    UIManager.put("TabbedPane.background", pal.panelSurface)
+    UIManager.put("TabbedPane.foreground", pal.textPrimary)
   }
 
   private fun updateTitledBorder(border: Border?, pal: DesktopPalette) {
@@ -358,6 +427,25 @@ object DesktopThemeHelper {
           comp.isOpaque = false
           comp.background = pal.panelSurface
           comp.foreground = pal.textPrimary
+        }
+        is JSpinner -> {
+          comp.background = pal.fieldBackground
+          comp.foreground = pal.textPrimary
+          comp.border = BorderFactory.createLineBorder(pal.border, 1)
+          (comp.editor as? JSpinner.DefaultEditor)?.let { ed ->
+            ed.background = pal.fieldBackground
+            ed.textField.isOpaque = true
+            ed.textField.background = pal.fieldBackground
+            ed.textField.foreground = pal.textPrimary
+            ed.textField.caretColor = pal.textPrimary
+            ed.textField.border = BorderFactory.createEmptyBorder(2, 6, 2, 6)
+          }
+          for (i in 0 until comp.componentCount) {
+            val child = comp.getComponent(i)
+            if (child is JButton) {
+              styleButton(child, pal, padding = Insets(1, 5, 1, 5))
+            }
+          }
         }
         is JList<*> -> {
           comp.background = pal.fieldBackground

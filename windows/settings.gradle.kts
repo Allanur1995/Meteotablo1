@@ -4,6 +4,9 @@ pluginManagement {
     gradlePluginPortal()
     google()
   }
+  plugins {
+    kotlin("jvm") version "2.2.10"
+  }
 }
 
 dependencyResolutionManagement {

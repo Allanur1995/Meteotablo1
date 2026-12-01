@@ -89,6 +89,8 @@ class WeatherRadarDesktopPanel(
   private val statusLbl = JLabel("Загрузка кадров радара…")
 
   private val canvas = RadarMapCanvas { icao -> onSelectStationOnBoard(icao) }
+  private val zoomInBtn = JButton("+")
+  private val zoomOutBtn = JButton("−")
   private val controlsBar = JPanel(BorderLayout(8, 4))
   private val playBtn = JButton("▶ Старт")
   private val frameSlider = JSlider(0, 0, 0)
@@ -147,8 +149,12 @@ class WeatherRadarDesktopPanel(
 
     val zoomControls = JPanel(FlowLayout(FlowLayout.RIGHT, 4, 4)).apply {
       isOpaque = false
-      add(JButton("+").apply { addActionListener { canvas.adjustZoom(0.7) } })
-      add(JButton("−").apply { addActionListener { canvas.adjustZoom(-0.7) } })
+      zoomInBtn.font = Font("Segoe UI", Font.BOLD, 13)
+      zoomOutBtn.font = Font("Segoe UI", Font.BOLD, 13)
+      zoomInBtn.addActionListener { canvas.adjustZoom(0.7) }
+      zoomOutBtn.addActionListener { canvas.adjustZoom(-0.7) }
+      add(zoomInBtn)
+      add(zoomOutBtn)
     }
     canvas.layout = BorderLayout()
     canvas.add(zoomControls, BorderLayout.NORTH)
@@ -175,6 +181,22 @@ class WeatherRadarDesktopPanel(
   }
 
   private fun isEn(): Boolean = currentState?.appLanguage == AppLanguage.EN
+
+  private fun localizedRadarShort(mode: RadarSourceMode, en: Boolean): String = when {
+    !en -> mode.shortLabel
+    mode == RadarSourceMode.AUTO -> "Auto"
+    else -> mode.shortLabel
+  }
+
+  private fun localizedRadarFull(mode: RadarSourceMode, en: Boolean): String = if (!en) {
+    mode.fullLabel
+  } else when (mode) {
+    RadarSourceMode.AUTO -> "Auto (RainViewer → LibreWXR → NASA GIBS + Open-Meteo, no key)"
+    RadarSourceMode.RAINVIEWER -> "RainViewer (Radar + IR Clouds up to Z7, no key)"
+    RadarSourceMode.LIBREWXR -> "LibreWXR (Global Radar + IR + Forecast, no key)"
+    RadarSourceMode.NASA_GIBS -> "NASA GIBS IMERG (Satellite Precip + Open-Meteo, no key)"
+    RadarSourceMode.OPENWEATHER -> "OpenWeatherMap (Precip/Clouds/Wind layers, free API key)"
+  }
 
   private fun loadSavedRadarSettings() {
     runCatching {
@@ -252,7 +274,7 @@ class WeatherRadarDesktopPanel(
     val form = JPanel().apply {
       layout = BoxLayout(this, BoxLayout.Y_AXIS)
     }
-    val sourceCombo = JComboBox(RadarSourceMode.entries.map { it.fullLabel }.toTypedArray()).apply {
+    val sourceCombo = JComboBox(RadarSourceMode.entries.map { localizedRadarFull(it, en) }.toTypedArray()).apply {
       selectedIndex = sourceMode.ordinal
     }
     val keyField = JTextField(owmApiKey, 32)
@@ -394,7 +416,7 @@ class WeatherRadarDesktopPanel(
     } else {
       "Метеорадар (осадки, ИК облака, ветер, грозы ⚡, давление)"
     }
-    apiSourceBtn.text = "${if (en) "Source" else "Источник"}: ${sourceMode.shortLabel}"
+    apiSourceBtn.text = "${if (en) "Source" else "Источник"}: ${localizedRadarShort(sourceMode, en)}"
     layerToggleBtn.text = if (useDarkMap) {
       if (en) "Dark Map" else "Тёмная карта"
     } else {
@@ -407,7 +429,7 @@ class WeatherRadarDesktopPanel(
 
     val frames = timeline?.frames.orEmpty()
     val curFrame = frames.getOrNull(selectedFrameIndex)
-    val srcName = timeline?.sourceLabel ?: sourceMode.shortLabel
+    val srcName = timeline?.sourceLabel ?: localizedRadarShort(sourceMode, en)
     val notice = timeline?.fallbackNotice
     statusLbl.text = when {
       errorMessage != null -> "⚠ $errorMessage"
@@ -431,6 +453,9 @@ class WeatherRadarDesktopPanel(
       palette = pal,
     )
     DesktopThemeHelper.applyThemeTree(this, pal, skipComponents = setOf(canvas))
+    DesktopThemeHelper.styleButton(zoomInBtn, pal, padding = Insets(4, 10, 4, 10))
+    DesktopThemeHelper.styleButton(zoomOutBtn, pal, padding = Insets(4, 10, 4, 10))
+    background = pal.bezelSurface
 
     filterButtons.forEach { (layer, btn) ->
       val selected = layer == activePhenomenon

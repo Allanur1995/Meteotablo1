@@ -23,6 +23,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
@@ -55,11 +56,14 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.AirportCatalog
 import com.example.data.CustomMeteoServerClient
 import com.example.data.DataSourceMode
+import com.example.data.ProxyMode
 import com.example.data.ServerConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -118,6 +122,12 @@ fun StationAndMetarDialog(
   var useAwc by remember(serverConfig) { mutableStateOf(serverConfig.useAviationWeatherGov) }
   var useTgftp by remember(serverConfig) { mutableStateOf(serverConfig.useNoaaTgftp) }
   var useVatsim by remember(serverConfig) { mutableStateOf(serverConfig.useVatsimMetar) }
+  var proxyMode by remember(serverConfig) { mutableStateOf(serverConfig.proxyMode) }
+  var proxyHost by remember(serverConfig) { mutableStateOf(serverConfig.proxyHost) }
+  var proxyPortText by remember(serverConfig) { mutableStateOf(serverConfig.proxyPort.toString()) }
+  var proxyUser by remember(serverConfig) { mutableStateOf(serverConfig.proxyUsername) }
+  var proxyPass by remember(serverConfig) { mutableStateOf(serverConfig.proxyPassword) }
+  var proxyBypassLocalIp by remember(serverConfig) { mutableStateOf(serverConfig.proxyBypassLocalIp) }
   var isTestingIp by remember { mutableStateOf(false) }
   var ipTestReport by remember { mutableStateOf<CustomMeteoServerClient.ConnectionTestReport?>(null) }
   val dialogScope = rememberCoroutineScope()
@@ -550,6 +560,7 @@ fun StationAndMetarDialog(
               onClick = {
                 isTestingIp = true
                 ipTestReport = null
+                val parsedPort = proxyPortText.trim().toIntOrNull()?.coerceIn(1, 65535) ?: 8080
                 val probeCfg = ServerConfig(
                   url = serverUrlInternal,
                   username = serverUserInternal.trim(),
@@ -557,6 +568,12 @@ fun StationAndMetarDialog(
                   sourceMode = DataSourceMode.IP_ONLY,
                   useCustomServer = true,
                   fallbackToNoaa = false,
+                  proxyMode = proxyMode,
+                  proxyHost = proxyHost.trim(),
+                  proxyPort = parsedPort,
+                  proxyUsername = proxyUser.trim(),
+                  proxyPassword = proxyPass,
+                  proxyBypassLocalIp = proxyBypassLocalIp,
                 )
                 dialogScope.launch {
                   val report = withContext(Dispatchers.IO) {
@@ -588,6 +605,8 @@ fun StationAndMetarDialog(
                 useAwc = true
                 useTgftp = true
                 useVatsim = true
+                proxyMode = ProxyMode.SYSTEM
+                proxyBypassLocalIp = true
               },
               modifier = Modifier
                 .heightIn(min = 48.dp)
@@ -660,6 +679,116 @@ fun StationAndMetarDialog(
           ) {
             Text(text = "VATSIM (metar.vatsim.net)", color = palette.textPrimary, fontSize = 12.sp)
             Switch(checked = useVatsim, onCheckedChange = { useVatsim = it })
+          }
+          Spacer(modifier = Modifier.height(10.dp))
+          val isEn = LocalAppLanguage.current == AppLanguage.EN
+          Column(
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier
+              .fillMaxWidth()
+              .clip(RoundedCornerShape(4.dp))
+              .background(palette.secondaryFieldBackground)
+              .border(1.dp, palette.border, RoundedCornerShape(4.dp))
+              .padding(8.dp)
+              .testTag("proxy_settings_section"),
+          ) {
+            Text(
+              text = tr("Прокси-сервер (корпоративная сеть / работа):", "Proxy Server (Corporate Network):"),
+              color = palette.metarAmber,
+              fontSize = 12.sp,
+              fontWeight = FontWeight.Bold,
+            )
+            FlowRow(
+              horizontalArrangement = Arrangement.spacedBy(6.dp),
+              verticalArrangement = Arrangement.spacedBy(6.dp),
+              modifier = Modifier.fillMaxWidth(),
+            ) {
+              ProxyMode.entries.forEach { pMode ->
+                val selected = pMode == proxyMode
+                Text(
+                  text = pMode.localizedLabel(isEn),
+                  color = palette.textPrimary,
+                  fontSize = 11.sp,
+                  fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                  modifier = Modifier
+                    .testTag("dialog_proxy_mode_${pMode.name}")
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(if (selected) palette.buttonActiveBackground else palette.fieldBackground)
+                    .border(1.dp, if (selected) palette.borderStrong else palette.border, RoundedCornerShape(4.dp))
+                    .clickable { proxyMode = pMode }
+                    .padding(vertical = 6.dp, horizontal = 8.dp),
+                )
+              }
+            }
+            if (proxyMode == ProxyMode.HTTP || proxyMode == ProxyMode.SOCKS) {
+              Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.fillMaxWidth(),
+              ) {
+                OutlinedTextField(
+                  value = proxyHost,
+                  onValueChange = { proxyHost = it },
+                  label = { Text(tr("Хост / IP прокси", "Proxy Host / IP"), fontSize = 11.sp) },
+                  singleLine = true,
+                  modifier = Modifier
+                    .weight(2f)
+                    .testTag("proxy_host_input"),
+                )
+                OutlinedTextField(
+                  value = proxyPortText,
+                  onValueChange = { next ->
+                    if (next.length <= 5 && next.all(Char::isDigit)) proxyPortText = next
+                  },
+                  label = { Text(tr("Порт", "Port"), fontSize = 11.sp) },
+                  singleLine = true,
+                  keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                  modifier = Modifier
+                    .weight(1f)
+                    .testTag("proxy_port_input"),
+                )
+              }
+              Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.fillMaxWidth(),
+              ) {
+                OutlinedTextField(
+                  value = proxyUser,
+                  onValueChange = { proxyUser = it },
+                  label = { Text(tr("Логин (необяз.)", "User (opt.)"), fontSize = 11.sp) },
+                  singleLine = true,
+                  modifier = Modifier
+                    .weight(1f)
+                    .testTag("proxy_user_input"),
+                )
+                OutlinedTextField(
+                  value = proxyPass,
+                  onValueChange = { proxyPass = it },
+                  label = { Text(tr("Пароль (необяз.)", "Pass (opt.)"), fontSize = 11.sp) },
+                  singleLine = true,
+                  visualTransformation = PasswordVisualTransformation(),
+                  modifier = Modifier
+                    .weight(1f)
+                    .testTag("proxy_pass_input"),
+                )
+              }
+            }
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.SpaceBetween,
+              modifier = Modifier.fillMaxWidth(),
+            ) {
+              Text(
+                text = tr("Напрямую к внутренним / локальным IP", "Bypass proxy for local / internal IP"),
+                color = palette.textPrimary,
+                fontSize = 11.sp,
+                modifier = Modifier.weight(1f),
+              )
+              Switch(
+                checked = proxyBypassLocalIp,
+                onCheckedChange = { proxyBypassLocalIp = it },
+                modifier = Modifier.testTag("proxy_bypass_local_switch"),
+              )
+            }
           }
           Spacer(modifier = Modifier.height(6.dp))
           Text(
@@ -757,6 +886,12 @@ fun StationAndMetarDialog(
                   useAviationWeatherGov = useAwc,
                   useNoaaTgftp = useTgftp,
                   useVatsimMetar = useVatsim,
+                  proxyMode = proxyMode,
+                  proxyHost = proxyHost.trim(),
+                  proxyPort = proxyPortText.trim().toIntOrNull()?.coerceIn(1, 65535) ?: 8080,
+                  proxyUsername = proxyUser.trim(),
+                  proxyPassword = proxyPass,
+                  proxyBypassLocalIp = proxyBypassLocalIp,
                 ),
               )
             }

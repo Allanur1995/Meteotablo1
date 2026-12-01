@@ -10,10 +10,19 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 class AviationWeatherRepository(
-  private val publicNetworkManager: AviationWeatherNetworkManager = AviationWeatherNetworkManager(),
-  private val customServerClient: CustomMeteoServerClient = CustomMeteoServerClient(),
-  val aviationWeatherGovRepository: AviationWeatherGovRepository = AviationWeatherGovRepository(),
+  publicNetworkManager: AviationWeatherNetworkManager? = null,
+  customServerClient: CustomMeteoServerClient? = null,
+  aviationWeatherGovRepository: AviationWeatherGovRepository? = null,
 ) {
+  private val publicNetworkManager: AviationWeatherNetworkManager by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+    publicNetworkManager ?: AviationWeatherNetworkManager()
+  }
+  private val customServerClient: CustomMeteoServerClient by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+    customServerClient ?: CustomMeteoServerClient()
+  }
+  val aviationWeatherGovRepository: AviationWeatherGovRepository by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+    aviationWeatherGovRepository ?: AviationWeatherGovRepository()
+  }
 
   data class FetchResult(
     val weather: DecodedWeather,

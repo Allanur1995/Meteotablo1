@@ -16,8 +16,8 @@ import retrofit2.converter.moshi.MoshiConverterFactory
  */
 class AviationWeatherNetworkManager(
   awcBaseUrl: String = DEFAULT_AWC_BASE_URL,
-  moshi: Moshi = MeteoServerRetrofitFactory.createMoshi(),
-  okHttpClient: OkHttpClient = defaultOkHttpClient(),
+  moshi: Moshi? = null,
+  okHttpClient: OkHttpClient? = null,
 ) {
 
   data class PublicWeatherResponse(
@@ -46,13 +46,19 @@ class AviationWeatherNetworkManager(
     val tafs: List<PublicTafDto>,
   )
 
-  private val retrofit: Retrofit = Retrofit.Builder()
-    .baseUrl(if (awcBaseUrl.endsWith("/")) awcBaseUrl else "$awcBaseUrl/")
-    .client(okHttpClient)
-    .addConverterFactory(MoshiConverterFactory.create(moshi))
-    .build()
+  private val retrofit: Retrofit by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+    val resolvedMoshi = moshi ?: MeteoServerRetrofitFactory.createMoshi()
+    val resolvedClient = okHttpClient ?: defaultOkHttpClient()
+    Retrofit.Builder()
+      .baseUrl(if (awcBaseUrl.endsWith("/")) awcBaseUrl else "$awcBaseUrl/")
+      .client(resolvedClient)
+      .addConverterFactory(MoshiConverterFactory.create(resolvedMoshi))
+      .build()
+  }
 
-  val api: PublicAviationWeatherApi = retrofit.create(PublicAviationWeatherApi::class.java)
+  val api: PublicAviationWeatherApi by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+    retrofit.create(PublicAviationWeatherApi::class.java)
+  }
 
   suspend fun fetchLatestWeather(
     icao: String,
@@ -470,17 +476,19 @@ class AviationWeatherNetworkManager(
       val logging = HttpLoggingInterceptor().apply {
         level = HttpLoggingInterceptor.Level.BASIC
       }
-      return OkHttpClient.Builder()
-        .addInterceptor { chain ->
-          val req = chain.request().newBuilder()
-            .header("User-Agent", "Meteotablo/1.0")
-            .build()
-          chain.proceed(req)
-        }
-        .addInterceptor(logging)
-        .connectTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(12, TimeUnit.SECONDS)
-        .build()
+      return NetworkProxyHelper.applyProxy(
+        OkHttpClient.Builder()
+          .addInterceptor { chain ->
+            val req = chain.request().newBuilder()
+              .header("User-Agent", "Meteotablo/1.0")
+              .build()
+            chain.proceed(req)
+          }
+          .addInterceptor(logging)
+          .connectTimeout(10, TimeUnit.SECONDS)
+          .readTimeout(12, TimeUnit.SECONDS),
+        externalOnly = true,
+      ).build()
     }
   }
 }

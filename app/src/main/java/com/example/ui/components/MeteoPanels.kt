@@ -942,6 +942,7 @@ fun RunwayColumnPanel(
 
     // Wind Rose Dial Box
     Box(
+      contentAlignment = Alignment.Center,
       modifier = Modifier
         .fillMaxWidth()
         .border(1.dp, palette.border)
@@ -955,6 +956,7 @@ fun RunwayColumnPanel(
         maxCrosswindKt = maxCrosswindKt,
         compactMode = compactMode,
         metarFetchSeq = metarFetchSeq,
+        modifier = Modifier.widthIn(max = if (compactMode) 280.dp else 320.dp),
       )
     }
 

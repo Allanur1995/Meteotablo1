@@ -67,9 +67,11 @@ class CustomMeteoServerClient {
     val logs: List<String>,
   )
 
-  private val cookieJar = SessionCookieJar()
-  private val moshi: Moshi = MeteoServerRetrofitFactory.createMoshi()
-  private val wdrClient = UmasWdrClient(cookieJar)
+  private val cookieJar by lazy(LazyThreadSafetyMode.SYNCHRONIZED) { SessionCookieJar() }
+  private val moshi: Moshi by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+    MeteoServerRetrofitFactory.createMoshi()
+  }
+  private val wdrClient by lazy(LazyThreadSafetyMode.SYNCHRONIZED) { UmasWdrClient(cookieJar) }
 
   suspend fun testConnection(icao: String, config: ServerConfig): ConnectionTestReport {
     val outcome = fetchMetarAndTaf(icao, config)

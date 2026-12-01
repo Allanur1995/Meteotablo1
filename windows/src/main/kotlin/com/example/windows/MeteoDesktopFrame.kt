@@ -76,6 +76,7 @@ class MeteoDesktopFrame(
 
   private var suppressingEvents = false
   private var currentCenterView = DesktopCenterView.BOARD
+  private var lastSourceComboEn: Boolean? = null
 
   // Toolbar controls
   private val rootPanel = JPanel(BorderLayout(8, 8))
@@ -124,11 +125,14 @@ class MeteoDesktopFrame(
   private val searchSubmitBtn = JButton("Найти METAR")
   private val coordToggleBtn = JButton("Lat / Lon")
   private val coordEntryPanel = JPanel(FlowLayout(FlowLayout.LEFT, 6, 2))
+  private val coordLatLabel = JLabel("Широта (Lat):")
+  private val coordLonLabel = JLabel("Долгота (Lon):")
   private val latField = JTextField(8)
   private val lonField = JTextField(8)
   private val coordFetchBtn = JButton("Загрузить по коорд.")
   private val detectedLocationLabel = JLabel("")
   private val recentSearchesPanel = JPanel(FlowLayout(FlowLayout.LEFT, 5, 2))
+  private val recentLabel = JLabel("🕒 Недавние:")
   private val recentSearchesChipsPanel = JPanel(FlowLayout(FlowLayout.LEFT, 5, 0))
   private val recentSearchesClearBtn = JButton("×")
   private val searchSuggestionsPanel = JPanel(FlowLayout(FlowLayout.LEFT, 6, 2))
@@ -136,6 +140,7 @@ class MeteoDesktopFrame(
   // Dedicated My Airports panel (moved off the main board)
   private val myAirportsViewPanel = JPanel(BorderLayout(8, 8))
   private val myAirportsBackBtn = JButton("← На табло")
+  private val myAirportsTitleLabel = JLabel("★ Мои аэропорты")
   private val myAirportsOpenMapBtn = JButton("Карта")
   private val myAirportsToggleCurrentBtn = JButton("★ В мои")
   private val myAirportsAddIcaoField = JTextField(6)
@@ -356,9 +361,9 @@ class MeteoDesktopFrame(
     detectedLocationLabel.font = Font("Segoe UI", Font.PLAIN, 11)
     coordEntryPanel.isOpaque = false
     coordEntryPanel.isVisible = false
-    coordEntryPanel.add(JLabel("Широта (Lat):"))
+    coordEntryPanel.add(coordLatLabel)
     coordEntryPanel.add(latField)
-    coordEntryPanel.add(JLabel("Долгота (Lon):"))
+    coordEntryPanel.add(coordLonLabel)
     coordEntryPanel.add(lonField)
     coordEntryPanel.add(coordFetchBtn)
     coordEntryPanel.add(detectedLocationLabel)
@@ -368,7 +373,8 @@ class MeteoDesktopFrame(
     recentSearchesChipsPanel.isOpaque = false
     recentSearchesClearBtn.font = Font("Segoe UI", Font.BOLD, 11)
     recentSearchesClearBtn.toolTipText = "Очистить недавние запросы ICAO"
-    recentSearchesPanel.add(JLabel("🕒 Недавние:").apply { font = Font("Segoe UI", Font.BOLD, 11) })
+    recentLabel.font = Font("Segoe UI", Font.BOLD, 11)
+    recentSearchesPanel.add(recentLabel)
     recentSearchesPanel.add(recentSearchesChipsPanel)
     recentSearchesPanel.add(recentSearchesClearBtn)
 
@@ -389,7 +395,8 @@ class MeteoDesktopFrame(
     val myAirportsHeaderLeft = JPanel(FlowLayout(FlowLayout.LEFT, 8, 2)).apply {
       isOpaque = false
       add(myAirportsBackBtn)
-      add(JLabel("★ Мои аэропорты").apply { font = Font("Segoe UI", Font.BOLD, 15) })
+      myAirportsTitleLabel.font = Font("Segoe UI", Font.BOLD, 15)
+      add(myAirportsTitleLabel)
     }
     val myAirportsHeaderRight = JPanel(FlowLayout(FlowLayout.RIGHT, 6, 2)).apply {
       isOpaque = false
@@ -720,7 +727,11 @@ class MeteoDesktopFrame(
       )
       val summary = WeatherReportFormatter.buildTextSummary(payload)
       Toolkit.getDefaultToolkit().systemClipboard.setContents(StringSelection(summary), null)
-      controller.showStatusMessage("Сводка ${st.station.icao} скопирована в буфер для отправки")
+      val en = st.appLanguage == AppLanguage.EN
+      controller.showStatusMessage(
+        if (en) "Summary for ${st.station.icao} copied to clipboard"
+        else "Сводка ${st.station.icao} скопирована в буфер для отправки",
+      )
     }
     exportButton.addActionListener { DesktopDialogs.showExportDialog(this, controller) }
     alertsButton.addActionListener { DesktopDialogs.showAlertsDialog(this, controller) }
@@ -854,9 +865,10 @@ class MeteoDesktopFrame(
       searchBarPanel.repaint()
       return
     }
+    val en = controller.state.appLanguage == AppLanguage.EN
     val matches = AirportCatalog.search(query, controller.state.favoriteIcaos).take(8)
     matches.forEach { st ->
-      val chip = JButton("${st.icao} · ${st.city}").apply {
+      val chip = JButton("${st.icao} · ${st.localizedCity(en)}").apply {
         font = Font("Segoe UI", Font.BOLD, 11)
         DesktopThemeHelper.styleButton(
           btn = this,
@@ -881,6 +893,7 @@ class MeteoDesktopFrame(
 
   private fun rebuildMyAirportsBar(state: DesktopUiState) {
     val pal = state.palette
+    val en = state.appLanguage == AppLanguage.EN
     myAirportsViewPanel.background = pal.panelSurface
     myAirportsViewPanel.border = BorderFactory.createCompoundBorder(
       BorderFactory.createLineBorder(pal.border, 1),
@@ -897,14 +910,25 @@ class MeteoDesktopFrame(
       BorderFactory.createLineBorder(pal.border, 1),
       BorderFactory.createEmptyBorder(3, 6, 3, 6),
     )
-    myAirportsToggleCurrentBtn.text = if (state.isCurrentStationFavorite) "★ Убрать ${state.station.icao}" else "☆ В мои ${state.station.icao}"
+    myAirportsTitleLabel.text = if (en) "★ My Airports" else "★ Мои аэропорты"
+    myAirportsBackBtn.text = if (en) "← Board" else "← На табло"
+    myAirportsOpenMapBtn.text = if (en) "Map" else "Карта"
+    myAirportsAddIcaoField.toolTipText = if (en) "Enter 4-letter ICAO (e.g. UTAA)" else "Введите 4-буквенный ICAO (напр. UTAA)"
+    myAirportsToggleCurrentBtn.text = if (state.isCurrentStationFavorite) {
+      if (en) "★ Remove ${state.station.icao}" else "★ Убрать ${state.station.icao}"
+    } else {
+      if (en) "☆ Add ${state.station.icao}" else "☆ В мои ${state.station.icao}"
+    }
     applyLabelTheme(myAirportsViewPanel, pal)
 
     myAirportsChipsPanel.removeAll()
     val favs = state.favoriteIcaos
     if (favs.isEmpty()) {
       myAirportsChipsPanel.add(
-        JLabel("Список «Мои аэропорты» пуст. Введите код ICAO справа и нажмите «+ ICAO» или ☆ на панели.").apply {
+        JLabel(
+          if (en) "My Airports list is empty. Enter an ICAO code on the right and click «+ ICAO» or ☆."
+          else "Список «Мои аэропорты» пуст. Введите код ICAO справа и нажмите «+ ICAO» или ☆ на панели.",
+        ).apply {
           font = Font("Segoe UI", Font.PLAIN, 12)
           foreground = pal.textMuted
         },
@@ -912,7 +936,7 @@ class MeteoDesktopFrame(
     } else {
       favs.forEach { icao ->
         val selected = icao.equals(state.station.icao, ignoreCase = true)
-        val city = AirportCatalog.findKnown(icao)?.city
+        val city = AirportCatalog.findKnown(icao)?.localizedCity(en)
         val label = if (city != null) "★ $icao · $city" else "★ $icao"
         val chipGroup = JPanel(FlowLayout(FlowLayout.LEFT, 2, 0)).apply {
           isOpaque = false
@@ -939,7 +963,7 @@ class MeteoDesktopFrame(
         }
         val rmBtn = JButton("×").apply {
           font = Font("Segoe UI", Font.BOLD, 12)
-          toolTipText = "Удалить $icao из избранного"
+          toolTipText = if (en) "Remove $icao from favorites" else "Удалить $icao из избранного"
           DesktopThemeHelper.styleButton(
             btn = this,
             pal = pal,
@@ -958,12 +982,13 @@ class MeteoDesktopFrame(
 
   private fun rebuildRecentSearchesBar(state: DesktopUiState) {
     val pal = state.palette
+    val en = state.appLanguage == AppLanguage.EN
     val items = state.recentSearches.take(5)
     recentSearchesChipsPanel.removeAll()
     recentSearchesPanel.isVisible = items.isNotEmpty()
     items.forEach { icao ->
       val selected = icao.equals(state.station.icao, ignoreCase = true)
-      val city = AirportCatalog.findKnown(icao)?.city
+      val city = AirportCatalog.findKnown(icao)?.localizedCity(en)
       val label = if (city != null) "$icao · $city" else icao
       val chip = JButton(label).apply {
         font = Font("Segoe UI", Font.BOLD, 11)
@@ -1022,7 +1047,8 @@ class MeteoDesktopFrame(
           BorderFactory.createEmptyBorder(4, 8, 4, 8),
         )
       }
-      detectedLocationLabel.text = state.detectedLocationSummary?.let { "Гео: $it" }.orEmpty()
+      val en = state.appLanguage == AppLanguage.EN
+      detectedLocationLabel.text = state.detectedLocationSummary?.let { "${if (en) "Geo" else "Гео"}: $it" }.orEmpty()
       detectedLocationLabel.foreground = pal.accentCyan
       applyLabelTheme(searchBarPanel, pal)
       DesktopThemeHelper.styleComboBox(stationCombo, pal)
@@ -1056,6 +1082,7 @@ class MeteoDesktopFrame(
       alertBannerPanel.border = BorderFactory.createLineBorder(alertAccent, 1)
       alertBannerLabel.foreground = alertAccent
       alertBannerPanel.isVisible = latestAlert != null
+      alertBannerOpenBtn.text = if (en) "Open" else "Открыть"
       if (latestAlert != null) {
         alertBannerLabel.text = "⚠ ${latestAlert.icao} (${latestAlert.observationTimeUtc}): ${latestAlert.summary}"
       }
@@ -1070,13 +1097,13 @@ class MeteoDesktopFrame(
       val stationItems = buildList {
         val added = mutableSetOf<String>()
         AirportCatalog.presets.forEach { p ->
-          if (added.add(p.icao)) add("${p.icao} — ${p.city}")
+          if (added.add(p.icao)) add("${p.icao} — ${p.localizedCity(en)}")
         }
         state.favoriteIcaos.forEach { fav ->
           if (added.add(fav)) add(fav)
         }
         if (added.add(state.station.icao)) {
-          add("${state.station.icao} — ${state.station.city}")
+          add("${state.station.icao} — ${state.station.localizedCity(en)}")
         }
       }
       stationCombo.removeAllItems()
@@ -1092,18 +1119,64 @@ class MeteoDesktopFrame(
       favoriteButton.text = if (state.isCurrentStationFavorite) "★" else "☆"
       metarUtcLabel.text = "METAR ${state.weather.observationTimeUtc}"
       metarUtcLabel.foreground = pal.metarAmber
+      if (lastSourceComboEn != en) {
+        lastSourceComboEn = en
+        sourceModeCombo.removeAllItems()
+        DataSourceMode.entries.forEach { sourceModeCombo.addItem(it.localizedShortLabel(en)) }
+      }
       val modeIdx = state.serverConfig.resolvedMode().ordinal
       if (modeIdx in 0 until sourceModeCombo.itemCount) {
         sourceModeCombo.selectedIndex = modeIdx
       }
-      val en = state.appLanguage == AppLanguage.EN
       title = if (en) {
         "${AuthorBrand.APP_TITLE} — Aviation Weather Workstation"
       } else {
         "${AuthorBrand.APP_TITLE} — Авиационная метеостанция"
       }
+      titleButton.toolTipText = if (en) "Airport selection & METAR input" else "Выбор аэропорта и ввод METAR"
+      favoriteButton.toolTipText = if (en) "Add / remove from favorites" else "Добавить/удалить из избранного"
+      sourceModeCombo.toolTipText = if (en) {
+        "Data source: institutional weather server and/or Internet sites"
+      } else {
+        "Источник данных: ведомственный метеосервер и/или Интернет-сайты"
+      }
+      autoRefreshBadgeButton.toolTipText = if (en) {
+        "Auto-refresh 60s / 5 / 15 / 30 min (click to configure)"
+      } else {
+        "Автообновление 60с / 5 / 15 / 30 мин (нажмите для настройки)"
+      }
+      nightButton.toolTipText = if (en) {
+        "Select theme: Day / Night Dark Blue / Night Red"
+      } else {
+        "Выбор темы: Дневная / Тёмно-синяя / Ночная красная"
+      }
+      searchField.toolTipText = if (en) {
+        "Enter 4-letter ICAO code (e.g. UTAA, OMDB, KJFK) or city name"
+      } else {
+        "Введите 4-буквенный код ICAO (напр. UTAA, OMDB, KJFK) или название города"
+      }
+      coordToggleBtn.toolTipText = if (en) {
+        "Enter latitude & longitude manually for remote airfields"
+      } else {
+        "Ввести широту и долготу вручную для удалённых аэродромов"
+      }
+      recentSearchesClearBtn.toolTipText = if (en) "Clear recent ICAO searches" else "Очистить недавние запросы ICAO"
+      qnhField.toolTipText = if (en) "Click to toggle QNH units (hPa ↔ inHg)" else "Нажмите для смены единиц QNH (гПа ↔ дм)"
+      visField.toolTipText = if (en) "Click to toggle visibility units (m ↔ SM)" else "Нажмите для смены единиц видимости (м ↔ SM)"
+      cloudsField.toolTipText = if (en) "Click to toggle cloud altitude units (m ↔ ft)" else "Нажмите для смены единиц облачности (м ↔ ft)"
+      ceilingField.toolTipText = if (en) "Click to toggle ceiling units (m ↔ ft)" else "Нажмите для смены единиц ВНГО (м ↔ ft)"
+      footerPanel.toolTipText = if (en) "Click to open METAR Table or Decoder" else "Нажмите для открытия таблицы METAR или расшифровки"
+      ownerFooterPanel.toolTipText = if (en) "About" else "О программе"
+
       autoRefreshBadgeButton.text = if (state.autoRefreshEnabled) {
-        "${if (en) "AUTO" else "АВТО"} ${AutoRefreshInterval.fromMinutes(state.autoRefreshIntervalMinutes).shortLabel}"
+        val intervalLbl = if (en && state.autoRefreshIntervalMinutes == 1) {
+          "60s"
+        } else if (en) {
+          AutoRefreshInterval.fromMinutes(state.autoRefreshIntervalMinutes).shortLabel.replace("м", "m").replace("с", "s")
+        } else {
+          AutoRefreshInterval.fromMinutes(state.autoRefreshIntervalMinutes).shortLabel
+        }
+        "${if (en) "AUTO" else "АВТО"} $intervalLbl"
       } else {
         if (en) "MANUAL" else "РУЧН."
       }
@@ -1127,9 +1200,17 @@ class MeteoDesktopFrame(
         UnitSystem.IMPERIAL -> if (en) "Imperial (All)" else "Imperial (Всё)"
         else -> if (en) "Units: Custom" else "Ед.: Свои"
       }
-      windUnitButton.text = state.windUnit.label
-      pressureUnitButton.text = state.pressureUnit.label
-      cloudUnitButton.text = "${if (en) "Cloud" else "Обл"}: ${state.cloudAltitudeUnit.label}"
+      windUnitButton.text = if (!en) state.windUnit.label else when (state.windUnit) {
+        WindSpeedUnit.KT -> "kt"
+        WindSpeedUnit.MPS -> "m/s"
+        WindSpeedUnit.KPH -> "km/h"
+      }
+      pressureUnitButton.text = if (!en) state.pressureUnit.label else when (state.pressureUnit) {
+        PressureUnit.HPA -> "hPa"
+        PressureUnit.INHG -> "inHg"
+      }
+      val cloudLbl = if (!en) state.cloudAltitudeUnit.label else if (state.cloudAltitudeUnit == CloudAltitudeUnit.METERS) "m" else "ft"
+      cloudUnitButton.text = "${if (en) "Cloud" else "Обл"}: $cloudLbl"
       visUnitButton.text = "${if (en) "Vis" else "Вид"}: ${if (state.visibilityUnit == VisibilityUnit.METERS) (if (en) "m" else "м") else "SM"}"
       myAirportsButton.text = if (en) "My" else "Мои"
       mapButton.text = if (en) "Map" else "Карта"
@@ -1158,6 +1239,10 @@ class MeteoDesktopFrame(
       serverButton.text = if (en) "Server" else "Сервер"
       searchPromptLabel.text = if (en) "ICAO / Search:" else "ICAO / Поиск:"
       searchSubmitBtn.text = if (en) "Fetch METAR" else "Найти METAR"
+      coordLatLabel.text = if (en) "Latitude (Lat):" else "Широта (Lat):"
+      coordLonLabel.text = if (en) "Longitude (Lon):" else "Долгота (Lon):"
+      coordFetchBtn.text = if (en) "Fetch by Coords" else "Загрузить по коорд."
+      recentLabel.text = if (en) "🕒 Recent:" else "🕒 Недавние:"
       visLabelTitle.text = if (en) "Visibility:" else "Видимость:"
       cloudsLabelTitle.text = if (en) "Clouds:" else "Облачность:"
       ceilingLabelTitle.text = if (en) "Ceiling:" else "ВНГО:"
@@ -1201,7 +1286,10 @@ class MeteoDesktopFrame(
         calc = state.reciprocalRunwayCalc,
         state = state,
       )
-      rightRunwaySpacer.text = "${state.station.icao} · ${UnitConverter.formatElevation(state.station.elevationMeters, state.cloudAltitudeUnit)}"
+      val elevStr = UnitConverter.formatElevation(state.station.elevationMeters, state.cloudAltitudeUnit).let {
+        if (en) it.replace(" м", " m") else it
+      }
+      rightRunwaySpacer.text = "${state.station.icao} · $elevStr"
       rightRunwaySpacer.foreground = pal.textSecondary
 
       // Center Telemetry
@@ -1222,21 +1310,26 @@ class MeteoDesktopFrame(
         BorderFactory.createLineBorder(catColor, 1),
         BorderFactory.createEmptyBorder(2, 8, 2, 8),
       )
-      stationSubtitleLabel.text = "${state.station.icao} · ${state.station.city} (UTC)"
+      stationSubtitleLabel.text = "${state.station.icao} · ${state.station.localizedCity(en)} (UTC)"
       stationSubtitleLabel.foreground = pal.textSecondary
 
       val (visVal, visUnit) = UnitConverter.formatVisibility(w.visibilityMeters, w.isCavok, state.visibilityUnit)
+      val visUnitDisp = if (en && visUnit == "м") "m" else visUnit
       visField.text = when {
-        w.isCavok -> if (state.visibilityUnit == VisibilityUnit.METERS) "CAVOK (> 10 км)" else "CAVOK (≥ 6 SM)"
+        w.isCavok -> if (state.visibilityUnit == VisibilityUnit.METERS) {
+          if (en) "CAVOK (> 10 km)" else "CAVOK (> 10 км)"
+        } else {
+          "CAVOK (≥ 6 SM)"
+        }
         visVal == "----" -> "--"
-        else -> "$visVal $visUnit"
+        else -> "$visVal $visUnitDisp"
       }
       cloudsField.text = if (w.clouds.isEmpty()) {
-        if (w.isCavok) "Нет значимой" else "--"
+        if (w.isCavok) (if (en) "None sig." else "Нет значимой") else "--"
       } else {
         w.clouds.joinToString(" ") { c ->
           if (state.cloudAltitudeUnit == CloudAltitudeUnit.METERS) {
-            "${c.cover} ${UnitConverter.feetToMeters(c.baseFeet)}м"
+            "${c.cover} ${UnitConverter.feetToMeters(c.baseFeet)}${if (en) "m" else "м"}"
           } else {
             "${c.cover} ${c.baseFeet}ft"
           }
@@ -1248,19 +1341,24 @@ class MeteoDesktopFrame(
         w.isCavok,
         state.cloudAltitudeUnit,
       )
+      val ceilUnitDisp = if (en && ceilUnit == "м") "m" else ceilUnit
       val ceilCodeSuffix = w.ceilingCode?.let { " ($it)" }.orEmpty()
-      ceilingField.text = if (ceilVal == "---") "--" else "$ceilVal $ceilUnit$ceilCodeSuffix"
+      ceilingField.text = if (ceilVal == "---") "--" else "$ceilVal $ceilUnitDisp$ceilCodeSuffix"
       weatherField.text = w.weatherPhenomena
       tempField.text = w.temperatureC?.let { "$it °C" } ?: "--"
       dewField.text = w.dewPointC?.let { "$it °C" } ?: "--"
       qnhField.text = when (state.pressureUnit) {
-        PressureUnit.HPA -> w.qnhHpa?.let { "$it гПа" } ?: "--"
-        PressureUnit.INHG -> w.qnhInHg?.let { String.format(Locale.forLanguageTag("ru-RU"), "%.2f дм", it) } ?: "--"
+        PressureUnit.HPA -> w.qnhHpa?.let { "$it ${if (en) "hPa" else "гПа"}" } ?: "--"
+        PressureUnit.INHG -> w.qnhInHg?.let {
+          if (en) String.format(Locale.US, "%.2f inHg", it) else String.format(Locale.forLanguageTag("ru-RU"), "%.2f дм", it)
+        } ?: "--"
       }
-      qfeField.text = w.qfeMmHg?.let { "$it мм / ${w.qfeHpa ?: "--"} гПа" } ?: "--"
+      qfeField.text = w.qfeMmHg?.let {
+        if (en) "$it mmHg / ${w.qfeHpa ?: "--"} hPa" else "$it мм / ${w.qfeHpa ?: "--"} гПа"
+      } ?: "--"
       sunField.text = "${w.sunriseLocal} / ${w.sunsetLocal}"
       sourceField.text = w.sourceLabel
-      windTrendPanel.updateData(state.windTrend, state.windUnit, pal)
+      windTrendPanel.updateData(state.windTrend, state.windUnit, pal, en)
 
       listOf(
         visField, cloudsField, ceilingField, weatherField,
@@ -1363,17 +1461,23 @@ class MeteoDesktopFrame(
     state: DesktopUiState,
   ) {
     val pal = state.palette
-    header.text = "ВПП ${calc.designator} (${String.format(Locale.US, "%03d°", calc.headingDeg)})"
+    val en = state.appLanguage == AppLanguage.EN
+    val windUnitDisp = if (!en) state.windUnit.label else when (state.windUnit) {
+      WindSpeedUnit.KT -> "kt"
+      WindSpeedUnit.MPS -> "m/s"
+      WindSpeedUnit.KPH -> "km/h"
+    }
+    header.text = "${if (en) "RWY" else "ВПП"} ${calc.designator} (${String.format(Locale.US, "%03d°", calc.headingDeg)})"
     header.foreground = pal.textPrimary
-    windRose.updateData(calc, state.weather.wind, state.windUnit, pal, state.metarFetchSeq)
+    windRose.updateData(calc, state.weather.wind, state.windUnit, pal, state.metarFetchSeq, isEnglish = en)
 
     val headVal = UnitConverter.convertWindFromKnots(calc.headwindKt, state.windUnit)
     val crossVal = UnitConverter.convertWindFromKnots(calc.crosswindKt, state.windUnit)
-    headwindField.text = String.format(Locale.US, "%.1f %s", headVal, state.windUnit.label)
+    headwindField.text = String.format(Locale.US, "%.1f %s", headVal, windUnitDisp)
 
     val crosswindExceeded = state.alertConfig.isCrosswindExceeded(calc.crosswindKt, null)
     if (crosswindExceeded) {
-      crosswindField.text = String.format(Locale.US, "⚠ %.1f %s", crossVal, state.windUnit.label)
+      crosswindField.text = String.format(Locale.US, "⚠ %.1f %s", crossVal, windUnitDisp)
       crosswindField.putClientProperty("preserveForeground", true)
       crosswindField.putClientProperty("preserveBorder", true)
       crosswindField.foreground = pal.tailwindNegative
@@ -1382,7 +1486,7 @@ class MeteoDesktopFrame(
         BorderFactory.createEmptyBorder(1, 5, 1, 5),
       )
     } else {
-      crosswindField.text = String.format(Locale.US, "%.1f %s", crossVal, state.windUnit.label)
+      crosswindField.text = String.format(Locale.US, "%.1f %s", crossVal, windUnitDisp)
       crosswindField.putClientProperty("preserveForeground", false)
       crosswindField.putClientProperty("preserveBorder", false)
       crosswindField.foreground = pal.textPrimary
@@ -1393,7 +1497,8 @@ class MeteoDesktopFrame(
     }
 
     val (rvrVal, rvrUnit) = UnitConverter.formatRvrValueAndUnit(calc.rvrMeters, state.visibilityUnit)
-    rvrLabel.text = "RVR: $rvrVal $rvrUnit"
+    val rvrUnitDisp = if (en && rvrUnit == "м") "m" else rvrUnit
+    rvrLabel.text = "RVR: $rvrVal $rvrUnitDisp"
     rvrLabel.foreground = pal.textSecondary
 
     (windRose.parent as? JPanel)?.apply {
@@ -1435,10 +1540,14 @@ class MeteoDesktopFrame(
 
   private fun showPresetsPopup() {
     val cur = controller.state
+    val en = cur.appLanguage == AppLanguage.EN
     val pair = cur.activeRunwayPair
     val menu = JPopupMenu()
     menu.add(
-      JMenuItem("+ Сохранить (${cur.station.icao} · ВПП ${pair.primaryDesignator}/${pair.reciprocalDesignator})").apply {
+      JMenuItem(
+        if (en) "+ Save (${cur.station.icao} · RWY ${pair.primaryDesignator}/${pair.reciprocalDesignator})"
+        else "+ Сохранить (${cur.station.icao} · ВПП ${pair.primaryDesignator}/${pair.reciprocalDesignator})",
+      ).apply {
         addActionListener { controller.saveCurrentSetup() }
       },
     )
@@ -1454,7 +1563,7 @@ class MeteoDesktopFrame(
     }
     menu.addSeparator()
     menu.add(
-      JMenuItem("Управление профилями…").apply {
+      JMenuItem(if (en) "Manage presets…" else "Управление профилями…").apply {
         addActionListener { DesktopDialogs.showStationAndServerDialog(this@MeteoDesktopFrame, controller, initialTab = 0) }
       },
     )
@@ -1467,6 +1576,7 @@ class WindTrendSparklinePanel : JPanel() {
   private var trend: WindTrendSummary = WindTrendAnalyzer.analyze("UTAM", emptyList())
   private var windUnit: WindSpeedUnit = WindSpeedUnit.KT
   private var palette: DesktopPalette = DayDesktopPalette
+  private var isEnglish: Boolean = false
 
   init {
     preferredSize = Dimension(240, 74)
@@ -1478,10 +1588,12 @@ class WindTrendSparklinePanel : JPanel() {
     newTrend: WindTrendSummary,
     newUnit: WindSpeedUnit,
     newPalette: DesktopPalette,
+    isEnglish: Boolean = false,
   ) {
     trend = newTrend
     windUnit = newUnit
     palette = newPalette
+    this.isEnglish = isEnglish
     background = newPalette.fieldBackground
     border = BorderFactory.createLineBorder(newPalette.border, 1)
     repaint()
@@ -1505,21 +1617,28 @@ class WindTrendSparklinePanel : JPanel() {
         WindTrendDirection.INSUFFICIENT -> palette.textMuted
       }
 
+      val windUnitLabel = if (!isEnglish) windUnit.label else when (windUnit) {
+        WindSpeedUnit.KT -> "kt"
+        WindSpeedUnit.MPS -> "m/s"
+        WindSpeedUnit.KPH -> "km/h"
+      }
+
       val deltaPrefix = when {
         trend.deltaKt > 0 -> "+"
         trend.deltaKt < 0 -> "-"
         else -> ""
       }
       val deltaStr = UnitConverter.formatWindSpeedValue(abs(trend.deltaKt), windUnit)
+      val dirLabel = trend.direction.localizedLabel(isEnglish)
       val badge = when (trend.direction) {
-        WindTrendDirection.INSUFFICIENT -> "${trend.direction.arrow} ${trend.direction.label}"
-        WindTrendDirection.STEADY -> "${trend.direction.arrow} ${trend.direction.label}"
-        else -> "${trend.direction.arrow} ${trend.direction.label} $deltaPrefix$deltaStr ${windUnit.label}"
+        WindTrendDirection.INSUFFICIENT -> "${trend.direction.arrow} $dirLabel"
+        WindTrendDirection.STEADY -> "${trend.direction.arrow} $dirLabel"
+        else -> "${trend.direction.arrow} $dirLabel $deltaPrefix$deltaStr $windUnitLabel"
       }
 
       g2.font = Font("Segoe UI", Font.BOLD, 11)
       g2.color = palette.textSecondary
-      g2.drawString("Тренд ветра", 8, 15)
+      g2.drawString(if (isEnglish) "Wind Trend" else "Тренд ветра", 8, 15)
 
       val badgeFm = g2.fontMetrics
       val badgeW = badgeFm.stringWidth(badge)
@@ -1529,9 +1648,9 @@ class WindTrendSparklinePanel : JPanel() {
       val minValStr = UnitConverter.formatWindSpeedValue(trend.minSpeedKt, windUnit)
       val maxValStr = UnitConverter.formatWindSpeedValue(trend.maxSpeedKt, windUnit)
       val footer = when {
-        trend.entries.isEmpty() -> "Ожидание METAR"
-        trend.entries.size == 1 -> "1 замер (${trend.entries.first().observationTimeUtc})"
-        else -> "$minValStr–$maxValStr ${windUnit.label} · ${trend.entries.size} зам."
+        trend.entries.isEmpty() -> if (isEnglish) "Awaiting METAR" else "Ожидание METAR"
+        trend.entries.size == 1 -> if (isEnglish) "1 obs (${trend.entries.first().observationTimeUtc})" else "1 замер (${trend.entries.first().observationTimeUtc})"
+        else -> "$minValStr–$maxValStr $windUnitLabel · ${trend.entries.size} ${if (isEnglish) "obs" else "зам."}"
       }
       g2.font = Font("Segoe UI", Font.PLAIN, 10)
       g2.color = palette.textMuted

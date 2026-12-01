@@ -728,6 +728,7 @@ private fun DualRunwayCompassCanvas(
       )
     }
   }
+  }
 }
 
 @Composable

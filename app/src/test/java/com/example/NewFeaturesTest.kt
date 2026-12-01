@@ -615,4 +615,282 @@ class NewFeaturesTest {
     assertFalse(vm.uiState.value.isNightMode)
     composeTestRule.onNodeWithTag("settings_theme_status").assertTextContains("Day", substring = true)
   }
+
+  @Test
+  fun `corporate proxy helper resolves DIRECT HTTP SOCKS SYSTEM and bypasses local hosts`() {
+    val externalUri = java.net.URI("https://aviationweather.gov/api/data/metar?ids=UTAM")
+    val localhostUri = java.net.URI("http://127.0.0.1:8080/test")
+    val privateLanUri = java.net.URI("http://192.168.1.50/wdr")
+    val publicIpUri = java.net.URI("http://217.174.229.206:8181/cgi-bin/wdr")
+
+    // DIRECT always returns NO_PROXY
+    val directCfg = com.example.data.ServerConfig(proxyMode = com.example.data.ProxyMode.DIRECT)
+    assertEquals(listOf(java.net.Proxy.NO_PROXY), com.example.network.NetworkProxyHelper.resolveProxies(externalUri, directCfg))
+    assertEquals(null, com.example.network.NetworkProxyHelper.resolveCredentials(directCfg, externalUri))
+
+    // HTTP manual proxy
+    val httpCfg = com.example.data.ServerConfig(
+      proxyMode = com.example.data.ProxyMode.HTTP,
+      proxyHost = "http://proxy.corp.local:3128/",
+      proxyPort = 3128,
+      proxyUsername = "pilot_proxy",
+      proxyPassword = "secret_password",
+      proxyBypassLocalIp = true,
+    )
+    val httpProxies = com.example.network.NetworkProxyHelper.resolveProxies(externalUri, httpCfg)
+    assertEquals(1, httpProxies.size)
+    assertEquals(java.net.Proxy.Type.HTTP, httpProxies.first().type())
+    val httpAddr = httpProxies.first().address() as java.net.InetSocketAddress
+    assertEquals("proxy.corp.local", httpAddr.hostString)
+    assertEquals(3128, httpAddr.port)
+    assertEquals("pilot_proxy" to "secret_password", com.example.network.NetworkProxyHelper.resolveCredentials(httpCfg, externalUri))
+
+    // Local/LAN hosts are bypassed when proxyBypassLocalIp = true, public IP goes via proxy
+    assertTrue(com.example.network.NetworkProxyHelper.isLocalOrInternalHost("127.0.0.1"))
+    assertTrue(com.example.network.NetworkProxyHelper.isLocalOrInternalHost("localhost"))
+    assertTrue(com.example.network.NetworkProxyHelper.isLocalOrInternalHost("10.1.2.3"))
+    assertTrue(com.example.network.NetworkProxyHelper.isLocalOrInternalHost("192.168.1.50"))
+    assertTrue(com.example.network.NetworkProxyHelper.isLocalOrInternalHost("172.16.5.4"))
+    assertFalse(com.example.network.NetworkProxyHelper.isLocalOrInternalHost("217.174.229.206"))
+    assertEquals(listOf(java.net.Proxy.NO_PROXY), com.example.network.NetworkProxyHelper.resolveProxies(localhostUri, httpCfg))
+    assertEquals(listOf(java.net.Proxy.NO_PROXY), com.example.network.NetworkProxyHelper.resolveProxies(privateLanUri, httpCfg))
+    assertEquals(java.net.Proxy.Type.HTTP, com.example.network.NetworkProxyHelper.resolveProxies(publicIpUri, httpCfg).first().type())
+
+    // Disabling local bypass routes LAN through proxy as well
+    val noBypassCfg = httpCfg.copy(proxyBypassLocalIp = false)
+    assertEquals(java.net.Proxy.Type.HTTP, com.example.network.NetworkProxyHelper.resolveProxies(privateLanUri, noBypassCfg).first().type())
+
+    // SOCKS5 manual proxy
+    val socksCfg = com.example.data.ServerConfig(
+      proxyMode = com.example.data.ProxyMode.SOCKS,
+      proxyHost = "socks.corp.local",
+      proxyPort = 1080,
+    )
+    val socksProxy = com.example.network.NetworkProxyHelper.resolveProxies(externalUri, socksCfg).first()
+    assertEquals(java.net.Proxy.Type.SOCKS, socksProxy.type())
+    assertEquals(1080, (socksProxy.address() as java.net.InetSocketAddress).port)
+
+    // SYSTEM mode from env vars (with URL-encoded credentials & NO_PROXY)
+    val envMap = mapOf(
+      "HTTPS_PROXY" to "http://corp%20user:p%40ss@sys-proxy.corp:8443",
+      "NO_PROXY" to "localhost,.internal,217.174.229.206",
+    )
+    val sysCfg = com.example.data.ServerConfig(proxyMode = com.example.data.ProxyMode.SYSTEM)
+    val sysProxy = com.example.network.NetworkProxyHelper.resolveProxies(
+      uri = externalUri,
+      config = sysCfg,
+      envProvider = { envMap[it] },
+      propProvider = { null },
+    ).first()
+    assertEquals(java.net.Proxy.Type.HTTP, sysProxy.type())
+    assertEquals("sys-proxy.corp", (sysProxy.address() as java.net.InetSocketAddress).hostString)
+    assertEquals(8443, (sysProxy.address() as java.net.InetSocketAddress).port)
+    assertEquals(
+      "corp user" to "p@ss",
+      com.example.network.NetworkProxyHelper.resolveCredentials(
+        config = sysCfg,
+        uri = externalUri,
+        envProvider = { envMap[it] },
+        propProvider = { null },
+      ),
+    )
+    assertEquals(
+      listOf(java.net.Proxy.NO_PROXY),
+      com.example.network.NetworkProxyHelper.resolveProxies(
+        uri = publicIpUri,
+        config = sysCfg,
+        envProvider = { envMap[it] },
+        propProvider = { null },
+      ),
+    )
+
+    // SYSTEM mode from JVM properties
+    val propsMap = mapOf(
+      "https.proxyHost" to "jvm-proxy.corp",
+      "https.proxyPort" to "8888",
+      "https.proxyUser" to "jvmUser",
+      "https.proxyPassword" to "jvmPass",
+    )
+    val propProxy = com.example.network.NetworkProxyHelper.resolveProxies(
+      uri = externalUri,
+      config = sysCfg,
+      envProvider = { null },
+      propProvider = { propsMap[it] },
+    ).first()
+    assertEquals("jvm-proxy.corp", (propProxy.address() as java.net.InetSocketAddress).hostString)
+    assertEquals(8888, (propProxy.address() as java.net.InetSocketAddress).port)
+    assertEquals(
+      "jvmUser" to "jvmPass",
+      com.example.network.NetworkProxyHelper.resolveCredentials(
+        config = sysCfg,
+        uri = externalUri,
+        envProvider = { null },
+        propProvider = { propsMap[it] },
+      ),
+    )
+  }
+
+  @Test
+  fun `android SharedPreferences persists proxy settings and ViewModel updates NetworkProxyHelper safely`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val storage = com.example.data.SharedPreferencesServerConfigStorage(context)
+    val targetCfg = com.example.data.ServerConfig(
+      url = "http://217.174.229.206:8181/cgi-bin/wdr",
+      username = "meteo",
+      password = "meteo",
+      proxyMode = com.example.data.ProxyMode.HTTP,
+      proxyHost = "10.10.20.5",
+      proxyPort = 3128,
+      proxyUsername = "corp_user",
+      proxyPassword = "top_secret_proxy_pw",
+      proxyBypassLocalIp = false,
+    )
+    storage.saveConfig(targetCfg)
+    val reloaded = com.example.data.SharedPreferencesServerConfigStorage(context).loadConfig()
+    assertEquals(com.example.data.ProxyMode.HTTP, reloaded.proxyMode)
+    assertEquals("10.10.20.5", reloaded.proxyHost)
+    assertEquals(3128, reloaded.proxyPort)
+    assertEquals("corp_user", reloaded.proxyUsername)
+    assertEquals("top_secret_proxy_pw", reloaded.proxyPassword)
+    assertFalse(reloaded.proxyBypassLocalIp)
+
+    val vm = MeteoViewModel(
+      serverConfigStorage = storage,
+      unitPreferencesStorage = InMemoryUnitPreferencesStorage(),
+      autoFetch = false,
+    )
+    val updatedCfg = targetCfg.copy(proxyMode = com.example.data.ProxyMode.SOCKS, proxyPort = 1085)
+    vm.updateServerConfig(updatedCfg, fetchNow = false)
+    assertEquals(com.example.data.ProxyMode.SOCKS, com.example.network.NetworkProxyHelper.activeConfig.proxyMode)
+    assertEquals(1085, com.example.network.NetworkProxyHelper.activeConfig.proxyPort)
+    val logsText = vm.uiState.value.logs.joinToString("\n") { it.message }
+    assertFalse(logsText.contains("top_secret_proxy_pw"))
+    assertFalse(logsText.contains("corp_user"))
+  }
+
+  @Test
+  fun `UTAM aerodrome has exact 222m 728ft elevation and 354 174 runway headings`() {
+    val utam = AirportCatalog.findOrDefault("UTAM")
+    assertEquals(222, utam.elevationMeters)
+    assertEquals(728, UnitConverter.metersToFeet(utam.elevationMeters))
+    assertEquals(2, utam.runways.size)
+    assertTrue(utam.runways.all { it.primaryHeadingDeg == 354 && it.reciprocalHeadingDeg == 174 })
+    assertEquals("35L", utam.runways[0].primaryDesignator)
+    assertEquals("17R", utam.runways[0].reciprocalDesignator)
+    assertEquals("35R", utam.runways[1].primaryDesignator)
+    assertEquals("17L", utam.runways[1].reciprocalDesignator)
+  }
+
+  @Test
+  fun `three cockpit themes and bilingual EN RU language switch work in ViewModel and SettingsScreen`() {
+    val darkBlue = com.example.ui.theme.DarkBlueNightMeteoPalette
+    assertTrue(darkBlue.panelSurface.blue > darkBlue.panelSurface.red)
+    assertTrue(com.example.ui.theme.NightMeteoPalette.panelSurface.red > com.example.ui.theme.NightMeteoPalette.panelSurface.blue)
+
+    val vm = MeteoViewModel(
+      unitPreferencesStorage = InMemoryUnitPreferencesStorage(),
+      autoFetch = false,
+    )
+    vm.setThemeMode(com.example.model.CockpitThemeMode.NIGHT_DARK_BLUE)
+    assertTrue(vm.uiState.value.isNightMode)
+    assertEquals(com.example.model.CockpitThemeMode.NIGHT_DARK_BLUE, vm.uiState.value.themeMode)
+    assertEquals(com.example.model.CockpitThemeMode.NIGHT_DARK_BLUE, vm.uiState.value.preferredNightTheme)
+
+    vm.setAppLanguage(com.example.model.AppLanguage.EN)
+    assertEquals(com.example.model.AppLanguage.EN, vm.uiState.value.appLanguage)
+
+    composeTestRule.setContent {
+      val state by vm.uiState.collectAsState()
+      MeteoTabloTheme(themeMode = state.themeMode) {
+        com.example.ui.SettingsScreen(
+          station = state.station,
+          weather = state.weather,
+          primaryRunwayCalc = state.primaryRunwayCalc,
+          windUnit = state.windUnit,
+          pressureUnit = state.pressureUnit,
+          cloudAltitudeUnit = state.cloudAltitudeUnit,
+          visibilityUnit = state.visibilityUnit,
+          isNightMode = state.isNightMode,
+          themeMode = state.themeMode,
+          appLanguage = state.appLanguage,
+          isFullscreen = false,
+          alertConfig = state.alertConfig,
+          autoRefreshEnabled = state.autoRefreshEnabled,
+          autoRefreshIntervalMinutes = state.autoRefreshIntervalMinutes,
+          onBack = {},
+          onSelectUnitSystem = {},
+          onSelectWindUnit = {},
+          onSelectPressureUnit = {},
+          onSelectCloudAltitudeUnit = {},
+          onSelectVisibilityUnit = {},
+          onToggleNight = vm::toggleNightMode,
+          onSetNightMode = vm::setNightMode,
+          onSelectThemeMode = vm::setThemeMode,
+          onSelectAppLanguage = vm::setAppLanguage,
+          onToggleFullscreen = {},
+          onToggleAutoRefresh = {},
+          onSelectAutoRefreshInterval = {},
+          onUpdateAlertConfig = {},
+          onOpenServerSettings = {},
+          onOpenAlertsSettings = {},
+        )
+      }
+    }
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("settings_theme_status").assertTextContains("Dark Blue", substring = true)
+    composeTestRule.onNodeWithText("Interface Language", substring = true).performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("settings_language_EN").performScrollTo().assertIsDisplayed()
+  }
+
+  @Test
+  fun `okhttp clients configure Proxy from system properties and respect wildcard nonProxyHosts`() {
+    val prevConfigs = com.example.network.NetworkProxyHelper.activeConfig
+    val keys = listOf("http.proxyHost", "http.proxyPort", "https.proxyHost", "https.proxyPort", "http.nonProxyHosts")
+    val prevProps = keys.associateWith { System.getProperty(it) }
+    try {
+      com.example.network.NetworkProxyHelper.updateActiveConfig(
+        com.example.data.ServerConfig(proxyMode = com.example.data.ProxyMode.SYSTEM),
+      )
+      System.setProperty("http.proxyHost", "http-proxy.corp.local")
+      System.setProperty("http.proxyPort", "3128")
+      System.setProperty("https.proxyHost", "https-proxy.corp.local")
+      System.setProperty("https.proxyPort", "8443")
+      System.setProperty("http.nonProxyHosts", "localhost|127.*|192.168.*|*.internal")
+
+      val awcClient = com.example.network.AviationWeatherGovServiceFactory.createOkHttpClient()
+      val awcProxy = awcClient.proxy
+      assertTrue(awcProxy != null && awcProxy.type() == java.net.Proxy.Type.HTTP)
+      val awcAddr = awcProxy!!.address() as java.net.InetSocketAddress
+      assertEquals("https-proxy.corp.local", awcAddr.hostString)
+      assertEquals(8443, awcAddr.port)
+
+      // External network manager client also configures OkHttp Proxy from system properties
+      System.clearProperty("http.nonProxyHosts")
+      val netClient = com.example.network.AviationWeatherNetworkManager.defaultOkHttpClient()
+      val netProxy = netClient.proxy
+      assertTrue(netProxy != null && netProxy.type() == java.net.Proxy.Type.HTTP)
+      assertEquals("https-proxy.corp.local", (netProxy!!.address() as java.net.InetSocketAddress).hostString)
+
+      // Server client honors http.nonProxyHosts wildcard exclusion
+      System.setProperty("http.nonProxyHosts", "localhost|127.*|192.168.*|217.174.*")
+      val lanServerClient = com.example.network.MeteoServerRetrofitFactory.createOkHttpClient(
+        com.example.data.ServerConfig(url = "http://217.174.229.206:8181/cgi-bin/wdr"),
+      )
+      assertEquals(java.net.Proxy.NO_PROXY, lanServerClient.proxy)
+
+      val externalServerClient = com.example.network.MeteoServerRetrofitFactory.createOkHttpClient(
+        com.example.data.ServerConfig(url = "http://meteo.external.org:8080/wdr"),
+      )
+      assertEquals(java.net.Proxy.Type.HTTP, externalServerClient.proxy?.type())
+      assertEquals("http-proxy.corp.local", (externalServerClient.proxy?.address() as java.net.InetSocketAddress).hostString)
+      assertEquals(3128, (externalServerClient.proxy?.address() as java.net.InetSocketAddress).port)
+    } finally {
+      com.example.network.NetworkProxyHelper.updateActiveConfig(prevConfigs)
+      keys.forEach { k ->
+        val old = prevProps[k]
+        if (old == null) System.clearProperty(k) else System.setProperty(k, old)
+      }
+    }
+  }
 }
+

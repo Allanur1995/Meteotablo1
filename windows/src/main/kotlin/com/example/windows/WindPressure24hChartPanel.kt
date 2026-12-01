@@ -5,6 +5,7 @@ import com.example.domain.D3TrendChartPoint
 import com.example.domain.D3TrendsChartDataBuilder
 import com.example.domain.D3TrendsDashboardModel
 import com.example.domain.UnitConverter
+import com.example.model.AppLanguage
 import com.example.model.PressureUnit
 import com.example.model.UnitSystem
 import java.awt.BasicStroke
@@ -69,6 +70,10 @@ class WindPressure24hChartPanel(
     font = Font("Consolas", Font.BOLD, 14)
   }
   private val kpiRow = JPanel(GridLayout(1, 4, 8, 4))
+  private val windKpiTitle = JLabel("Ветер за 24ч").apply { font = Font("Segoe UI", Font.BOLD, 11) }
+  private val visKpiTitle = JLabel("Видимость").apply { font = Font("Segoe UI", Font.BOLD, 11) }
+  private val qnhKpiTitle = JLabel("Давление QNH").apply { font = Font("Segoe UI", Font.BOLD, 11) }
+  private val countKpiTitle = JLabel("Наблюдений 24ч").apply { font = Font("Segoe UI", Font.BOLD, 11) }
   private val windKpiCard = JPanel(BorderLayout(2, 2))
   private val visKpiCard = JPanel(BorderLayout(2, 2))
   private val qnhKpiCard = JPanel(BorderLayout(2, 2))
@@ -91,6 +96,7 @@ class WindPressure24hChartPanel(
   private var currentUnitSystem: UnitSystem = UnitSystem.IMPERIAL
   private var lastState: DesktopUiState? = null
   private var showVisibilityMode: Boolean = true
+  private var lastTableEnglish: Boolean? = null
 
   init {
     border = BorderFactory.createEmptyBorder(8, 8, 8, 8)
@@ -111,13 +117,13 @@ class WindPressure24hChartPanel(
     headerPanel.add(titleStack, BorderLayout.WEST)
     headerPanel.add(actionRow, BorderLayout.EAST)
 
-    windKpiCard.add(JLabel("Ветер за 24ч").apply { font = Font("Segoe UI", Font.BOLD, 11) }, BorderLayout.NORTH)
+    windKpiCard.add(windKpiTitle, BorderLayout.NORTH)
     windKpiCard.add(windKpiValue, BorderLayout.CENTER)
-    visKpiCard.add(JLabel("Видимость").apply { font = Font("Segoe UI", Font.BOLD, 11) }, BorderLayout.NORTH)
+    visKpiCard.add(visKpiTitle, BorderLayout.NORTH)
     visKpiCard.add(visKpiValue, BorderLayout.CENTER)
-    qnhKpiCard.add(JLabel("Давление QNH").apply { font = Font("Segoe UI", Font.BOLD, 11) }, BorderLayout.NORTH)
+    qnhKpiCard.add(qnhKpiTitle, BorderLayout.NORTH)
     qnhKpiCard.add(qnhKpiValue, BorderLayout.CENTER)
-    countKpiCard.add(JLabel("Наблюдений 24ч").apply { font = Font("Segoe UI", Font.BOLD, 11) }, BorderLayout.NORTH)
+    countKpiCard.add(countKpiTitle, BorderLayout.NORTH)
     countKpiCard.add(countKpiValue, BorderLayout.CENTER)
 
     kpiRow.isOpaque = false
@@ -198,20 +204,50 @@ class WindPressure24hChartPanel(
       pressureUnit = state.pressureUnit,
     )
 
-    titleLabel.text = "24ч История METAR и Тренды · ${model.icao} (${model.city})"
+    val en = state.appLanguage == AppLanguage.EN
+    titleLabel.text = if (en) {
+      "24h METAR History & Trends · ${model.icao} (${model.city})"
+    } else {
+      "24ч История METAR и Тренды · ${model.icao} (${model.city})"
+    }
     titleLabel.foreground = pal.textPrimary
     subtitleLabel.text = if (showVisibilityMode) {
-      "Ось слева: Ветер/Порывы (${state.windUnit.label}) · Ось справа: Видимость (км) · ${model.points.size} точек"
+      if (en) {
+        "Left Axis: Wind/Gusts (${state.windUnit.label}) · Right Axis: Visibility (km) · ${model.points.size} pts"
+      } else {
+        "Ось слева: Ветер/Порывы (${state.windUnit.label}) · Ось справа: Видимость (км) · ${model.points.size} точек"
+      }
     } else {
-      "Ось слева: Ветер/Порывы (${state.windUnit.label}) · Ось справа: QNH (${state.pressureUnit.label}) · ${model.points.size} точек"
+      if (en) {
+        "Left Axis: Wind/Gusts (${state.windUnit.label}) · Right Axis: QNH (${state.pressureUnit.label}) · ${model.points.size} pts"
+      } else {
+        "Ось слева: Ветер/Порывы (${state.windUnit.label}) · Ось справа: QNH (${state.pressureUnit.label}) · ${model.points.size} точек"
+      }
     }
     subtitleLabel.foreground = pal.textSecondary
 
     val isLoadingTarget = state.loadingHistoryIcao?.equals(activeIcao, ignoreCase = true) == true || state.isLoadingHistory
     refreshBtn.isEnabled = !isLoadingTarget
-    refreshBtn.text = if (isLoadingTarget) "Загрузка..." else "Обновить 24ч"
-    modeToggleBtn.text = if (showVisibilityMode) "Тренд: Ветер + Видимость" else "Тренд: Ветер + QNH"
-    unitToggleBtn.text = if (currentUnitSystem == UnitSystem.METRIC) "Metric (hPa, м/с)" else "Imperial (inHg, kt)"
+    refreshBtn.text = if (isLoadingTarget) {
+      if (en) "Loading..." else "Загрузка..."
+    } else {
+      if (en) "Refresh 24h" else "Обновить 24ч"
+    }
+    modeToggleBtn.text = if (showVisibilityMode) {
+      if (en) "Trend: Wind + Visibility" else "Тренд: Ветер + Видимость"
+    } else {
+      if (en) "Trend: Wind + QNH" else "Тренд: Ветер + QNH"
+    }
+    unitToggleBtn.text = if (currentUnitSystem == UnitSystem.METRIC) {
+      if (en) "Metric (hPa, m/s)" else "Metric (hPa, м/с)"
+    } else {
+      "Imperial (inHg, kt)"
+    }
+    exportBtn.text = if (en) "Export TXT / HTML" else "Экспорт TXT / HTML"
+    backBtn.text = if (en) "← Board" else "← На табло"
+
+    DesktopThemeHelper.applyThemeTree(this, pal, skipComponents = setOf(chartCanvas))
+    background = pal.bezelSurface
 
     listOf(modeToggleBtn, backBtn, refreshBtn, unitToggleBtn, exportBtn).forEach { btn ->
       DesktopThemeHelper.styleButton(
@@ -254,6 +290,10 @@ class WindPressure24hChartPanel(
     airportChipsPanel.revalidate()
     airportChipsPanel.repaint()
 
+    windKpiTitle.text = if (en) "24h Wind" else "Ветер за 24ч"
+    visKpiTitle.text = if (en) "Visibility" else "Видимость"
+    qnhKpiTitle.text = if (en) "QNH Pressure" else "Давление QNH"
+    countKpiTitle.text = if (en) "24h Observations" else "Наблюдений 24ч"
     listOf(windKpiCard, visKpiCard, qnhKpiCard, countKpiCard).forEach { card ->
       card.background = pal.fieldBackground
       card.border = BorderFactory.createCompoundBorder(
@@ -268,11 +308,21 @@ class WindPressure24hChartPanel(
     visKpiValue.foreground = pal.headwindPositive
     qnhKpiValue.text = "${model.formattedPressureRange()} · Δ ${model.formattedPressureDelta()}"
     qnhKpiValue.foreground = pal.accentCyan
-    countKpiValue.text = "${entries.size} сводок (24ч)"
+    countKpiValue.text = if (en) "${entries.size} reports (24h)" else "${entries.size} сводок (24ч)"
     countKpiValue.foreground = pal.textPrimary
 
-    chartCanvas.updateModel(model, pal, showVisibilityMode)
+    chartCanvas.updateModel(model, pal, showVisibilityMode, en)
 
+    if (lastTableEnglish != en) {
+      lastTableEnglish = en
+      historyModel.setColumnIdentifiers(
+        if (en) {
+          arrayOf("UTC", "Wind", "Gusts", "Visibility", "Ceiling", "QNH", "T / DP", "METAR")
+        } else {
+          arrayOf("UTC", "Ветер", "Порывы", "Видимость", "ВНГО", "QNH", "T / DP", "METAR")
+        },
+      )
+    }
     historyTable.background = pal.fieldBackground
     historyTable.foreground = pal.textPrimary
     historyTable.gridColor = pal.border
@@ -287,11 +337,13 @@ class WindPressure24hChartPanel(
     entries.sortedByDescending { it.observedAtMillis }.forEach { entry ->
       val spd = UnitConverter.formatWindSpeedValue(entry.windSpeedKt, state.windUnit)
       val gust = entry.gustKt?.let { "${UnitConverter.formatWindSpeedValue(it, state.windUnit)} ${state.windUnit.label}" } ?: "—"
-      val vis = entry.visibilityMeters?.let { if (it >= 9999) "≥10 км" else "${it} м" } ?: "—"
+      val vis = entry.visibilityMeters?.let {
+        if (it >= 9999) (if (en) "≥10 km" else "≥10 км") else (if (en) "$it m" else "$it м")
+      } ?: "—"
       val ceil = entry.ceilingFeet?.let { "$it ft" } ?: "—"
       val qnh = when (state.pressureUnit) {
-        PressureUnit.HPA -> entry.qnhHpa?.let { "$it гПа" } ?: "—"
-        PressureUnit.INHG -> entry.qnhInHg?.let { String.format(Locale.US, "%.2f дм", it) } ?: "—"
+        PressureUnit.HPA -> entry.qnhHpa?.let { if (en) "$it hPa" else "$it гПа" } ?: "—"
+        PressureUnit.INHG -> entry.qnhInHg?.let { String.format(Locale.US, if (en) "%.2f inHg" else "%.2f дм", it) } ?: "—"
       }
       val tdp = "${entry.temperatureC ?: "--"}/${entry.dewPointC ?: "--"} °C"
       historyModel.addRow(
@@ -315,6 +367,7 @@ private class DualAxisChartCanvas : JPanel() {
   private var palette: DesktopPalette = DayDesktopPalette
   private var hoveredIndex: Int? = null
   private var visibilityMode: Boolean = true
+  private var isEnglish: Boolean = false
 
   init {
     preferredSize = Dimension(880, 290)
@@ -332,10 +385,11 @@ private class DualAxisChartCanvas : JPanel() {
     })
   }
 
-  fun updateModel(newModel: D3TrendsDashboardModel, newPalette: DesktopPalette, showVisibility: Boolean) {
+  fun updateModel(newModel: D3TrendsDashboardModel, newPalette: DesktopPalette, showVisibility: Boolean, isEnglish: Boolean = false) {
     model = newModel
     palette = newPalette
     visibilityMode = showVisibility
+    this.isEnglish = isEnglish
     background = newPalette.fieldBackground
     border = BorderFactory.createLineBorder(newPalette.border, 1)
     repaint()
@@ -367,7 +421,11 @@ private class DualAxisChartCanvas : JPanel() {
       if (m == null || pts.isEmpty()) {
         g2.color = palette.textMuted
         g2.font = Font("Segoe UI", Font.PLAIN, 13)
-        val msg = "Нажмите «Обновить 24ч» для загрузки архивных сводок ветра, видимости и давления"
+        val msg = if (isEnglish) {
+          "Click \"Refresh 24h\" to load archived wind, visibility and QNH reports"
+        } else {
+          "Нажмите «Обновить 24ч» для загрузки архивных сводок ветра, видимости и давления"
+        }
         val fm = g2.fontMetrics
         g2.drawString(msg, ((width - fm.stringWidth(msg)) / 2).coerceAtLeast(16), height / 2)
         return
@@ -410,7 +468,8 @@ private class DualAxisChartCanvas : JPanel() {
         if (visibilityMode) {
           val visTick = (10.0 * ratio)
           g2.color = visColor
-          g2.drawString("${String.format(Locale.US, "%.1f", visTick)}км", (right + 6).toInt(), (y + 4).toInt())
+          val unitKm = if (isEnglish) "km" else "км"
+          g2.drawString("${String.format(Locale.US, "%.1f", visTick)}$unitKm", (right + 6).toInt(), (y + 4).toInt())
         } else {
           val qTick = qMin + qSpan * ratio
           val qStr = if (isInHg) String.format(Locale.US, "%.2f", qTick) else "${qTick.roundToInt()}"
@@ -543,12 +602,12 @@ private class DualAxisChartCanvas : JPanel() {
       // Legend Header
       g2.font = Font("Segoe UI", Font.BOLD, 11)
       g2.color = palette.metarAmber
-      g2.drawString("— Ветер (${m.windUnit.label})", left.toInt(), 16)
+      g2.drawString(if (isEnglish) "— Wind (${m.windUnit.label})" else "— Ветер (${m.windUnit.label})", left.toInt(), 16)
       g2.color = palette.tailwindNegative
-      g2.drawString("-- Порывы", (left + 120).toInt(), 16)
+      g2.drawString(if (isEnglish) "-- Gusts" else "-- Порывы", (left + 120).toInt(), 16)
       if (visibilityMode) {
         g2.color = visColor
-        g2.drawString("— Видимость (км)", (left + 210).toInt(), 16)
+        g2.drawString(if (isEnglish) "— Visibility (km)" else "— Видимость (км)", (left + 210).toInt(), 16)
       } else {
         g2.color = palette.accentCyan
         g2.drawString("— QNH (${m.pressureUnit.label})", (left + 210).toInt(), 16)
@@ -565,14 +624,15 @@ private class DualAxisChartCanvas : JPanel() {
 
         val gStr = pt.gustDisplay?.let { " (G${it.roundToInt()})" }.orEmpty()
         val rightTip = if (visibilityMode) {
-          "Вид. ${D3TrendsDashboardModel.formatVisibility(pt.visibilityMeters)}"
+          "${if (isEnglish) "Vis." else "Вид."} ${D3TrendsDashboardModel.formatVisibility(pt.visibilityMeters)}"
         } else {
           val qStr = pt.pressureDisplay?.let {
             if (isInHg) String.format(Locale.US, "%.2f", it) else "${it.roundToInt()}"
           } ?: "--"
           "QNH $qStr ${m.pressureUnit.label}"
         }
-        val tip = "${pt.observationTimeUtc} · Ветер ${pt.windDisplay.roundToInt()} ${m.windUnit.label}$gStr · $rightTip"
+        val windLbl = if (isEnglish) "Wind" else "Ветер"
+        val tip = "${pt.observationTimeUtc} · $windLbl ${pt.windDisplay.roundToInt()} ${m.windUnit.label}$gStr · $rightTip"
         g2.font = Font("Consolas", Font.BOLD, 11)
         val fm = g2.fontMetrics
         val boxW = fm.stringWidth(tip) + 16

@@ -18,10 +18,12 @@ object DesktopMapTileCache {
   private const val MAX_MEMORY_TILES = 180
   private const val FAILURE_COOLDOWN_MS = 30_000L
 
-  private val client: OkHttpClient = OkHttpClient.Builder()
-    .connectTimeout(7, TimeUnit.SECONDS)
-    .readTimeout(10, TimeUnit.SECONDS)
-    .build()
+  private val client: OkHttpClient = com.example.network.NetworkProxyHelper.applyProxy(
+    OkHttpClient.Builder()
+      .connectTimeout(7, TimeUnit.SECONDS)
+      .readTimeout(10, TimeUnit.SECONDS),
+    externalOnly = true,
+  ).build()
 
   private val memoryCache: MutableMap<String, BufferedImage> = Collections.synchronizedMap(
     object : LinkedHashMap<String, BufferedImage>(MAX_MEMORY_TILES, 0.75f, true) {

@@ -27,10 +27,12 @@ import okhttp3.Request
 object AndroidMapTileLoader {
   private val memoryCache = object : LruCache<String, ImageBitmap>(180) {}
   private val inFlight: MutableSet<String> = Collections.synchronizedSet(mutableSetOf())
-  private val client = OkHttpClient.Builder()
-    .connectTimeout(8, TimeUnit.SECONDS)
-    .readTimeout(10, TimeUnit.SECONDS)
-    .build()
+  private val client = com.example.network.NetworkProxyHelper.applyProxy(
+    OkHttpClient.Builder()
+      .connectTimeout(8, TimeUnit.SECONDS)
+      .readTimeout(10, TimeUnit.SECONDS),
+    externalOnly = true,
+  ).build()
 
   fun getCached(key: String): ImageBitmap? = memoryCache.get(key)
 

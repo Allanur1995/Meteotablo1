@@ -1,5 +1,6 @@
 package com.example.data
 
+import com.example.network.NetworkProxyHelper
 import com.example.network.SessionCookieJar
 import java.nio.charset.Charset
 import java.util.concurrent.TimeUnit
@@ -51,17 +52,25 @@ class UmasWdrClient(
     val errorMessage: String? = null,
   )
 
-  private val client: OkHttpClient = OkHttpClient.Builder()
-    .cookieJar(cookieJar)
-    .protocols(listOf(Protocol.HTTP_1_1))
-    .followRedirects(true)
-    .followSslRedirects(true)
-    .connectTimeout(15, TimeUnit.SECONDS)
-    .readTimeout(30, TimeUnit.SECONDS)
-    .writeTimeout(15, TimeUnit.SECONDS)
-    .build()
+  @Volatile
+  private var lastConfig: ServerConfig? = null
+
+  private val client: OkHttpClient by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+    NetworkProxyHelper.applyProxy(
+      OkHttpClient.Builder()
+        .cookieJar(cookieJar)
+        .protocols(listOf(Protocol.HTTP_1_1))
+        .followRedirects(true)
+        .followSslRedirects(true)
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(30, TimeUnit.SECONDS)
+        .writeTimeout(15, TimeUnit.SECONDS),
+      configProvider = { lastConfig ?: NetworkProxyHelper.activeConfig },
+    ).build()
+  }
 
   fun fetchStation(icao: String, config: ServerConfig): WdrFetchResult {
+    lastConfig = config
     val cleanIcao = icao.trim().uppercase()
     val logs = mutableListOf<String>()
     val wdrHttpUrl = resolveWdrUrl(config.url)
@@ -217,6 +226,7 @@ class UmasWdrClient(
     config: ServerConfig,
     maxBulletins: Int = 24,
   ): WdrHistoryResult {
+    lastConfig = config
     val cleanIcao = icao.trim().uppercase()
     val logs = mutableListOf<String>()
     val wdrHttpUrl = resolveWdrUrl(config.url)

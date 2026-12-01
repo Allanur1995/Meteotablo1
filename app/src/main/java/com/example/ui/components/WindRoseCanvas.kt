@@ -490,6 +490,7 @@ fun WindRoseCanvas(
       )
     }
   }
+  }
 }
 
 @Composable

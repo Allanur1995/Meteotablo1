@@ -78,22 +78,28 @@ object AviationWeatherGovServiceFactory {
     .addLast(KotlinJsonAdapterFactory())
     .build()
 
-  fun createOkHttpClient(): OkHttpClient {
+  fun createOkHttpClient(baseUrl: String = BASE_URL): OkHttpClient {
     val logging = HttpLoggingInterceptor().apply {
       level = HttpLoggingInterceptor.Level.BASIC
     }
-    return OkHttpClient.Builder()
-      .connectTimeout(15, TimeUnit.SECONDS)
-      .readTimeout(20, TimeUnit.SECONDS)
-      .writeTimeout(15, TimeUnit.SECONDS)
-      .retryOnConnectionFailure(true)
-      .addInterceptor(logging)
-      .build()
+    val targetUri = runCatching { java.net.URI(baseUrl) }.getOrNull()
+    return NetworkProxyHelper.applyProxy(
+      OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(20, TimeUnit.SECONDS)
+        .writeTimeout(15, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(true)
+        .addInterceptor(logging),
+      targetUri = targetUri,
+      externalOnly = true,
+    ).build()
   }
+
+  fun createOkHttpClient(): OkHttpClient = createOkHttpClient(BASE_URL)
 
   fun create(
     baseUrl: String = BASE_URL,
-    okHttpClient: OkHttpClient = createOkHttpClient(),
+    okHttpClient: OkHttpClient = createOkHttpClient(baseUrl),
     moshi: Moshi = createMoshi(),
   ): AviationWeatherGovService {
     val normalizedUrl = if (baseUrl.endsWith("/")) baseUrl else "$baseUrl/"

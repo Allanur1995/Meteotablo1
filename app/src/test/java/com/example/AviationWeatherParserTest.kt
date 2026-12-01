@@ -48,8 +48,9 @@ class AviationWeatherParserTest {
     assertEquals(7, decoded.dewPointC)
     assertEquals(1023, decoded.qnhHpa)
     assertEquals(767, decoded.qnhMmHg)
-    assertEquals(1000, decoded.qfeHpa)
-    assertEquals(750, decoded.qfeMmHg)
+    assertEquals(222, utam.elevationMeters)
+    assertEquals(996, decoded.qfeHpa)
+    assertEquals(747, decoded.qfeMmHg)
     assertNotNull(decoded.frictionCoeff)
     assertEquals(0.70, decoded.frictionCoeff!!, 0.001)
 

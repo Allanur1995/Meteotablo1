@@ -25,3 +25,4 @@ dependencyResolutionManagement {
 rootProject.name = "Meteotablo"
 
 include(":app")
+include(":windows")

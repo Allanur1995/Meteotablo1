@@ -24,6 +24,28 @@ enum class DataSourceMode(
   }
 }
 
+enum class ProxyMode(
+  val id: String,
+  val labelRu: String,
+  val labelEn: String,
+) {
+  SYSTEM("system", "Системный прокси (ОС)", "System Proxy (OS)"),
+  DIRECT("direct", "Без прокси (Напрямую)", "Direct (No Proxy)"),
+  HTTP("http", "HTTP / HTTPS прокси", "HTTP / HTTPS Proxy"),
+  SOCKS("socks", "SOCKS5 прокси", "SOCKS5 Proxy");
+
+  fun localizedLabel(isEnglish: Boolean): String = if (isEnglish) labelEn else labelRu
+
+  companion object {
+    fun fromIdOrName(raw: String?): ProxyMode {
+      val clean = raw?.trim().orEmpty()
+      return entries.firstOrNull {
+        it.id.equals(clean, ignoreCase = true) || it.name.equals(clean, ignoreCase = true)
+      } ?: SYSTEM
+    }
+  }
+}
+
 data class ServerConfig(
   val url: String = DEFAULT_SERVER_URL,
   val username: String = DEFAULT_USERNAME,
@@ -34,6 +56,12 @@ data class ServerConfig(
   val useAviationWeatherGov: Boolean = true,
   val useNoaaTgftp: Boolean = true,
   val useVatsimMetar: Boolean = true,
+  val proxyMode: ProxyMode = ProxyMode.SYSTEM,
+  val proxyHost: String = "",
+  val proxyPort: Int = 8080,
+  val proxyUsername: String = "",
+  val proxyPassword: String = "",
+  val proxyBypassLocalIp: Boolean = true,
 ) {
   fun resolvedMode(): DataSourceMode = when {
     !useCustomServer && fallbackToNoaa -> DataSourceMode.INTERNET_ONLY

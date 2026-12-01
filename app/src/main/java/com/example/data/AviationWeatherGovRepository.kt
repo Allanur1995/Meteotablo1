@@ -22,9 +22,12 @@ import kotlinx.coroutines.withContext
  * aviationweather.gov REST API via [AviationWeatherGovService].
  */
 class AviationWeatherGovRepository(
-  private val service: AviationWeatherGovService = AviationWeatherGovServiceFactory.create(),
+  service: AviationWeatherGovService? = null,
   private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
+  private val service: AviationWeatherGovService by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+    service ?: AviationWeatherGovServiceFactory.create()
+  }
 
   data class MetarTafFetchResult(
     val icao: String,

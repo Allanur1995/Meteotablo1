@@ -657,6 +657,221 @@ class DesktopSmokeTest {
     )
     assertTrue(glossaryMatches.any { it.code == "FZ" || it.example.contains("FZRA") })
   }
+
+  @Test
+  fun `desktop proxy storage persists settings syncs NetworkProxyHelper and never logs proxy secrets`() {
+    val cfgFile = File.createTempFile("meteotablo_win_proxy", ".properties")
+    cfgFile.deleteOnExit()
+    cfgFile.delete()
+
+    val serverStorage = DesktopServerConfigStorage(cfgFile)
+    val proxyCfg = ServerConfig(
+      url = "http://217.174.229.206:8181/cgi-bin/wdr",
+      username = "meteo",
+      password = "meteo",
+      proxyMode = com.example.data.ProxyMode.HTTP,
+      proxyHost = "10.20.30.40",
+      proxyPort = 3128,
+      proxyUsername = "win_proxy_user",
+      proxyPassword = "win_proxy_secret_pw",
+      proxyBypassLocalIp = true,
+    )
+    serverStorage.saveConfig(proxyCfg)
+
+    val reloaded = DesktopServerConfigStorage(cfgFile).loadConfig()
+    assertEquals(com.example.data.ProxyMode.HTTP, reloaded.proxyMode)
+    assertEquals("10.20.30.40", reloaded.proxyHost)
+    assertEquals(3128, reloaded.proxyPort)
+    assertEquals("win_proxy_user", reloaded.proxyUsername)
+    assertEquals("win_proxy_secret_pw", reloaded.proxyPassword)
+    assertTrue(reloaded.proxyBypassLocalIp)
+
+    val controller = DesktopController(
+      serverConfigStorage = DesktopServerConfigStorage(cfgFile),
+      autoFetch = false,
+    )
+    try {
+      assertEquals(com.example.data.ProxyMode.HTTP, com.example.network.NetworkProxyHelper.activeConfig.proxyMode)
+      assertEquals("10.20.30.40", com.example.network.NetworkProxyHelper.activeConfig.proxyHost)
+
+      controller.updateServerConfig(
+        reloaded.copy(proxyMode = com.example.data.ProxyMode.SOCKS, proxyPort = 1080),
+        fetchNow = false,
+      )
+      assertEquals(com.example.data.ProxyMode.SOCKS, com.example.network.NetworkProxyHelper.activeConfig.proxyMode)
+      assertEquals(1080, com.example.network.NetworkProxyHelper.activeConfig.proxyPort)
+
+      val logsText = controller.state.logs.joinToString("\n") { it.message }
+      assertFalse(logsText.contains("win_proxy_secret_pw"))
+      assertFalse(logsText.contains("win_proxy_user"))
+    } finally {
+      controller.shutdown()
+    }
+  }
+
+  @Test
+  fun `desktop dark blue and red themes style buttons combos spinners html and render EN panels cleanly`() {
+    val palettes = listOf(
+      desktopPaletteFor(com.example.model.CockpitThemeMode.NIGHT_DARK_BLUE),
+      desktopPaletteFor(com.example.model.CockpitThemeMode.NIGHT_RED),
+    )
+
+    palettes.forEach { pal ->
+      val btn = javax.swing.JButton("Apply")
+      val accentBtn = javax.swing.JButton("Accent").apply {
+        putClientProperty("accentStyled", true)
+      }
+      val combo = javax.swing.JComboBox(arrayOf("SYSTEM", "DIRECT", "HTTP", "SOCKS"))
+      val spinner = javax.swing.JSpinner(javax.swing.SpinnerNumberModel(8080, 1, 65535, 1))
+      val htmlLbl = javax.swing.JLabel().apply {
+        putClientProperty("htmlBody", "<b>Corporate Proxy</b>")
+      }
+      val root = javax.swing.JPanel().apply {
+        add(btn)
+        add(accentBtn)
+        add(combo)
+        add(spinner)
+        add(htmlLbl)
+      }
+
+      DesktopThemeHelper.applyThemeTree(root, pal)
+
+      assertTrue(btn.ui is javax.swing.plaf.basic.BasicButtonUI)
+      assertTrue(btn.isOpaque)
+      assertEquals(pal.buttonBackground, btn.background)
+      assertEquals(pal.textPrimary, btn.foreground)
+      assertTrue(accentBtn.ui is javax.swing.plaf.basic.BasicButtonUI)
+      assertEquals(pal.metarAmber, accentBtn.background)
+
+      assertTrue(combo.ui is javax.swing.plaf.basic.BasicComboBoxUI)
+      assertEquals(pal.fieldBackground, combo.background)
+      assertEquals(pal.textPrimary, combo.foreground)
+      val popupChild = combo.accessibleContext.getAccessibleChild(0) as? javax.swing.plaf.basic.ComboPopup
+      if (popupChild != null) {
+        assertEquals(pal.fieldBackground, popupChild.list.background)
+        assertEquals(pal.textPrimary, popupChild.list.foreground)
+      }
+
+      val spinnerField = (spinner.editor as javax.swing.JSpinner.DefaultEditor).textField
+      assertEquals(pal.fieldBackground, spinnerField.background)
+      assertEquals(pal.textPrimary, spinnerField.foreground)
+      assertTrue(htmlLbl.text.contains(DesktopThemeHelper.toHexColor(pal.textPrimary)))
+    }
+
+    // Verify EN localization + NIGHT_DARK_BLUE painting across all major headless-safe panels
+    val controller = DesktopController(autoFetch = false)
+    try {
+      controller.setThemeMode(com.example.model.CockpitThemeMode.NIGHT_DARK_BLUE)
+      controller.setAppLanguage(com.example.model.AppLanguage.EN)
+      assertEquals(com.example.model.CockpitThemeMode.NIGHT_DARK_BLUE, controller.state.themeMode)
+      assertEquals(com.example.model.AppLanguage.EN, controller.state.appLanguage)
+      controller.selectStation("UTAM")
+      controller.applyCustomMetar("METAR UTAM 281000Z 35012KT CAVOK 24/08 Q1016 NOSIG", "TAF UTAM")
+
+      val enPal = controller.state.palette
+      val rose = RunwayWindRosePanel {}
+      rose.updateData(
+        calculation = controller.state.primaryRunwayCalc,
+        wind = controller.state.weather.wind,
+        windUnit = controller.state.windUnit,
+        palette = enPal,
+        metarFetchSeq = controller.state.metarFetchSeq,
+        isEnglish = true,
+      )
+      val detailRose = WindRoseDetailPanel {}
+      detailRose.updateData(
+        wind = controller.state.weather.wind,
+        windUnit = controller.state.windUnit,
+        palette = enPal,
+        metarFetchSeq = controller.state.metarFetchSeq,
+        isEnglish = true,
+      )
+      val sparkline = WindTrendSparklinePanel()
+      sparkline.updateData(controller.state.windTrend, controller.state.windUnit, enPal, isEnglish = true)
+      val radarPanel = WeatherRadarDesktopPanel(onBackToBoard = {}, onSelectStationOnBoard = {})
+      radarPanel.applyState(controller.state)
+      val mapPanel = AirportMapDesktopPanel(
+        onBackToBoard = {},
+        onOpenStationOnBoard = {},
+        onRefreshAllStations = {},
+        onRefreshSingleStation = {},
+        onToggleFavorite = {},
+      ).apply {
+        setLiveTileFetchingEnabled(false)
+        applyState(controller.state)
+      }
+      val trendsPanel = WindPressure24hChartPanel(
+        onBackToBoard = {},
+        onSelectAirport = {},
+        onRefreshHistory = {},
+        onSelectUnitSystem = {},
+        onOpenExport = {},
+      ).apply {
+        applyState(controller.state)
+      }
+
+      listOf(rose to (280 to 235), detailRose to (280 to 280), sparkline to (260 to 74), radarPanel to (800 to 480), mapPanel to (800 to 480), trendsPanel to (800 to 480)).forEach { (comp, size) ->
+        comp.setSize(size.first, size.second)
+        comp.doLayout()
+        val img = java.awt.image.BufferedImage(size.first, size.second, java.awt.image.BufferedImage.TYPE_INT_ARGB)
+        val g2 = img.createGraphics()
+        try {
+          comp.paint(g2)
+        } finally {
+          g2.dispose()
+        }
+      }
+      rose.removeNotify()
+      detailRose.removeNotify()
+
+      // Verify UTAM telemetry on desktop controller
+      assertEquals(222, controller.state.station.elevationMeters)
+      assertEquals(354, controller.state.station.runways[0].primaryHeadingDeg)
+      assertEquals(174, controller.state.station.runways[0].reciprocalHeadingDeg)
+    } finally {
+      controller.shutdown()
+    }
+  }
+
+  @Test
+  fun `desktop okhttp clients configure Proxy from system properties and moshi reflection deserializes DTOs`() {
+    val prevCfg = com.example.network.NetworkProxyHelper.activeConfig
+    val keys = listOf("http.proxyHost", "http.proxyPort", "https.proxyHost", "https.proxyPort", "http.nonProxyHosts")
+    val prevProps = keys.associateWith { System.getProperty(it) }
+    try {
+      com.example.network.NetworkProxyHelper.updateActiveConfig(
+        ServerConfig(proxyMode = com.example.data.ProxyMode.SYSTEM),
+      )
+      System.setProperty("http.proxyHost", "corp-http.proxy.local")
+      System.setProperty("http.proxyPort", "8080")
+      System.setProperty("https.proxyHost", "corp-https.proxy.local")
+      System.setProperty("https.proxyPort", "8443")
+
+      val awcClient = com.example.network.AviationWeatherGovServiceFactory.createOkHttpClient()
+      assertEquals(java.net.Proxy.Type.HTTP, awcClient.proxy?.type())
+      val addr = awcClient.proxy?.address() as java.net.InetSocketAddress
+      assertEquals("corp-https.proxy.local", addr.hostString)
+      assertEquals(8443, addr.port)
+
+      System.setProperty("http.nonProxyHosts", "localhost|127.*|192.168.*")
+      val localWdrClient = com.example.network.MeteoServerRetrofitFactory.createOkHttpClient(
+        ServerConfig(url = "http://192.168.10.5:8181/cgi-bin/wdr"),
+      )
+      assertEquals(java.net.Proxy.NO_PROXY, localWdrClient.proxy)
+
+      val moshi = com.example.network.AviationWeatherGovServiceFactory.createMoshi()
+      val dto = moshi.adapter(com.example.network.AwcMetarDto::class.java)
+        .fromJson("""{"icaoId":"UTAM","rawOb":"METAR UTAM 010000Z 35012KT CAVOK 20/08 Q1016"}""")
+      assertEquals("UTAM", dto?.icaoId)
+    } finally {
+      com.example.network.NetworkProxyHelper.updateActiveConfig(prevCfg)
+      keys.forEach { k ->
+        val old = prevProps[k]
+        if (old == null) System.clearProperty(k) else System.setProperty(k, old)
+      }
+    }
+  }
 }
+
 
 

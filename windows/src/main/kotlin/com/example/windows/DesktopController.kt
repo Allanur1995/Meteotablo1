@@ -58,6 +58,7 @@ import com.example.model.WeatherHistoryEntry
 import com.example.model.WindHistoryEntry
 import com.example.model.WindSpeedUnit
 import com.example.model.WindTrendSummary
+import com.example.network.NetworkProxyHelper
 import java.util.Locale
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
@@ -208,7 +209,7 @@ class DesktopController(
       favoriteIcaos = initialFavorites,
       recentSearches = initialRecentSearches,
       savedPresets = presetStorage.loadPresets(),
-      serverConfig = serverConfigStorage.loadConfig(),
+      serverConfig = serverConfigStorage.loadConfig().also { NetworkProxyHelper.updateActiveConfig(it) },
       alertConfig = alertStorage.loadConfig(),
       weatherAlerts = alertStorage.loadAlerts(),
       windTrend = currentTrendFor(defaultStation.icao),
@@ -765,7 +766,11 @@ class DesktopController(
     val cachedWeather = state.mapWeatherByIcao[station.icao]
     val emptyWeather = cachedWeather ?: repository.createEmptyWeather(
       station = station,
-      sourceLabel = if (autoFetch) "загрузка с сервера..." else "ожидание обновления",
+      sourceLabel = if (autoFetch) {
+        if (state.appLanguage == AppLanguage.EN) "fetching from server..." else "загрузка с сервера..."
+      } else {
+        if (state.appLanguage == AppLanguage.EN) "awaiting update" else "ожидание обновления"
+      },
     )
     val pair = station.runways.first()
     val (pCalc, rCalc) = computeRunwayCalcs(pair, emptyWeather)
@@ -817,7 +822,11 @@ class DesktopController(
     if (latitude !in -90.0..90.0 || longitude !in -180.0..180.0) {
       updateState { cur ->
         cur.copy(
-          statusBanner = "Некорректные координаты (широта -90..90, долгота -180..180)",
+          statusBanner = if (cur.appLanguage == AppLanguage.EN) {
+            "Invalid coordinates (latitude -90..90, longitude -180..180)"
+          } else {
+            "Некорректные координаты (широта -90..90, долгота -180..180)"
+          },
           logs = appendLog(cur.logs, "ERR", "Некорректные координаты: $latitude, $longitude", cur.station),
         )
       }
@@ -880,15 +889,24 @@ class DesktopController(
         evaluateFavoriteObservation(resolved, fetched.weather)
         refreshSigmets(targetStation = resolved, force = false)
       }.onFailure { err ->
-        val msg = err.message ?: "Ошибка загрузки погоды по координатам"
+        val msg = err.message ?: if (state.appLanguage == AppLanguage.EN) {
+          "Error loading weather by coordinates"
+        } else {
+          "Ошибка загрузки погоды по координатам"
+        }
         val fallbackRecord = runCatching { weatherCacheRepository.getCachedWeather(state.station.icao) }.getOrNull()
         updateState { cur ->
+          val isEn = cur.appLanguage == AppLanguage.EN
           if (fallbackRecord != null) {
             val cachedWeather = AviationWeatherParser.parse(
               rawMetarInput = fallbackRecord.rawMetar,
               rawTafInput = fallbackRecord.rawTaf,
               station = cur.station,
-              sourceLabel = "офлайн-кэш (${formatCacheTimestamp(fallbackRecord.cachedAtMillis)})",
+              sourceLabel = if (isEn) {
+                "offline cache (${formatCacheTimestamp(fallbackRecord.cachedAtMillis)})"
+              } else {
+                "офлайн-кэш (${formatCacheTimestamp(fallbackRecord.cachedAtMillis)})"
+              },
             )
             val pair = cur.station.runways.getOrElse(cur.selectedRunwayPairIndex) { cur.station.runways.first() }
             val (pCalc, rCalc) = computeRunwayCalcs(pair, cachedWeather)
@@ -898,7 +916,11 @@ class DesktopController(
               reciprocalRunwayCalc = rCalc,
               isLoading = false,
               isOfflineCachedWeather = true,
-              statusBanner = "Нет связи с сервером — показан последний кэш от ${formatCacheTimestamp(fallbackRecord.cachedAtMillis)}",
+              statusBanner = if (isEn) {
+                "Server unavailable — showing cached data from ${formatCacheTimestamp(fallbackRecord.cachedAtMillis)}"
+              } else {
+                "Нет связи с сервером — показан последний кэш от ${formatCacheTimestamp(fallbackRecord.cachedAtMillis)}"
+              },
               logs = appendLog(cur.logs, "ERR", msg, cur.station),
             )
           } else {
@@ -1001,6 +1023,7 @@ class DesktopController(
     val nextServerConfig = target.sourceMode?.let { mode ->
       val cfg = state.serverConfig.withMode(mode)
       serverConfigStorage.saveConfig(cfg)
+      NetworkProxyHelper.updateActiveConfig(cfg)
       cfg
     } ?: state.serverConfig
     val baseWeather = if (sameStation) {
@@ -1008,7 +1031,11 @@ class DesktopController(
     } else {
       repository.createEmptyWeather(
         station = station,
-        sourceLabel = if (autoFetch) "загрузка с сервера..." else "ожидание обновления",
+        sourceLabel = if (autoFetch) {
+          if (state.appLanguage == AppLanguage.EN) "fetching from server..." else "загрузка с сервера..."
+        } else {
+          if (state.appLanguage == AppLanguage.EN) "awaiting update" else "ожидание обновления"
+        },
       )
     }
     val pair = station.runways[safeRunwayIdx]
@@ -1272,6 +1299,7 @@ class DesktopController(
   fun setDataSourceMode(mode: DataSourceMode, fetchNow: Boolean = true) {
     val updated = state.serverConfig.withMode(mode)
     serverConfigStorage.saveConfig(updated)
+    NetworkProxyHelper.updateActiveConfig(updated)
     updateState { cur ->
       cur.copy(
         serverConfig = updated,
@@ -1287,8 +1315,12 @@ class DesktopController(
     val normalized = config.copy(
       url = ServerConfig.normalizeServerUrl(config.url),
       username = config.username.trim(),
+      proxyHost = config.proxyHost.trim(),
+      proxyPort = config.proxyPort.coerceIn(1, 65535),
+      proxyUsername = config.proxyUsername.trim(),
     )
     serverConfigStorage.saveConfig(normalized)
+    NetworkProxyHelper.updateActiveConfig(normalized)
     updateState { cur ->
       cur.copy(
         serverConfig = normalized,
@@ -1417,19 +1449,29 @@ class DesktopController(
         evaluateFavoriteObservation(resolved, fetched.weather)
         refreshSigmets(targetStation = resolved, force = false)
       }.onFailure { err ->
-        val msg = err.message ?: "Ошибка загрузки METAR"
+        val isEnInit = state.appLanguage == AppLanguage.EN
+        val msg = err.message ?: if (isEnInit) "METAR fetch failed" else "Ошибка загрузки METAR"
         val fallbackRecord = preCachedRecord ?: runCatching { weatherCacheRepository.getCachedWeather(station.icao) }.getOrNull()
         updateState { cur ->
+          val isEn = cur.appLanguage == AppLanguage.EN
           if (fallbackRecord != null && cur.station.icao.equals(station.icao, ignoreCase = true)) {
             val cachedWeather = AviationWeatherParser.parse(
               rawMetarInput = fallbackRecord.rawMetar,
               rawTafInput = fallbackRecord.rawTaf,
               station = cur.station,
-              sourceLabel = "офлайн-кэш (${formatCacheTimestamp(fallbackRecord.cachedAtMillis)})",
+              sourceLabel = if (isEn) {
+                "offline cache (${formatCacheTimestamp(fallbackRecord.cachedAtMillis)})"
+              } else {
+                "офлайн-кэш (${formatCacheTimestamp(fallbackRecord.cachedAtMillis)})"
+              },
             )
             val pair = cur.station.runways.getOrElse(cur.selectedRunwayPairIndex) { cur.station.runways.first() }
             val (pCalc, rCalc) = computeRunwayCalcs(pair, cachedWeather)
-            val cacheBanner = "Нет интернета/ответа сервера — показан кэш от ${formatCacheTimestamp(fallbackRecord.cachedAtMillis)}"
+            val cacheBanner = if (isEn) {
+              "Offline/no server response — showing cache from ${formatCacheTimestamp(fallbackRecord.cachedAtMillis)}"
+            } else {
+              "Нет интернета/ответа сервера — показан кэш от ${formatCacheTimestamp(fallbackRecord.cachedAtMillis)}"
+            }
             cur.copy(
               weather = cachedWeather,
               primaryRunwayCalc = pCalc,
@@ -1555,13 +1597,18 @@ class DesktopController(
           fetched.logMessages.forEach { msg ->
             updatedLogs = appendLog(updatedLogs, "HIST", msg, target)
           }
+          val isEn = cur.appLanguage == AppLanguage.EN
           if (cur.station.icao.equals(target.icao, ignoreCase = true)) {
             cur.copy(
               weatherHistory24h = merged,
               weatherHistoryByIcaoMap = allSnap,
               qnhTrend24h = WeatherHistoryAnalyzer.buildQnhTrend(target.icao, merged),
               isLoadingHistory = false,
-              historyStatusMessage = "Загружено записей за 24ч: ${merged.size}",
+              historyStatusMessage = if (isEn) {
+                "Loaded 24h records: ${merged.size}"
+              } else {
+                "Загружено записей за 24ч: ${merged.size}"
+              },
               logs = updatedLogs,
             )
           } else {
@@ -1575,12 +1622,17 @@ class DesktopController(
       }.onFailure { err ->
         val localCount = currentHistory24hFor(target.icao).size
         updateState { cur ->
+          val isEn = cur.appLanguage == AppLanguage.EN
           cur.copy(
             isLoadingHistory = false,
             historyStatusMessage = if (localCount > 0) {
-              "Локальный кэш ($localCount зап.): ${err.message ?: "сервер недоступен"}"
+              if (isEn) {
+                "Local cache ($localCount rec.): ${err.message ?: "server unavailable"}"
+              } else {
+                "Локальный кэш ($localCount зап.): ${err.message ?: "сервер недоступен"}"
+              }
             } else {
-              err.message ?: "Нет данных истории за 24ч"
+              err.message ?: if (isEn) "No 24h history data" else "Нет данных истории за 24ч"
             },
             logs = appendLog(cur.logs, "HIST", err.message ?: "Ошибка загрузки 24ч", target),
           )

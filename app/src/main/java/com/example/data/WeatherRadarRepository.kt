@@ -185,10 +185,12 @@ data class RadarTimelineSnapshot(
 )
 
 class WeatherRadarRepository(
-  private val client: OkHttpClient = OkHttpClient.Builder()
-    .connectTimeout(12, TimeUnit.SECONDS)
-    .readTimeout(15, TimeUnit.SECONDS)
-    .build(),
+  private val client: OkHttpClient = com.example.network.NetworkProxyHelper.applyProxy(
+    OkHttpClient.Builder()
+      .connectTimeout(12, TimeUnit.SECONDS)
+      .readTimeout(15, TimeUnit.SECONDS),
+    externalOnly = true,
+  ).build(),
 ) {
 
   suspend fun fetchLatestTimeline(

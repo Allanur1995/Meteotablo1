@@ -19,8 +19,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Modifier
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -76,9 +78,9 @@ class MainActivity : ComponentActivity() {
               weatherHistoryStorage = SharedPreferencesWeatherHistoryStorage(applicationContext),
               locationService = PlayServicesLocationService(applicationContext),
               recentSearchesStorage = SharedPreferencesRecentSearchesStorage(applicationContext),
-              weatherCacheRepository = RoomWeatherCacheRepository(
-                MeteoDatabase.getInstance(applicationContext).cachedWeatherDao(),
-              ),
+              weatherCacheRepository = RoomWeatherCacheRepository {
+                MeteoDatabase.getInstance(applicationContext).cachedWeatherDao()
+              },
               airportRunwaysStorage = SharedPreferencesAirportRunwaysStorage(applicationContext),
             ) as T
           }
@@ -117,18 +119,22 @@ class MainActivity : ComponentActivity() {
         }
       }
 
+      var wasFullscreen by remember { mutableStateOf(false) }
       LaunchedEffect(uiState.isNightMode, uiState.isFullscreen, showSplash) {
         runCatching {
           val controller = WindowCompat.getInsetsController(window, window.decorView)
           val useDarkBarContent = !uiState.isNightMode && !showSplash
           controller.isAppearanceLightStatusBars = useDarkBarContent
           controller.isAppearanceLightNavigationBars = useDarkBarContent
-          if (uiState.isFullscreen && !showSplash) {
+          val shouldBeFullscreen = uiState.isFullscreen && !showSplash
+          if (shouldBeFullscreen) {
             controller.systemBarsBehavior =
               WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             controller.hide(WindowInsetsCompat.Type.systemBars())
-          } else {
+            wasFullscreen = true
+          } else if (wasFullscreen) {
             controller.show(WindowInsetsCompat.Type.systemBars())
+            wasFullscreen = false
           }
         }.onFailure {
           CrashReporter.recordNonFatal("window_insets_controller", it)
@@ -169,11 +175,23 @@ fun MeteotabloAppHost(
   onSplashFinished: () -> Unit,
   splashDurationMillis: Long = 1450L,
 ) {
+  var boardPrewarmed by rememberSaveable { mutableStateOf(!showSplash) }
+  LaunchedEffect(showSplash) {
+    if (!showSplash) {
+      boardPrewarmed = true
+    } else if (!boardPrewarmed) {
+      delay(350L)
+      boardPrewarmed = true
+    }
+  }
+
   Box(modifier = Modifier.fillMaxSize()) {
-    MeteoTabloScreen(
-      viewModel = viewModel,
-      onFullscreenChanged = { },
-    )
+    if (!showSplash || boardPrewarmed) {
+      MeteoTabloScreen(
+        viewModel = viewModel,
+        onFullscreenChanged = { },
+      )
+    }
 
     AnimatedVisibility(
       visible = showSplash,

@@ -273,6 +273,7 @@ fun RunwayOrientationWindVisualizer(
       }
     }
 
+    val crosswindWord = tr("боковой ветер", "crosswind")
     Box(
       contentAlignment = Alignment.Center,
       modifier = Modifier.fillMaxWidth(),
@@ -289,7 +290,7 @@ fun RunwayOrientationWindVisualizer(
           .background(palette.panelSurface)
           .border(0.8.dp, palette.border, RoundedCornerShape(4.dp))
           .semantics {
-            contentDescription = "$headingText, $relAngleText, ${tr("боковой ветер", "crosswind")} ${String.format(Locale.US, "%.1f", crossValDisp)} ${windUnit.label}"
+            contentDescription = "$headingText, $relAngleText, $crosswindWord ${String.format(Locale.US, "%.1f", crossValDisp)} ${windUnit.label}"
           },
       ) {
       Canvas(

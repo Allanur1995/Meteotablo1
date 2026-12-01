@@ -110,6 +110,12 @@ class DesktopServerConfigStorage(
       useAviationWeatherGov = props.getProperty(KEY_USE_AWC, "true").toBooleanStrictOrNull() ?: true,
       useNoaaTgftp = props.getProperty(KEY_USE_TGFTP, "true").toBooleanStrictOrNull() ?: true,
       useVatsimMetar = props.getProperty(KEY_USE_VATSIM, "true").toBooleanStrictOrNull() ?: true,
+      proxyMode = com.example.data.ProxyMode.fromIdOrName(props.getProperty(KEY_PROXY_MODE, null)),
+      proxyHost = props.getProperty(KEY_PROXY_HOST, "").orEmpty().trim(),
+      proxyPort = (props.getProperty(KEY_PROXY_PORT, "8080").toIntOrNull() ?: 8080).coerceIn(1, 65535),
+      proxyUsername = props.getProperty(KEY_PROXY_USER, "").orEmpty(),
+      proxyPassword = props.getProperty(KEY_PROXY_PASS, "").orEmpty(),
+      proxyBypassLocalIp = props.getProperty(KEY_PROXY_BYPASS_LOCAL, "true").toBooleanStrictOrNull() ?: true,
     )
   }
 
@@ -124,6 +130,12 @@ class DesktopServerConfigStorage(
     props.setProperty(KEY_USE_AWC, config.useAviationWeatherGov.toString())
     props.setProperty(KEY_USE_TGFTP, config.useNoaaTgftp.toString())
     props.setProperty(KEY_USE_VATSIM, config.useVatsimMetar.toString())
+    props.setProperty(KEY_PROXY_MODE, config.proxyMode.name)
+    props.setProperty(KEY_PROXY_HOST, config.proxyHost.trim())
+    props.setProperty(KEY_PROXY_PORT, config.proxyPort.coerceIn(1, 65535).toString())
+    props.setProperty(KEY_PROXY_USER, config.proxyUsername.trim())
+    props.setProperty(KEY_PROXY_PASS, config.proxyPassword)
+    props.setProperty(KEY_PROXY_BYPASS_LOCAL, config.proxyBypassLocalIp.toString())
     saveProps(configFile, props)
   }
 
@@ -137,6 +149,12 @@ class DesktopServerConfigStorage(
     const val KEY_USE_AWC = "use_awc_gov"
     const val KEY_USE_TGFTP = "use_noaa_tgftp"
     const val KEY_USE_VATSIM = "use_vatsim_metar"
+    const val KEY_PROXY_MODE = "proxy_mode"
+    const val KEY_PROXY_HOST = "proxy_host"
+    const val KEY_PROXY_PORT = "proxy_port"
+    const val KEY_PROXY_USER = "proxy_user"
+    const val KEY_PROXY_PASS = "proxy_pass"
+    const val KEY_PROXY_BYPASS_LOCAL = "proxy_bypass_local_ip"
   }
 }
 

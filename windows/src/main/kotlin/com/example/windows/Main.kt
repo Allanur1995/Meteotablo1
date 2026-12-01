@@ -4,6 +4,7 @@ import javax.swing.SwingUtilities
 import javax.swing.UIManager
 
 fun main() {
+  System.setProperty("java.net.useSystemProxies", "true")
   System.setProperty("awt.useSystemAAFontSettings", "on")
   System.setProperty("swing.aatext", "true")
   System.setProperty("file.encoding", "UTF-8")
@@ -30,6 +31,7 @@ fun main() {
       airportRunwaysStorage = DesktopAirportRunwaysStorage(),
     )
     controllerRef = controller
+    DesktopThemeHelper.syncUiManagerDefaults(controller.state.palette)
     DesktopSplashLauncher.showAndLaunch {
       MeteoDesktopFrame(controller).isVisible = true
     }

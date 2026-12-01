@@ -31,6 +31,7 @@ class WindRoseDetailPanel(
   private var wind: WindData? = null
   private var windUnit: WindSpeedUnit = WindSpeedUnit.KT
   private var palette: DesktopPalette = DayDesktopPalette
+  private var isEnglish: Boolean = false
   private var lastFetchSeq: Long = 0L
   internal var pulseDeg: Double = 0.0
     private set
@@ -60,11 +61,18 @@ class WindRoseDetailPanel(
     windUnit: WindSpeedUnit,
     palette: DesktopPalette,
     metarFetchSeq: Long = 0L,
+    isEnglish: Boolean = false,
   ) {
     this.wind = wind
     this.windUnit = windUnit
     this.palette = palette
+    this.isEnglish = isEnglish
     background = palette.fieldBackground
+    toolTipText = if (isEnglish) {
+      "Click to switch wind units (kt / m/s / km/h)"
+    } else {
+      "Нажмите для переключения единиц (kt / м/с / км/ч)"
+    }
     if (metarFetchSeq > 0L && metarFetchSeq != lastFetchSeq) {
       lastFetchSeq = metarFetchSeq
       triggerRotatePulse()
@@ -212,7 +220,7 @@ class WindRoseDetailPanel(
     g2.drawOval((cx - hubRadius).toInt(), (cy - hubRadius).toInt(), (hubRadius * 2).toInt(), (hubRadius * 2).toInt())
 
     val dirLabel = when {
-      w.isCalm -> "ШТИЛЬ"
+      w.isCalm -> if (isEnglish) "CALM" else "ШТИЛЬ"
       w.isVariable -> "VRB"
       w.directionDeg != null -> String.format(Locale.US, "%03d°", w.directionDeg)
       else -> "---"

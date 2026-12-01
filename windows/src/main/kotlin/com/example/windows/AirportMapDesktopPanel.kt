@@ -7,6 +7,7 @@ import com.example.domain.MapRegionPreset
 import com.example.domain.MapViewportCamera
 import com.example.domain.UnitConverter
 import com.example.model.AirportStation
+import com.example.model.AppLanguage
 import com.example.model.DecodedWeather
 import com.example.model.PressureUnit
 import com.example.model.WindSpeedUnit
@@ -89,7 +90,10 @@ class AirportMapDesktopPanel(
   private val summaryPressLabel = JLabel("--")
   private val summaryRawMetarLabel = JLabel("--")
   private val openOnBoardBtn = JButton("Открыть на табло →")
+  private val titleLbl = JLabel("Карта аэродромов")
+  private val rawTitleLbl = JLabel("ПОСЛЕДНЯЯ СВОДКА METAR")
   private val summaryTileBoxes = mutableListOf<JPanel>()
+  private val summaryTileCaptions = mutableListOf<Pair<JLabel, Pair<String, String>>>()
 
   init {
     border = BorderFactory.createEmptyBorder(4, 4, 4, 4)
@@ -102,9 +106,7 @@ class AirportMapDesktopPanel(
       isOpaque = false
       backButton.font = Font("Segoe UI", Font.BOLD, 12)
       add(backButton)
-      val titleLbl = JLabel("Карта аэродромов").apply {
-        font = Font("Segoe UI", Font.BOLD, 14)
-      }
+      titleLbl.font = Font("Segoe UI", Font.BOLD, 14)
       add(titleLbl)
     }
 
@@ -219,19 +221,17 @@ class AirportMapDesktopPanel(
 
     val metricsGrid = JPanel(GridLayout(2, 2, 8, 8)).apply {
       isOpaque = false
-      add(buildSummaryMetricTile("ВЕТЕР", summaryWindLabel))
-      add(buildSummaryMetricTile("ВИДИМОСТЬ / ОБЛ.", summaryVisLabel))
-      add(buildSummaryMetricTile("ТЕМП. / РОСА", summaryTempLabel))
-      add(buildSummaryMetricTile("ДАВЛЕНИЕ QNH", summaryPressLabel))
+      add(buildSummaryMetricTile("ВЕТЕР", "WIND", summaryWindLabel))
+      add(buildSummaryMetricTile("ВИДИМОСТЬ / ОБЛ.", "VISIBILITY / CLOUDS", summaryVisLabel))
+      add(buildSummaryMetricTile("ТЕМП. / РОСА", "TEMP / DEW POINT", summaryTempLabel))
+      add(buildSummaryMetricTile("ДАВЛЕНИЕ QNH", "PRESSURE QNH", summaryPressLabel))
     }
 
     val rawBox = JPanel(BorderLayout(4, 4)).apply {
       isOpaque = false
-      val rawTitle = JLabel("ПОСЛЕДНЯЯ СВОДКА METAR").apply {
-        font = Font("Segoe UI", Font.BOLD, 10)
-      }
+      rawTitleLbl.font = Font("Segoe UI", Font.BOLD, 10)
       summaryRawMetarLabel.font = Font("Consolas", Font.PLAIN, 11)
-      add(rawTitle, BorderLayout.NORTH)
+      add(rawTitleLbl, BorderLayout.NORTH)
       add(summaryRawMetarLabel, BorderLayout.CENTER)
     }
 
@@ -245,6 +245,7 @@ class AirportMapDesktopPanel(
       isOpaque = false
       summaryRefreshBtn.font = Font("Segoe UI", Font.BOLD, 12)
       openOnBoardBtn.font = Font("Segoe UI", Font.BOLD, 13)
+      openOnBoardBtn.putClientProperty("accentStyled", true)
       add(summaryRefreshBtn)
       add(openOnBoardBtn)
     }
@@ -255,12 +256,13 @@ class AirportMapDesktopPanel(
     add(summaryCard, BorderLayout.EAST)
   }
 
-  private fun buildSummaryMetricTile(caption: String, valueLabel: JLabel): JPanel {
+  private fun buildSummaryMetricTile(captionRu: String, captionEn: String, valueLabel: JLabel): JPanel {
     val tile = JPanel(BorderLayout(4, 4)).apply {
       border = BorderFactory.createEmptyBorder(8, 10, 8, 10)
-      val cap = JLabel(caption).apply {
+      val cap = JLabel(captionRu).apply {
         font = Font("Segoe UI", Font.BOLD, 10)
       }
+      summaryTileCaptions.add(cap to (captionRu to captionEn))
       valueLabel.font = Font("Segoe UI", Font.BOLD, 12)
       add(cap, BorderLayout.NORTH)
       add(valueLabel, BorderLayout.CENTER)
@@ -321,6 +323,7 @@ class AirportMapDesktopPanel(
       selectedIcao = state.station.icao
     }
 
+    val en = state.appLanguage == AppLanguage.EN
     val pal = state.palette
     background = pal.bezelSurface
     topBar.background = pal.panelSurface
@@ -330,13 +333,22 @@ class AirportMapDesktopPanel(
     )
 
     quickStationsStrip.background = pal.panelSurface
+    (quickStationsStrip.parent as? javax.swing.JViewport)?.background = pal.panelSurface
     summaryCard.background = pal.panelSurface
     summaryCard.border = BorderFactory.createCompoundBorder(
       BorderFactory.createLineBorder(pal.border, 1),
       BorderFactory.createEmptyBorder(12, 14, 12, 14),
     )
 
-    refreshAllButton.text = if (state.isRefreshingMap) "Обновление..." else "Обновить карту"
+    backButton.text = if (en) "← Board" else "← На табло"
+    titleLbl.text = if (en) "Aerodrome Map" else "Карта аэродромов"
+    titleLbl.foreground = pal.textPrimary
+    resetViewBtn.text = if (en) "Reset" else "Сброс"
+    refreshAllButton.text = if (state.isRefreshingMap) {
+      if (en) "Refreshing..." else "Обновление..."
+    } else {
+      if (en) "Refresh Map" else "Обновить карту"
+    }
     refreshAllButton.isEnabled = !state.isRefreshingMap
     styleSecondaryButton(backButton, pal)
     styleSecondaryButton(refreshAllButton, pal)
@@ -393,6 +405,7 @@ class AirportMapDesktopPanel(
       windUnit = state.windUnit,
       layerStyle = activeLayer,
       palette = pal,
+      isEnglish = en,
     )
 
     // Update Summary Card
@@ -432,13 +445,14 @@ class AirportMapDesktopPanel(
     state: DesktopUiState,
   ) {
     val pal = state.palette
+    val en = state.appLanguage == AppLanguage.EN
     val cat = AirportMapProjection.evaluateFlightCategory(weather)
     val catColor = flightCategoryColor(cat, pal)
 
     summaryIcaoLabel.text = station.icao
     summaryIcaoLabel.foreground = pal.textPrimary
 
-    summaryCategoryBadge.text = cat.code
+    summaryCategoryBadge.text = if (cat == FlightCategory.UNKNOWN && en) "N/A" else cat.code
     summaryCategoryBadge.background = Color(catColor.red, catColor.green, catColor.blue, 36)
     summaryCategoryBadge.foreground = catColor
     summaryCategoryBadge.border = BorderFactory.createCompoundBorder(
@@ -450,7 +464,7 @@ class AirportMapDesktopPanel(
     summaryNameLabel.foreground = pal.textSecondary
     summaryCoordsLabel.text = String.format(
       Locale.US,
-      "%.2f°, %.2f° · %d м",
+      if (en) "%.2f°, %.2f° · %d m" else "%.2f°, %.2f° · %d м",
       station.latitude,
       station.longitude,
       station.elevationMeters,
@@ -464,17 +478,28 @@ class AirportMapDesktopPanel(
     styleSecondaryButton(summaryFavoriteBtn, pal)
 
     val isLoadingThis = state.loadingMapIcao == station.icao
-    summaryRefreshBtn.text = if (isLoadingThis) "Загрузка ${station.icao}…" else "↻ Обновить пин (${station.icao})"
+    summaryRefreshBtn.text = if (isLoadingThis) {
+      if (en) "Loading ${station.icao}…" else "Загрузка ${station.icao}…"
+    } else {
+      if (en) "↻ Refresh Pin (${station.icao})" else "↻ Обновить пин (${station.icao})"
+    }
     summaryRefreshBtn.isEnabled = !isLoadingThis
     styleSecondaryButton(summaryRefreshBtn, pal)
 
-    openOnBoardBtn.text = "Открыть ${station.icao} на табло →"
+    openOnBoardBtn.text = if (en) "Open ${station.icao} on Board →" else "Открыть ${station.icao} на табло →"
     DesktopThemeHelper.styleAccentButton(
       btn = openOnBoardBtn,
       bg = pal.metarAmber,
       fg = Color.WHITE,
       padding = java.awt.Insets(8, 12, 8, 12),
     )
+
+    summaryTileCaptions.forEach { (lbl, pair) ->
+      lbl.text = if (en) pair.second else pair.first
+      lbl.foreground = pal.textMuted
+    }
+    rawTitleLbl.text = if (en) "LATEST METAR REPORT" else "ПОСЛЕДНЯЯ СВОДКА METAR"
+    rawTitleLbl.foreground = pal.textMuted
 
     summaryTileBoxes.forEach { box ->
       box.background = pal.fieldBackground
@@ -489,15 +514,21 @@ class AirportMapDesktopPanel(
       }
     }
 
+    val rawColorHex = DesktopThemeHelper.toHexColor(pal.textSecondary)
     if (weather == null || weather.observationTimeUtc == "--:--Z") {
-      summaryWindLabel.text = "Нет данных"
-      summaryVisLabel.text = "Ожидание METAR"
+      summaryWindLabel.text = if (en) "No data" else "Нет данных"
+      summaryVisLabel.text = if (en) "Awaiting METAR" else "Ожидание METAR"
       summaryTempLabel.text = "--"
       summaryPressLabel.text = "--"
-      summaryRawMetarLabel.text = "<html><body style='width:270px'>Нажмите «Обновить пин», чтобы загрузить METAR для ${station.icao}.</body></html>"
+      val prompt = if (en) {
+        "Click \"Refresh Pin\" to load METAR for ${station.icao}."
+      } else {
+        "Нажмите «Обновить пин», чтобы загрузить METAR для ${station.icao}."
+      }
+      summaryRawMetarLabel.text = "<html><body style='width:270px;color:$rawColorHex;margin:0;padding:0;'>$prompt</body></html>"
     } else {
       val dirStr = when {
-        weather.wind.isCalm -> "Штиль"
+        weather.wind.isCalm -> if (en) "Calm" else "Штиль"
         weather.wind.isVariable -> "VRB"
         weather.wind.directionDeg != null -> String.format(Locale.US, "%03d°", weather.wind.directionDeg)
         else -> "--"
@@ -508,8 +539,8 @@ class AirportMapDesktopPanel(
 
       val visStr = when {
         weather.isCavok -> "CAVOK"
-        weather.visibilityMeters != null && weather.visibilityMeters >= 9999 -> "≥ 10 км"
-        weather.visibilityMeters != null -> "${weather.visibilityMeters} м"
+        weather.visibilityMeters != null && weather.visibilityMeters >= 9999 -> if (en) "≥ 10 km" else "≥ 10 км"
+        weather.visibilityMeters != null -> if (en) "${weather.visibilityMeters} m" else "${weather.visibilityMeters} м"
         else -> "--"
       }
       val cloudBrief = weather.clouds.firstOrNull()?.let { " · ${it.cover} ${it.baseFeet} ft" }.orEmpty()
@@ -520,15 +551,17 @@ class AirportMapDesktopPanel(
       summaryTempLabel.text = "$t / $d"
 
       summaryPressLabel.text = when (state.pressureUnit) {
-        PressureUnit.HPA -> weather.qnhHpa?.let { "$it гПа" } ?: "--"
-        PressureUnit.INHG -> weather.qnhInHg?.let { String.format(Locale.forLanguageTag("ru-RU"), "%.2f дм", it) } ?: "--"
+        PressureUnit.HPA -> weather.qnhHpa?.let { if (en) "$it hPa" else "$it гПа" } ?: "--"
+        PressureUnit.INHG -> weather.qnhInHg?.let {
+          String.format(if (en) Locale.US else Locale.forLanguageTag("ru-RU"), if (en) "%.2f inHg" else "%.2f дм", it)
+        } ?: "--"
       }
 
       val escaped = weather.rawMetar
         .replace("&", "&amp;")
         .replace("<", "&lt;")
         .replace(">", "&gt;")
-      summaryRawMetarLabel.text = "<html><body style='width:275px'>$escaped</body></html>"
+      summaryRawMetarLabel.text = "<html><body style='width:275px;color:$rawColorHex;margin:0;padding:0;'>$escaped</body></html>"
     }
 
     summaryWindLabel.foreground = pal.textPrimary
@@ -565,6 +598,7 @@ class SlippyAirportMapCanvas(
   private var favoriteIcaos: List<String> = emptyList()
   private var windUnit: WindSpeedUnit = WindSpeedUnit.KT
   private var palette: DesktopPalette = DayDesktopPalette
+  private var isEnglish: Boolean = false
 
   var layerStyle: MapLayerStyle = MapLayerStyle.CARTO_VOYAGER
     set(value) {
@@ -629,6 +663,7 @@ class SlippyAirportMapCanvas(
     windUnit: WindSpeedUnit,
     layerStyle: MapLayerStyle,
     palette: DesktopPalette,
+    isEnglish: Boolean = false,
   ) {
     this.stations = stations
     this.weatherByIcao = weatherByIcao
@@ -637,6 +672,7 @@ class SlippyAirportMapCanvas(
     this.windUnit = windUnit
     this.layerStyle = layerStyle
     this.palette = palette
+    this.isEnglish = isEnglish
     repaint()
   }
 
@@ -829,7 +865,7 @@ class SlippyAirportMapCanvas(
       "VFR" to palette.headwindPositive,
       "MVFR" to palette.metarAmber,
       "IFR" to palette.tailwindNegative,
-      "Н/Д" to palette.textMuted,
+      (if (isEnglish) "N/A" else "Н/Д") to palette.textMuted,
     )
     g2.font = Font("Segoe UI", Font.BOLD, 10)
     val fm = g2.fontMetrics

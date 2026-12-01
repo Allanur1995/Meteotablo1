@@ -72,6 +72,12 @@ class SharedPreferencesServerConfigStorage(
       useAviationWeatherGov = prefs.getBoolean(KEY_USE_AWC, true),
       useNoaaTgftp = prefs.getBoolean(KEY_USE_TGFTP, true),
       useVatsimMetar = prefs.getBoolean(KEY_USE_VATSIM, true),
+      proxyMode = ProxyMode.fromIdOrName(prefs.getString(KEY_PROXY_MODE, null)),
+      proxyHost = prefs.getString(KEY_PROXY_HOST, "").orEmpty().trim(),
+      proxyPort = prefs.getInt(KEY_PROXY_PORT, 8080).coerceIn(1, 65535),
+      proxyUsername = prefs.getString(KEY_PROXY_USER, "").orEmpty(),
+      proxyPassword = prefs.getString(KEY_PROXY_PASS, "").orEmpty(),
+      proxyBypassLocalIp = prefs.getBoolean(KEY_PROXY_BYPASS_LOCAL, true),
     )
   }
 
@@ -88,6 +94,12 @@ class SharedPreferencesServerConfigStorage(
       .putBoolean(KEY_USE_AWC, config.useAviationWeatherGov)
       .putBoolean(KEY_USE_TGFTP, config.useNoaaTgftp)
       .putBoolean(KEY_USE_VATSIM, config.useVatsimMetar)
+      .putString(KEY_PROXY_MODE, config.proxyMode.name)
+      .putString(KEY_PROXY_HOST, config.proxyHost.trim())
+      .putInt(KEY_PROXY_PORT, config.proxyPort.coerceIn(1, 65535))
+      .putString(KEY_PROXY_USER, config.proxyUsername.trim())
+      .putString(KEY_PROXY_PASS, config.proxyPassword)
+      .putBoolean(KEY_PROXY_BYPASS_LOCAL, config.proxyBypassLocalIp)
       .apply()
   }
 
@@ -102,6 +114,12 @@ class SharedPreferencesServerConfigStorage(
     private const val KEY_USE_AWC = "use_awc_gov"
     private const val KEY_USE_TGFTP = "use_noaa_tgftp"
     private const val KEY_USE_VATSIM = "use_vatsim_metar"
+    private const val KEY_PROXY_MODE = "proxy_mode"
+    private const val KEY_PROXY_HOST = "proxy_host"
+    private const val KEY_PROXY_PORT = "proxy_port"
+    private const val KEY_PROXY_USER = "proxy_user"
+    private const val KEY_PROXY_PASS = "proxy_pass"
+    private const val KEY_PROXY_BYPASS_LOCAL = "proxy_bypass_local_ip"
 
     fun normalizeServerUrl(raw: String): String = ServerConfig.normalizeServerUrl(raw)
   }

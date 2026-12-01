@@ -113,30 +113,34 @@ object MeteoServerRetrofitFactory {
     val logging = HttpLoggingInterceptor().apply {
       level = HttpLoggingInterceptor.Level.BASIC
     }
-    return OkHttpClient.Builder()
-      .cookieJar(cookieJar)
-      .addInterceptor(BasicAuthInterceptor(config.username, config.password, preemptive = false))
-      .authenticator { _, response ->
-        if (config.username.isBlank() || response.request.header("Authorization") != null) {
-          null
-        } else {
-          val challenges = response.challenges()
-          if (challenges.any { it.scheme.equals("Basic", ignoreCase = true) }) {
-            response.request.newBuilder()
-              .header("Authorization", Credentials.basic(config.username, config.password))
-              .build()
-          } else {
+    val targetUri = runCatching { java.net.URI(ServerConfig.normalizeServerUrl(config.url)) }.getOrNull()
+    return NetworkProxyHelper.applyProxy(
+      OkHttpClient.Builder()
+        .cookieJar(cookieJar)
+        .addInterceptor(BasicAuthInterceptor(config.username, config.password, preemptive = false))
+        .authenticator { _, response ->
+          if (config.username.isBlank() || response.request.header("Authorization") != null) {
             null
+          } else {
+            val challenges = response.challenges()
+            if (challenges.any { it.scheme.equals("Basic", ignoreCase = true) }) {
+              response.request.newBuilder()
+                .header("Authorization", Credentials.basic(config.username, config.password))
+                .build()
+            } else {
+              null
+            }
           }
         }
-      }
-      .addInterceptor(logging)
-      .followRedirects(true)
-      .followSslRedirects(true)
-      .connectTimeout(15, TimeUnit.SECONDS)
-      .readTimeout(20, TimeUnit.SECONDS)
-      .writeTimeout(15, TimeUnit.SECONDS)
-      .build()
+        .addInterceptor(logging)
+        .followRedirects(true)
+        .followSslRedirects(true)
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(20, TimeUnit.SECONDS)
+        .writeTimeout(15, TimeUnit.SECONDS),
+      configProvider = { config },
+      targetUri = targetUri,
+    ).build()
   }
 
   fun create(
