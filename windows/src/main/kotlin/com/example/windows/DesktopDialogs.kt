@@ -65,6 +65,7 @@ import javax.swing.JTextArea
 import javax.swing.JTextField
 import javax.swing.SpinnerNumberModel
 import javax.swing.SwingConstants
+import javax.swing.SwingUtilities
 import javax.swing.event.DocumentEvent
 import javax.swing.event.DocumentListener
 import javax.swing.filechooser.FileNameExtensionFilter
@@ -78,8 +79,48 @@ import kotlin.math.sin
 
 object DesktopDialogs {
 
-  private fun tr(lang: AppLanguage, ru: String, en: String, tk: String): String =
+  internal fun tr(lang: AppLanguage, ru: String, en: String, tk: String): String =
     LocalizationManager.pick(lang, ru, en, tk)
+
+  fun computeClampedDialogSize(
+    desiredWidth: Int,
+    desiredHeight: Int,
+    workArea: java.awt.Rectangle,
+  ): Dimension {
+    val rect = computeDialogBoundsWithinWorkArea(desiredWidth, desiredHeight, workArea, null)
+    return Dimension(rect.width, rect.height)
+  }
+
+  fun fitDialogToScreen(
+    dialog: java.awt.Window,
+    anchor: Component?,
+    desiredWidth: Int,
+    desiredHeight: Int,
+  ) {
+    fitWindowToWorkArea(dialog, anchor, desiredWidth, desiredHeight)
+  }
+
+  internal fun createWrappedCardText(
+    text: String,
+    fontSpec: Font,
+    fg: Color,
+    themeRole: String? = null,
+  ): JTextArea = JTextArea(text).apply {
+    isEditable = false
+    isFocusable = false
+    isOpaque = false
+    lineWrap = true
+    wrapStyleWord = true
+    font = fontSpec
+    border = null
+    putClientProperty("preserveBackground", true)
+    if (themeRole != null) {
+      putClientProperty("themeRole", themeRole)
+    } else {
+      putClientProperty("preserveForeground", true)
+    }
+    foreground = fg
+  }
 
   private fun windLabel(unit: WindSpeedUnit, lang: AppLanguage): String = unit.localizedLabel(lang)
 
@@ -124,8 +165,7 @@ object DesktopDialogs {
       true,
     )
     dialog.defaultCloseOperation = JDialog.DISPOSE_ON_CLOSE
-    dialog.setSize(760, 640)
-    dialog.setLocationRelativeTo(owner)
+    fitDialogToScreen(dialog, owner, 760, 620)
 
     val tabs = JTabbedPane()
 
@@ -134,7 +174,7 @@ object DesktopDialogs {
       border = BorderFactory.createEmptyBorder(10, 10, 10, 10)
       background = palette.panelSurface
     }
-    val customIcaoRow = JPanel(FlowLayout(FlowLayout.LEFT, 6, 4)).apply {
+    val customIcaoRow = JPanel(WrapFlowLayout(FlowLayout.LEFT, 6, 4)).apply {
       background = palette.panelSurface
       val icaoField = JTextField(state.station.icao, 8)
       val applyIcaoBtn = JButton(tr(lang, "Открыть ICAO", "Open ICAO", "ICAO aç")).apply {
@@ -161,7 +201,7 @@ object DesktopDialogs {
       add(addFavBtn)
     }
 
-    val coordRow = JPanel(FlowLayout(FlowLayout.LEFT, 6, 4)).apply {
+    val coordRow = JPanel(WrapFlowLayout(FlowLayout.LEFT, 6, 4)).apply {
       background = palette.panelSurface
       val latField = JTextField(String.format(Locale.US, "%.4f", state.station.latitude), 9)
       val lonField = JTextField(String.format(Locale.US, "%.4f", state.station.longitude), 9)
@@ -214,7 +254,7 @@ object DesktopDialogs {
         add(btn)
       }
     }
-    val presetsListPanel = JPanel(FlowLayout(FlowLayout.LEFT, 4, 4)).apply {
+    val presetsListPanel = JPanel(WrapFlowLayout(FlowLayout.LEFT, 4, 4)).apply {
       background = palette.panelSurface
       state.savedPresets.forEach { preset ->
         val applyBtn = JButton("★ ${preset.name}").apply {
@@ -257,7 +297,7 @@ object DesktopDialogs {
       }
     }
 
-    val savePresetRow = JPanel(FlowLayout(FlowLayout.LEFT, 6, 4)).apply {
+    val savePresetRow = JPanel(WrapFlowLayout(FlowLayout.LEFT, 6, 4)).apply {
       background = palette.panelSurface
       add(JLabel(tr(lang, "Название профиля:", "Preset Name:", "Profiliň ady:")))
       add(presetNameField)
@@ -276,19 +316,24 @@ object DesktopDialogs {
     }
 
     stationPanel.add(northSection, BorderLayout.NORTH)
-    stationPanel.add(JScrollPane(presetsPanel), BorderLayout.CENTER)
+    stationPanel.add(
+      JScrollPane(presetsPanel).apply {
+        horizontalScrollBarPolicy = JScrollPane.HORIZONTAL_SCROLLBAR_NEVER
+      },
+      BorderLayout.CENTER,
+    )
     tabs.addTab(tr(lang, "Станции / Коорд.", "Stations / Coords", "Stansiýalar / Koord."), stationPanel)
 
     // Tab 2: Manual METAR / TAF
     val metarPanel = JPanel(BorderLayout(8, 8)).apply {
       border = BorderFactory.createEmptyBorder(10, 10, 10, 10)
     }
-    val metarArea = JTextArea(state.weather.rawMetar, 4, 48).apply {
+    val metarArea = JTextArea(state.weather.rawMetar, 4, 42).apply {
       lineWrap = true
       wrapStyleWord = true
       font = Font("Consolas", Font.PLAIN, 13)
     }
-    val tafArea = JTextArea(state.weather.rawTaf, 5, 48).apply {
+    val tafArea = JTextArea(state.weather.rawTaf, 5, 42).apply {
       lineWrap = true
       wrapStyleWord = true
       font = Font("Consolas", Font.PLAIN, 13)
@@ -321,24 +366,22 @@ object DesktopDialogs {
       border = BorderFactory.createEmptyBorder(10, 12, 10, 12)
       background = palette.panelSurface
     }
+    val serverWrapper = ScrollableCardColumn(unitIncrementPx = 28).apply {
+      layout = BorderLayout()
+      background = palette.panelSurface
+      add(serverPanel, BorderLayout.NORTH)
+    }
+
     val cfg = state.serverConfig
     var resetToDefaultInternal = false
     val modeCombo = JComboBox(DataSourceMode.entries.map { it.localizedDisplayName(lang) }.toTypedArray()).apply {
       selectedIndex = cfg.resolvedMode().ordinal
     }
-    val autoAuthStatusLabel = JLabel(
-      tr(
-        lang,
-        "Ведомственный метеосервер · Авто-вход: активен (реквизиты скрыты)",
-        "Departmental Meteo Server · Auto-Login: Active (credentials protected)",
-        "Wedomstwo meteo serweri · Awto-giriş: işjeň (maglumatlar goralan)",
-      ),
-    ).apply {
+    val autoAuthStatusLabel = JLabel().apply {
       font = Font("Segoe UI", Font.BOLD, 12)
       putClientProperty("preserveForeground", true)
-      foreground = palette.headwindPositive
     }
-    val awcCheck = JCheckBox("aviationweather.gov (JSON API)", cfg.useAviationWeatherGov).apply {
+    val awcCheck = JCheckBox("aviationweather.gov", cfg.useAviationWeatherGov).apply {
       isOpaque = false
     }
     val tgftpCheck = JCheckBox("NOAA (tgftp.nws.noaa.gov)", cfg.useNoaaTgftp).apply {
@@ -363,7 +406,7 @@ object DesktopDialogs {
     val proxyModeCombo = JComboBox(ProxyMode.entries.map { it.localizedLabel(lang) }.toTypedArray()).apply {
       selectedIndex = cfg.proxyMode.ordinal
     }
-    val proxyHostField = JTextField(cfg.proxyHost, 16).apply {
+    val proxyHostField = JTextField(cfg.proxyHost, 14).apply {
       toolTipText = tr(
         lang,
         "Адрес прокси (напр. proxy.company.local)",
@@ -374,8 +417,8 @@ object DesktopDialogs {
     val proxyPortSpinner = JSpinner(SpinnerNumberModel(cfg.proxyPort.coerceIn(1, 65535), 1, 65535, 1)).apply {
       editor = JSpinner.NumberEditor(this, "#")
     }
-    val proxyUserField = JTextField(cfg.proxyUsername, 11)
-    val proxyPassField = JPasswordField(cfg.proxyPassword, 11)
+    val proxyUserField = JTextField(cfg.proxyUsername, 10)
+    val proxyPassField = JPasswordField(cfg.proxyPassword, 10)
     val proxyBypassLocalCheck = JCheckBox(
       tr(
         lang,
@@ -425,6 +468,51 @@ object DesktopDialogs {
       add(proxyPassField, pgbc)
     }
 
+    val testAllBtn = JButton()
+
+    fun currentTestButtonLabel(): String {
+      val selectedMode = DataSourceMode.entries.getOrElse(modeCombo.selectedIndex) { DataSourceMode.AUTO_IP_FIRST }
+      return if (selectedMode == DataSourceMode.INTERNET_ONLY) {
+        tr(
+          lang,
+          "Тест: Интернет + Прокси (${state.station.icao})",
+          "Test Internet + Proxy (${state.station.icao})",
+          "Synag: Internet + Proksi (${state.station.icao})",
+        )
+      } else {
+        tr(
+          lang,
+          "Тест: Интернет + Сервер (${state.station.icao})",
+          "Test Internet + Server (${state.station.icao})",
+          "Synag: Internet + Serwer (${state.station.icao})",
+        )
+      }
+    }
+
+    fun updateSourceModeStatus() {
+      val selectedMode = DataSourceMode.entries.getOrElse(modeCombo.selectedIndex) { DataSourceMode.AUTO_IP_FIRST }
+      if (selectedMode == DataSourceMode.INTERNET_ONLY) {
+        autoAuthStatusLabel.text = tr(
+          lang,
+          "Ведомственный сервер WDR отключён (режим «Только Интернет»)",
+          "Departmental WDR server skipped (Internet-only mode)",
+          "WDR wedomstwo serweri öçürilen («Diňe Internet» tertibi)",
+        )
+        autoAuthStatusLabel.foreground = palette.accentCyan
+      } else {
+        autoAuthStatusLabel.text = tr(
+          lang,
+          "Ведомственный метеосервер · Авто-вход: активен (реквизиты скрыты)",
+          "Departmental Meteo Server · Auto-Login: Active (credentials protected)",
+          "Wedomstwo meteo serweri · Awto-giriş: işjeň (maglumatlar goralan)",
+        )
+        autoAuthStatusLabel.foreground = palette.headwindPositive
+      }
+      if (testAllBtn.isEnabled) {
+        testAllBtn.text = currentTestButtonLabel()
+      }
+    }
+
     fun updateProxyFieldVisibility() {
       val selectedProxyMode = ProxyMode.entries.getOrElse(proxyModeCombo.selectedIndex) { ProxyMode.SYSTEM }
       val showManual = selectedProxyMode == ProxyMode.HTTP || selectedProxyMode == ProxyMode.SOCKS
@@ -438,10 +526,12 @@ object DesktopDialogs {
       serverPanel.revalidate()
       serverPanel.repaint()
     }
+    modeCombo.addActionListener { updateSourceModeStatus() }
     proxyModeCombo.addActionListener { updateProxyFieldVisibility() }
+    updateSourceModeStatus()
     updateProxyFieldVisibility()
 
-    val diagnosticArea = JTextArea(5, 42).apply {
+    val diagnosticArea = JTextArea(4, 24).apply {
       isEditable = false
       lineWrap = true
       wrapStyleWord = true
@@ -459,7 +549,9 @@ object DesktopDialogs {
       )
     }
     val diagnosticScroll = JScrollPane(diagnosticArea).apply {
-      preferredSize = Dimension(560, 88)
+      preferredSize = Dimension(200, 96)
+      minimumSize = Dimension(120, 84)
+      horizontalScrollBarPolicy = JScrollPane.HORIZONTAL_SCROLLBAR_NEVER
       border = BorderFactory.createLineBorder(palette.border, 1)
     }
 
@@ -482,7 +574,7 @@ object DesktopDialogs {
     serverPanel.add(JLabel(tr(lang, "Автообновление:", "Auto-Refresh:", "Awtotäzeleme:")), gbc)
     gbc.gridx = 1; gbc.weightx = 1.0
     serverPanel.add(
-      JPanel(FlowLayout(FlowLayout.LEFT, 6, 0)).apply {
+      JPanel(WrapFlowLayout(FlowLayout.LEFT, 6, 0)).apply {
         isOpaque = false
         add(autoRefreshCheck)
         add(intervalCombo)
@@ -494,7 +586,7 @@ object DesktopDialogs {
     serverPanel.add(JLabel(tr(lang, "Интернет-сайты:", "Internet Feeds:", "Internet çeşmeleri:")), gbc)
     gbc.gridx = 1; gbc.weightx = 1.0
     serverPanel.add(
-      JPanel(FlowLayout(FlowLayout.LEFT, 8, 0)).apply {
+      JPanel(WrapFlowLayout(FlowLayout.LEFT, 8, 2)).apply {
         isOpaque = false
         add(awcCheck)
         add(tgftpCheck)
@@ -507,7 +599,7 @@ object DesktopDialogs {
     serverPanel.add(JLabel(tr(lang, "Прокси-сервер:", "Corporate Proxy:", "Korporatiw proksi:")), gbc)
     gbc.gridx = 1; gbc.weightx = 1.0
     serverPanel.add(
-      JPanel(BorderLayout(6, 0)).apply {
+      JPanel(BorderLayout(6, 4)).apply {
         isOpaque = false
         add(proxyModeCombo, BorderLayout.CENTER)
         val detectProxyBtn = JButton(
@@ -566,7 +658,7 @@ object DesktopDialogs {
       gbc,
     )
 
-    gbc.gridx = 0; gbc.gridy = 7; gbc.gridwidth = 2; gbc.weightx = 1.0
+    gbc.gridx = 0; gbc.gridy = 7; gbc.gridwidth = 2; gbc.weightx = 1.0; gbc.fill = GridBagConstraints.BOTH
     serverPanel.add(diagnosticScroll, gbc)
 
     fun buildEditedProxyConfig(): ServerConfig {
@@ -584,16 +676,11 @@ object DesktopDialogs {
       )
     }
 
-    val serverButtons = JPanel(FlowLayout(FlowLayout.RIGHT)).apply {
+    val serverButtons = JPanel(WrapFlowLayout(FlowLayout.RIGHT, 6, 4)).apply {
       isOpaque = false
-      val testAllBtnLabel = tr(
-        lang,
-        "Тест: Интернет + Сервер (${state.station.icao})",
-        "Test Internet + Server (${state.station.icao})",
-        "Synag: Internet + Serwer (${state.station.icao})",
-      )
-      val testAllBtn = JButton(testAllBtnLabel)
+      testAllBtn.text = currentTestButtonLabel()
       testAllBtn.addActionListener {
+        val selectedMode = DataSourceMode.entries.getOrElse(modeCombo.selectedIndex) { DataSourceMode.AUTO_IP_FIRST }
         testAllBtn.isEnabled = false
         testAllBtn.text = tr(
           lang,
@@ -602,12 +689,21 @@ object DesktopDialogs {
           "Barlanýar (${state.station.icao})…",
         )
         diagnosticArea.foreground = palette.textSecondary
-        diagnosticArea.text = tr(
-          lang,
-          "Проверка прокси Windows, интернет-сайтов и ведомственного сервера WDR…",
-          "Checking Windows proxy, public Internet feeds and departmental WDR server…",
-          "Windows proksisi, Internet çeşmeleri we WDR wedomstwo serweri barlanýar…",
-        )
+        diagnosticArea.text = if (selectedMode == DataSourceMode.INTERNET_ONLY) {
+          tr(
+            lang,
+            "Проверка прокси Windows и интернет-сайтов (режим «Только Интернет»)…",
+            "Checking Windows proxy and Internet feeds (Internet-only mode)…",
+            "Windows proksisi we Internet çeşmeleri barlanýar («Diňe Internet» tertibi)…",
+          )
+        } else {
+          tr(
+            lang,
+            "Проверка прокси Windows, интернет-сайтов и ведомственного сервера WDR…",
+            "Checking Windows proxy, public Internet feeds and departmental WDR server…",
+            "Windows proksisi, Internet çeşmeleri we WDR wedomstwo serweri barlanýar…",
+          )
+        }
         val activeUrl = if (resetToDefaultInternal) ServerConfig.DEFAULT_SERVER_URL else cfg.url
         val activeUser = if (resetToDefaultInternal) ServerConfig.DEFAULT_USERNAME else cfg.username
         val activePass = if (resetToDefaultInternal) ServerConfig.DEFAULT_PASSWORD else cfg.password
@@ -616,22 +712,23 @@ object DesktopDialogs {
           url = activeUrl,
           username = activeUser,
           password = activePass,
-          sourceMode = DataSourceMode.AUTO_IP_FIRST,
-          useCustomServer = true,
-          fallbackToNoaa = true,
+          sourceMode = selectedMode,
+          useCustomServer = selectedMode != DataSourceMode.INTERNET_ONLY,
+          fallbackToNoaa = selectedMode != DataSourceMode.IP_ONLY,
           useAviationWeatherGov = awcCheck.isSelected,
           useNoaaTgftp = tgftpCheck.isSelected,
           useVatsimMetar = vatsimCheck.isSelected,
         )
         controller.testFullNetworkConnectivity(state.station.icao, probeCfg) { report ->
-          diagnosticArea.foreground = if (report.internetOk || report.serverOk) {
+          val ok = if (selectedMode == DataSourceMode.INTERNET_ONLY) report.internetOk else (report.internetOk || report.serverOk)
+          diagnosticArea.foreground = if (ok) {
             palette.headwindPositive
           } else {
             palette.tailwindNegative
           }
           diagnosticArea.text = (report.summaryLines + report.logs.takeLast(4)).joinToString("\n")
           testAllBtn.isEnabled = true
-          testAllBtn.text = testAllBtnLabel
+          testAllBtn.text = currentTestButtonLabel()
         }
       }
       val resetBtn = JButton(tr(lang, "Авто по умолч.", "Auto Default", "Awto başlangyç")).apply {
@@ -646,6 +743,7 @@ object DesktopDialogs {
           proxyPortSpinner.value = 8080
           proxyBypassLocalCheck.isSelected = true
           proxyBypassWdrCheck.isSelected = true
+          updateSourceModeStatus()
           updateProxyFieldVisibility()
         }
       }
@@ -684,12 +782,15 @@ object DesktopDialogs {
       add(resetBtn)
       add(saveBtn)
     }
-    gbc.gridx = 0; gbc.gridy = 8; gbc.gridwidth = 2; gbc.anchor = GridBagConstraints.EAST
+    gbc.gridx = 0; gbc.gridy = 8; gbc.gridwidth = 2; gbc.fill = GridBagConstraints.HORIZONTAL; gbc.anchor = GridBagConstraints.EAST
     serverPanel.add(serverButtons, gbc)
 
     tabs.addTab(
       tr(lang, "Сервер и Прокси", "Server & Proxy", "Serwer we Proksi"),
-      JScrollPane(serverPanel).apply { border = null },
+      JScrollPane(serverWrapper).apply {
+        border = null
+        horizontalScrollBarPolicy = JScrollPane.HORIZONTAL_SCROLLBAR_NEVER
+      },
     )
 
     // Tab 4: About / Author Attribution
@@ -761,14 +862,13 @@ object DesktopDialogs {
       false,
     )
     dialog.defaultCloseOperation = JDialog.DISPOSE_ON_CLOSE
-    dialog.setSize(980, 640)
-    dialog.setLocationRelativeTo(owner)
+    fitDialogToScreen(dialog, owner, 940, 620)
 
     val root = JPanel(BorderLayout(8, 8)).apply {
       border = BorderFactory.createEmptyBorder(8, 8, 8, 8)
     }
 
-    val favoritesBar = JPanel(FlowLayout(FlowLayout.LEFT, 4, 4))
+    val favoritesBar = JPanel(WrapFlowLayout(FlowLayout.LEFT, 4, 4))
     val addIcaoField = JTextField(6)
     val addFavBtn = JButton(tr(initLang, "+ Добавить", "+ Add", "+ Goş")).apply {
       addActionListener {
@@ -806,24 +906,29 @@ object DesktopDialogs {
       addActionListener { dialog.dispose() }
     }
 
+    val actionsWrap = JPanel(WrapFlowLayout(FlowLayout.RIGHT, 4, 3)).apply {
+      isOpaque = false
+      add(windToggleBtn)
+      add(pressureToggleBtn)
+      add(cloudToggleBtn)
+      add(visToggleBtn)
+      add(decoderBtn)
+      add(thresholdsBtn)
+      add(copyBtn)
+      add(editBtn)
+    }
+
     val headerBar = JPanel(BorderLayout(6, 4))
     headerBar.add(titleLabel, BorderLayout.WEST)
-    headerBar.add(
-      JPanel(FlowLayout(FlowLayout.RIGHT, 4, 0)).apply {
-        add(windToggleBtn)
-        add(pressureToggleBtn)
-        add(cloudToggleBtn)
-        add(visToggleBtn)
-        add(decoderBtn)
-        add(thresholdsBtn)
-        add(copyBtn)
-        add(editBtn)
-      },
-      BorderLayout.EAST,
-    )
+    headerBar.add(actionsWrap, BorderLayout.CENTER)
 
-    val favScroll = JScrollPane(favoritesBar).apply {
-      preferredSize = Dimension(920, 46)
+    val favWrapper = ScrollableCardColumn(unitIncrementPx = 20).apply {
+      layout = BorderLayout()
+      add(favoritesBar, BorderLayout.NORTH)
+    }
+    val favScroll = JScrollPane(favWrapper).apply {
+      preferredSize = Dimension(120, 62)
+      horizontalScrollBarPolicy = JScrollPane.HORIZONTAL_SCROLLBAR_NEVER
       border = BorderFactory.createTitledBorder(tr(initLang, "Мои аэропорты", "My Airports", "Aerodromlarym"))
     }
     val topStack = JPanel().apply {
@@ -846,48 +951,61 @@ object DesktopDialogs {
     var visBreached = false
 
     val table = JTable(tableModel).apply {
-      rowHeight = 28
-      font = Font("Segoe UI", Font.PLAIN, 12.5f.toInt())
+      rowHeight = 32
+      font = Font("Segoe UI", Font.PLAIN, 12)
       tableHeader.font = Font("Segoe UI", Font.BOLD, 12)
-      columnModel.getColumn(0).preferredWidth = 150
-      columnModel.getColumn(1).preferredWidth = 170
+      autoResizeMode = JTable.AUTO_RESIZE_SUBSEQUENT_COLUMNS
+      columnModel.getColumn(0).preferredWidth = 135
+      columnModel.getColumn(1).preferredWidth = 175
       columnModel.getColumn(2).preferredWidth = 220
       columnModel.getColumn(3).preferredWidth = 90
-      setDefaultRenderer(
-        Any::class.java,
-        object : DefaultTableCellRenderer() {
-          override fun getTableCellRendererComponent(
-            t: JTable,
-            value: Any?,
-            isSelected: Boolean,
-            hasFocus: Boolean,
-            row: Int,
-            column: Int,
-          ): Component {
-            val comp = super.getTableCellRendererComponent(t, value, isSelected, hasFocus, row, column)
-            val pal = controller.state.palette
-            val isRowAlert = (row == 1 && windBreached) || (row == 2 && visBreached)
-            if (!isSelected) {
-              background = if (isRowAlert) Color(217, 119, 6, 48) else pal.fieldBackground
-              foreground = if (isRowAlert) pal.tailwindNegative else pal.textPrimary
-            }
-            return comp
-          }
-        },
-      )
+      val wrappedRenderer = MultiLineTableCellRenderer { t, row, column, isSelected ->
+        val pal = controller.state.palette
+        val isRowAlert = (row == 1 && windBreached) || (row == 2 && visBreached)
+        val bg = when {
+          isSelected -> t.selectionBackground
+          isRowAlert -> Color(217, 119, 6, 48)
+          else -> pal.fieldBackground
+        }
+        val fg = when {
+          isSelected -> t.selectionForeground
+          isRowAlert -> pal.tailwindNegative
+          column == 0 -> pal.textSecondary
+          column == 3 -> pal.metarAmber
+          else -> pal.textPrimary
+        }
+        val f = if (column == 3) Font("Consolas", Font.BOLD, 12) else Font("Segoe UI", if (column == 1) Font.BOLD else Font.PLAIN, 12)
+        Triple(bg, fg, f)
+      }
+      setDefaultRenderer(Any::class.java, wrappedRenderer)
+      addComponentListener(object : java.awt.event.ComponentAdapter() {
+        override fun componentResized(e: java.awt.event.ComponentEvent?) {
+          adjustWrappedTableRowHeights(this@apply, minRowHeight = 30)
+        }
+      })
     }
 
-    val rawArea = JTextArea(4, 60).apply {
+    val rawArea = JTextArea(3, 40).apply {
       isEditable = false
       lineWrap = true
       wrapStyleWord = true
-      font = Font("Consolas", Font.BOLD, 13)
+      font = Font("Consolas", Font.BOLD, 12.5f.toInt())
+      border = BorderFactory.createEmptyBorder(6, 8, 6, 8)
+    }
+    val rawScroll = JScrollPane(rawArea).apply {
+      preferredSize = Dimension(120, 74)
+      horizontalScrollBarPolicy = JScrollPane.HORIZONTAL_SCROLLBAR_NEVER
     }
 
     val centerSplit = JPanel(BorderLayout(10, 8)).apply {
       add(windRosePanel, BorderLayout.WEST)
-      add(JScrollPane(table), BorderLayout.CENTER)
-      add(JScrollPane(rawArea), BorderLayout.SOUTH)
+      add(
+        JScrollPane(table).apply {
+          horizontalScrollBarPolicy = JScrollPane.HORIZONTAL_SCROLLBAR_NEVER
+        },
+        BorderLayout.CENTER,
+      )
+      add(rawScroll, BorderLayout.SOUTH)
     }
 
     root.add(topStack, BorderLayout.NORTH)
@@ -925,8 +1043,8 @@ object DesktopDialogs {
       if (lastTableLang != lang) {
         lastTableLang = lang
         tableModel.setColumnIdentifiers(tableColumnsFor(lang))
-        table.columnModel.getColumn(0).preferredWidth = 150
-        table.columnModel.getColumn(1).preferredWidth = 170
+        table.columnModel.getColumn(0).preferredWidth = 135
+        table.columnModel.getColumn(1).preferredWidth = 175
         table.columnModel.getColumn(2).preferredWidth = 220
         table.columnModel.getColumn(3).preferredWidth = 90
       }
@@ -982,7 +1100,7 @@ object DesktopDialogs {
       ).forEach { row ->
         tableModel.addRow(row)
       }
-      table.repaint()
+      adjustWrappedTableRowHeights(table, minRowHeight = 30)
       rawArea.background = pal.fieldBackground
       rawArea.foreground = pal.textPrimary
       rawArea.text = "${st.weather.rawMetar}\n${st.weather.rawTaf}"
@@ -1001,116 +1119,370 @@ object DesktopDialogs {
     dialog.isVisible = true
   }
 
+  internal fun buildDecodedTokenCard(
+    item: com.example.domain.DecodedCodeItem,
+    pal: DesktopPalette,
+  ): JPanel {
+    val accentColor = when (item.severity) {
+      DecodedTokenSeverity.HAZARD -> pal.tailwindNegative
+      DecodedTokenSeverity.CAUTION -> pal.metarAmber
+      DecodedTokenSeverity.NORMAL -> pal.headwindPositive
+    }
+    val cardBg = when (item.severity) {
+      DecodedTokenSeverity.HAZARD -> pal.secondaryFieldBackground
+      DecodedTokenSeverity.CAUTION -> pal.secondaryFieldBackground
+      DecodedTokenSeverity.NORMAL -> pal.panelSurface
+    }
+    val borderColor = if (item.severity == DecodedTokenSeverity.NORMAL) pal.border else accentColor
+
+    val outer = JPanel(BorderLayout(8, 0)).apply {
+      isOpaque = true
+      putClientProperty("preserveBackground", true)
+      background = cardBg
+      border = BorderFactory.createCompoundBorder(
+        BorderFactory.createLineBorder(borderColor, 1),
+        BorderFactory.createMatteBorder(0, 4, 0, 0, accentColor),
+      )
+    }
+
+    val body = JPanel().apply {
+      layout = BoxLayout(this, BoxLayout.Y_AXIS)
+      isOpaque = false
+      border = BorderFactory.createEmptyBorder(7, 10, 7, 10)
+    }
+
+    val topRow = JPanel(WrapFlowLayout(FlowLayout.LEFT, 8, 2)).apply {
+      isOpaque = false
+      alignmentX = Component.LEFT_ALIGNMENT
+    }
+    val codePill = JPanel(BorderLayout()).apply {
+      isOpaque = true
+      putClientProperty("preserveBackground", true)
+      background = pal.fieldBackground
+      border = BorderFactory.createCompoundBorder(
+        BorderFactory.createLineBorder(pal.borderStrong, 1),
+        BorderFactory.createEmptyBorder(2, 7, 2, 7),
+      )
+      add(
+        JLabel(item.rawCode).apply {
+          font = Font("Consolas", Font.BOLD, 12.5f.toInt())
+          putClientProperty("preserveForeground", true)
+          foreground = pal.metarAmber
+        },
+        BorderLayout.CENTER,
+      )
+    }
+    val categoryLbl = JLabel(item.category.uppercase()).apply {
+      font = Font("Segoe UI", Font.BOLD, 10.5f.toInt())
+      putClientProperty("preserveForeground", true)
+      foreground = if (item.severity == DecodedTokenSeverity.NORMAL) pal.textSecondary else accentColor
+    }
+    topRow.add(codePill)
+    topRow.add(categoryLbl)
+
+    val shortValueArea = createWrappedCardText(
+      text = item.shortValue,
+      fontSpec = Font("Segoe UI", Font.BOLD, 13),
+      fg = pal.textPrimary,
+    ).apply {
+      alignmentX = Component.LEFT_ALIGNMENT
+    }
+
+    val detailArea = createWrappedCardText(
+      text = item.fullExplanation,
+      fontSpec = Font("Segoe UI", Font.PLAIN, 12),
+      fg = pal.textSecondary,
+      themeRole = "secondary",
+    ).apply {
+      alignmentX = Component.LEFT_ALIGNMENT
+    }
+
+    body.add(topRow)
+    body.add(Box.createVerticalStrut(3))
+    body.add(shortValueArea)
+    body.add(Box.createVerticalStrut(2))
+    body.add(detailArea)
+    outer.add(body, BorderLayout.CENTER)
+    return outer
+  }
+
+  private fun buildDecodedSectionBlock(
+    sectionHeader: String,
+    result: com.example.domain.DecodedMessageResult,
+    pal: DesktopPalette,
+    lang: AppLanguage,
+  ): JPanel {
+    val block = JPanel().apply {
+      layout = BoxLayout(this, BoxLayout.Y_AXIS)
+      isOpaque = false
+      alignmentX = Component.LEFT_ALIGNMENT
+    }
+    val hdr = JLabel(sectionHeader).apply {
+      font = Font("Segoe UI", Font.BOLD, 13)
+      putClientProperty("themeRole", "amber")
+      foreground = pal.metarAmber
+      alignmentX = Component.LEFT_ALIGNMENT
+    }
+    block.add(hdr)
+    block.add(Box.createVerticalStrut(5))
+
+    // Plain-language open summary box (matches Android)
+    val summaryCard = JPanel().apply {
+      layout = BoxLayout(this, BoxLayout.Y_AXIS)
+      isOpaque = true
+      putClientProperty("preserveBackground", true)
+      background = pal.fieldBackground
+      border = BorderFactory.createCompoundBorder(
+        BorderFactory.createLineBorder(pal.metarAmber, 1),
+        BorderFactory.createEmptyBorder(8, 10, 8, 10),
+      )
+      alignmentX = Component.LEFT_ALIGNMENT
+    }
+    val summaryTitle = JLabel(
+      tr(lang, "ТЕКСТОВАЯ РАСШИФРОВКА (ОТКРЫТЫЙ ВИД):", "PLAIN-LANGUAGE DECODING:", "AÇYK TEKST DEKODERI:"),
+    ).apply {
+      font = Font("Segoe UI", Font.BOLD, 10.5f.toInt())
+      putClientProperty("themeRole", "amber")
+      foreground = pal.metarAmber
+      alignmentX = Component.LEFT_ALIGNMENT
+    }
+    val summaryBody = createWrappedCardText(
+      text = result.plainSummaryParagraph,
+      fontSpec = Font("Segoe UI", Font.PLAIN, 13),
+      fg = pal.textPrimary,
+    ).apply {
+      alignmentX = Component.LEFT_ALIGNMENT
+    }
+    summaryCard.add(summaryTitle)
+    summaryCard.add(Box.createVerticalStrut(4))
+    summaryCard.add(summaryBody)
+    block.add(summaryCard)
+    block.add(Box.createVerticalStrut(8))
+
+    result.items.forEach { item ->
+      val card = buildDecodedTokenCard(item, pal).apply {
+        alignmentX = Component.LEFT_ALIGNMENT
+      }
+      block.add(card)
+      block.add(Box.createVerticalStrut(6))
+    }
+    return block
+  }
+
   fun showDecoderDialog(
     owner: Frame,
     controller: DesktopController,
   ) {
     val st = controller.state
-    val pal = st.palette
-    val lang = st.appLanguage
+    val initPal = st.palette
+    val initLang = st.appLanguage
     val dialog = JDialog(
       owner,
-      "${tr(lang, "Открытый декодер METAR / TAF", "METAR / TAF Decoder", "Açyk METAR / TAF dekoderi")} · ${st.station.icao}",
+      "${tr(initLang, "Открытый декодер METAR / TAF", "METAR / TAF Decoder", "Açyk METAR / TAF dekoderi")} · ${st.station.icao}",
       false,
     )
     dialog.defaultCloseOperation = JDialog.DISPOSE_ON_CLOSE
-    dialog.setSize(820, 600)
-    dialog.setLocationRelativeTo(owner)
+    fitDialogToScreen(dialog, owner, 860, 640)
 
-    val metarRes = MetarTafDecoder.decodeMetar(st.weather.rawMetar, st.station, lang)
-    val tafRes = MetarTafDecoder.decodeTaf(st.weather.rawTaf, st.station, lang)
-
-    val tabs = JTabbedPane()
-
-    fun buildDecodedPanel(res: com.example.domain.DecodedMessageResult): JPanel {
-      val p = JPanel(BorderLayout(8, 8)).apply {
-        border = BorderFactory.createEmptyBorder(10, 10, 10, 10)
-        background = pal.panelSurface
-      }
-      val summaryPrefix = tr(lang, "Сводка", "Summary", "Gysgaça")
-      val summaryArea = JTextArea("${res.rawText}\n\n$summaryPrefix: ${res.plainSummaryParagraph}").apply {
-        isEditable = false
-        lineWrap = true
-        wrapStyleWord = true
-        font = Font("Consolas", Font.BOLD, 12.5f.toInt())
-        background = pal.fieldBackground
-        foreground = pal.textPrimary
-        border = BorderFactory.createCompoundBorder(
-          BorderFactory.createLineBorder(pal.border, 1),
-          BorderFactory.createEmptyBorder(8, 8, 8, 8),
-        )
-      }
-      val cols = when (lang) {
-        AppLanguage.RU -> arrayOf("Код", "Категория", "Значение", "Подробная расшифровка")
-        AppLanguage.EN -> arrayOf("Code", "Category", "Value", "Detailed Explanation")
-        AppLanguage.TK -> arrayOf("Kod", "Kategoriýa", "Bahasy", "Jikme-jik düşündiriş")
-      }
-      val model = object : DefaultTableModel(cols, 0) {
-        override fun isCellEditable(row: Int, column: Int): Boolean = false
-      }
-      res.items.forEach { item ->
-        model.addRow(arrayOf(item.rawCode, item.category, item.shortValue, item.fullExplanation))
-      }
-      val table = JTable(model).apply {
-        rowHeight = 28
-        font = Font("Segoe UI", Font.PLAIN, 12)
-        tableHeader.font = Font("Segoe UI", Font.BOLD, 12)
-        columnModel.getColumn(0).preferredWidth = 110
-        columnModel.getColumn(1).preferredWidth = 115
-        columnModel.getColumn(2).preferredWidth = 135
-        columnModel.getColumn(3).preferredWidth = 390
-        setDefaultRenderer(
-          Any::class.java,
-          object : DefaultTableCellRenderer() {
-            override fun getTableCellRendererComponent(
-              t: JTable,
-              value: Any?,
-              isSelected: Boolean,
-              hasFocus: Boolean,
-              row: Int,
-              column: Int,
-            ): Component {
-              val c = super.getTableCellRendererComponent(t, value, isSelected, hasFocus, row, column)
-              val sev = res.items.getOrNull(row)?.severity ?: DecodedTokenSeverity.NORMAL
-              if (!isSelected) {
-                background = pal.fieldBackground
-                foreground = when (sev) {
-                  DecodedTokenSeverity.HAZARD -> pal.tailwindNegative
-                  DecodedTokenSeverity.CAUTION -> pal.metarAmber
-                  DecodedTokenSeverity.NORMAL -> pal.textPrimary
-                }
-              }
-              return c
-            }
-          },
-        )
-      }
-      p.add(JScrollPane(summaryArea).apply { preferredSize = Dimension(780, 96) }, BorderLayout.NORTH)
-      p.add(JScrollPane(table), BorderLayout.CENTER)
-      return p
+    var selectedScope = 0 // 0 = ALL, 1 = METAR, 2 = TAF
+    var syncingRaw = false
+    val rawMetarField = JTextArea(st.weather.rawMetar, 2, 40).apply {
+      lineWrap = true
+      wrapStyleWord = true
+      font = Font("Consolas", Font.BOLD, 12)
+      border = BorderFactory.createEmptyBorder(5, 7, 5, 7)
+    }
+    val rawTafField = JTextArea(st.weather.rawTaf, 2, 40).apply {
+      lineWrap = true
+      wrapStyleWord = true
+      font = Font("Consolas", Font.BOLD, 12)
+      border = BorderFactory.createEmptyBorder(5, 7, 5, 7)
     }
 
-    val grpUnit = tr(lang, "групп", "groups", "topar")
-    tabs.addTab("METAR (${metarRes.items.size} $grpUnit)", buildDecodedPanel(metarRes))
-    tabs.addTab("TAF (${tafRes.items.size} $grpUnit)", buildDecodedPanel(tafRes))
+    val allScopeBtn = JButton("METAR + TAF")
+    val metarScopeBtn = JButton("METAR")
+    val tafScopeBtn = JButton("TAF")
+    val reportBtn = JButton()
+    val imcSampleBtn = JButton()
+    val copyFullBtn = JButton()
+    val closeBtn = JButton()
 
-    val copyFullBtn = JButton(tr(lang, "Копировать расшифровку", "Copy Full Decoding", "Doly dekoderi göçür")).apply {
-      addActionListener {
-        val text = MetarTafDecoder.formatPlainTextReport(st.weather.rawMetar, st.weather.rawTaf, st.station, lang)
-        Toolkit.getDefaultToolkit().systemClipboard.setContents(StringSelection(text), null)
+    val rawMetarLbl = JLabel()
+    val rawTafLbl = JLabel()
+    val cardsColumn = ScrollableCardColumn(unitIncrementPx = 30).apply {
+      border = BorderFactory.createEmptyBorder(8, 10, 10, 10)
+    }
+    val cardsScroll = JScrollPane(cardsColumn).apply {
+      horizontalScrollBarPolicy = JScrollPane.HORIZONTAL_SCROLLBAR_NEVER
+    }
+
+    val rawMetarPanel = JPanel(BorderLayout(4, 2)).apply {
+      isOpaque = false
+      add(rawMetarLbl, BorderLayout.NORTH)
+      add(
+        JScrollPane(rawMetarField).apply {
+          preferredSize = Dimension(120, 52)
+          horizontalScrollBarPolicy = JScrollPane.HORIZONTAL_SCROLLBAR_NEVER
+        },
+        BorderLayout.CENTER,
+      )
+    }
+    val rawTafPanel = JPanel(BorderLayout(4, 2)).apply {
+      isOpaque = false
+      add(rawTafLbl, BorderLayout.NORTH)
+      add(
+        JScrollPane(rawTafField).apply {
+          preferredSize = Dimension(120, 56)
+          horizontalScrollBarPolicy = JScrollPane.HORIZONTAL_SCROLLBAR_NEVER
+        },
+        BorderLayout.CENTER,
+      )
+    }
+
+    val controlsBar = JPanel(WrapFlowLayout(FlowLayout.LEFT, 6, 4))
+    val inputsStack = JPanel().apply {
+      layout = BoxLayout(this, BoxLayout.Y_AXIS)
+      border = BorderFactory.createEmptyBorder(4, 10, 6, 10)
+      add(rawMetarPanel)
+      add(Box.createVerticalStrut(4))
+      add(rawTafPanel)
+    }
+
+    controlsBar.add(allScopeBtn)
+    controlsBar.add(metarScopeBtn)
+    controlsBar.add(tafScopeBtn)
+    controlsBar.add(reportBtn)
+    controlsBar.add(imcSampleBtn)
+
+    val headerContainer = JPanel(BorderLayout(4, 4)).apply {
+      add(controlsBar, BorderLayout.NORTH)
+      add(inputsStack, BorderLayout.CENTER)
+    }
+
+    fun rebuildDecodedCards() {
+      val curState = controller.state
+      val pal = curState.palette
+      val lang = curState.appLanguage
+      val curSt = curState.station
+      val metarRes = MetarTafDecoder.decodeMetar(rawMetarField.text, curSt, lang)
+      val tafRes = MetarTafDecoder.decodeTaf(rawTafField.text, curSt, lang)
+
+      dialog.title = "${tr(lang, "Открытый декодер METAR / TAF", "METAR / TAF Decoder", "Açyk METAR / TAF dekoderi")} · ${curSt.icao}"
+      reportBtn.text = tr(lang, "Сводка ${curSt.icao}", "${curSt.icao} Report", "${curSt.icao} hasabaty")
+      imcSampleBtn.text = tr(lang, "Пример со СМУ", "IMC Sample", "Çylş. mysal")
+      copyFullBtn.text = tr(lang, "Копировать расшифровку", "Copy Full Decoding", "Doly dekoderi göçür")
+      closeBtn.text = tr(lang, "Закрыть", "Close", "Ýap")
+      rawMetarLbl.text = tr(lang, "Код METAR (вставьте любой):", "Raw METAR (paste any):", "METAR kody (islendik goýuň):")
+      rawTafLbl.text = tr(lang, "Код TAF (вставьте любой):", "Raw TAF (paste any):", "TAF kody (islendik goýuň):")
+
+      rawMetarPanel.isVisible = selectedScope != 2
+      rawTafPanel.isVisible = selectedScope != 1
+
+      cardsColumn.background = pal.bezelSurface
+      cardsColumn.removeAll()
+      val grpUnit = tr(lang, "групп", "groups", "topar")
+      if (selectedScope != 2) {
+        cardsColumn.add(
+          buildDecodedSectionBlock(
+            sectionHeader = "METAR · ${metarRes.items.size} $grpUnit",
+            result = metarRes,
+            pal = pal,
+            lang = lang,
+          ),
+        )
+      }
+      if (selectedScope != 1) {
+        if (selectedScope == 0) {
+          cardsColumn.add(Box.createVerticalStrut(10))
+        }
+        cardsColumn.add(
+          buildDecodedSectionBlock(
+            sectionHeader = "TAF · ${tafRes.items.size} $grpUnit",
+            result = tafRes,
+            pal = pal,
+            lang = lang,
+          ),
+        )
+      }
+      cardsColumn.revalidate()
+      cardsColumn.repaint()
+      SwingUtilities.invokeLater {
+        cardsScroll.verticalScrollBar.value = 0
+      }
+
+      DesktopThemeHelper.applyThemeTree(dialog.contentPane, pal)
+      listOf(allScopeBtn to (selectedScope == 0), metarScopeBtn to (selectedScope == 1), tafScopeBtn to (selectedScope == 2)).forEach { (btn, active) ->
+        btn.putClientProperty("preserveForeground", active)
+        if (active) btn.foreground = pal.metarAmber
+        DesktopThemeHelper.styleButton(btn, pal, isActive = active, accentBorder = if (active) pal.metarAmber else null)
       }
     }
+
+    allScopeBtn.addActionListener { selectedScope = 0; rebuildDecodedCards() }
+    metarScopeBtn.addActionListener { selectedScope = 1; rebuildDecodedCards() }
+    tafScopeBtn.addActionListener { selectedScope = 2; rebuildDecodedCards() }
+
+    reportBtn.addActionListener {
+      val cur = controller.state.weather
+      syncingRaw = true
+      rawMetarField.text = cur.rawMetar
+      rawTafField.text = cur.rawTaf
+      syncingRaw = false
+      rebuildDecodedCards()
+    }
+    imcSampleBtn.addActionListener {
+      val icao = controller.state.station.icao
+      syncingRaw = true
+      rawMetarField.text = "METAR $icao 301130Z 25022G34KT 220V290 0600 R35L/0450U +TSRA BKN008CB OVC020 14/13 Q0998 WS R35L WIND 250/22KT"
+      rawTafField.text = "TAF $icao 301100Z 3012/3112 24018G28KT 2000 -TSRA BKN010CB TEMPO 3012/3018 0500 +TSGR SQ BKN005CB TX16/3012Z TN08/3103Z"
+      syncingRaw = false
+      rebuildDecodedCards()
+    }
+    copyFullBtn.addActionListener {
+      val cur = controller.state
+      val text = MetarTafDecoder.formatPlainTextReport(rawMetarField.text, rawTafField.text, cur.station, cur.appLanguage)
+      Toolkit.getDefaultToolkit().systemClipboard.setContents(StringSelection(text), null)
+    }
+    closeBtn.addActionListener { dialog.dispose() }
+
+    val docListener = object : DocumentListener {
+      override fun insertUpdate(e: DocumentEvent?) { if (!syncingRaw) rebuildDecodedCards() }
+      override fun removeUpdate(e: DocumentEvent?) { if (!syncingRaw) rebuildDecodedCards() }
+      override fun changedUpdate(e: DocumentEvent?) { if (!syncingRaw) rebuildDecodedCards() }
+    }
+    rawMetarField.document.addDocumentListener(docListener)
+    rawTafField.document.addDocumentListener(docListener)
+
+    var lastStationKey = "${st.station.icao}|${st.weather.rawMetar}|${st.weather.rawTaf}"
+    val stateListener: (DesktopUiState) -> Unit = { nextState ->
+      val key = "${nextState.station.icao}|${nextState.weather.rawMetar}|${nextState.weather.rawTaf}"
+      if (key != lastStationKey) {
+        lastStationKey = key
+        syncingRaw = true
+        rawMetarField.text = nextState.weather.rawMetar
+        rawTafField.text = nextState.weather.rawTaf
+        syncingRaw = false
+      }
+      rebuildDecodedCards()
+    }
+    controller.addListener(stateListener)
+    dialog.addWindowListener(object : WindowAdapter() {
+      override fun windowClosed(e: WindowEvent?) {
+        controller.removeListener(stateListener)
+      }
+    })
 
     dialog.contentPane.layout = BorderLayout(8, 8)
-    dialog.contentPane.add(tabs, BorderLayout.CENTER)
+    dialog.contentPane.add(headerContainer, BorderLayout.NORTH)
+    dialog.contentPane.add(cardsScroll, BorderLayout.CENTER)
     dialog.contentPane.add(
-      JPanel(FlowLayout(FlowLayout.RIGHT)).apply {
+      JPanel(WrapFlowLayout(FlowLayout.RIGHT, 8, 6)).apply {
         add(copyFullBtn)
-        add(JButton(tr(lang, "Закрыть", "Close", "Ýap")).apply { addActionListener { dialog.dispose() } })
+        add(closeBtn)
       },
       BorderLayout.SOUTH,
     )
-    DesktopThemeHelper.applyThemeTree(dialog.contentPane, pal)
+    rebuildDecodedCards()
     dialog.isVisible = true
   }
 
@@ -1132,23 +1504,24 @@ object DesktopDialogs {
       true,
     )
     dialog.defaultCloseOperation = JDialog.DISPOSE_ON_CLOSE
-    dialog.setSize(580, 420)
-    dialog.setLocationRelativeTo(owner)
+    fitDialogToScreen(dialog, owner, 580, 440)
 
     val initialQnh = st.weather.qnhHpa?.toDouble() ?: 1013.25
     val qnhHpaField = JTextField(String.format(Locale.US, "%.2f", initialQnh), 10)
     val qnhInHgField = JTextField(String.format(Locale.US, "%.2f", UnitConverter.convertHpaToInHg(initialQnh)), 10)
     val elevField = JTextField(st.station.elevationMeters.toString(), 8)
-    val qfeResultLabel = JLabel("", SwingConstants.LEFT).apply {
-      font = Font("Consolas", Font.BOLD, 14)
-      putClientProperty("preserveForeground", true)
-      foreground = pal.accentCyan
-    }
-    val isaDiffLabel = JLabel("", SwingConstants.LEFT).apply {
-      font = Font("Consolas", Font.PLAIN, 12)
-      putClientProperty("preserveForeground", true)
-      foreground = pal.textSecondary
-    }
+    val qfeResultLabel = createWrappedCardText(
+      text = "",
+      fontSpec = Font("Consolas", Font.BOLD, 14),
+      fg = pal.accentCyan,
+      themeRole = "cyan",
+    )
+    val isaDiffLabel = createWrappedCardText(
+      text = "",
+      fontSpec = Font("Consolas", Font.PLAIN, 12),
+      fg = pal.textSecondary,
+      themeRole = "secondary",
+    )
     var updating = false
     var autoSyncMetar = true
 
@@ -1272,7 +1645,7 @@ object DesktopDialogs {
 
     gbc.gridy = 5
     panel.add(
-      JPanel(FlowLayout(FlowLayout.LEFT, 8, 2)).apply {
+      JPanel(WrapFlowLayout(FlowLayout.LEFT, 8, 4)).apply {
         isOpaque = false
         add(JLabel(tr(lang, "Единицы на табло:", "Board units:", "Tablo birlikleri:")))
         add(JButton(tr(lang, "hPa (гПа)", "hPa", "hPa")).apply {
@@ -1308,9 +1681,15 @@ object DesktopDialogs {
     })
 
     dialog.contentPane.layout = BorderLayout()
-    dialog.contentPane.add(panel, BorderLayout.CENTER)
     dialog.contentPane.add(
-      JPanel(FlowLayout(FlowLayout.RIGHT)).apply {
+      JScrollPane(panel).apply {
+        horizontalScrollBarPolicy = JScrollPane.HORIZONTAL_SCROLLBAR_NEVER
+        border = BorderFactory.createEmptyBorder()
+      },
+      BorderLayout.CENTER,
+    )
+    dialog.contentPane.add(
+      JPanel(WrapFlowLayout(FlowLayout.RIGHT, 8, 6)).apply {
         add(JButton(tr(lang, "Закрыть", "Close", "Ýap")).apply { addActionListener { dialog.dispose() } })
       },
       BorderLayout.SOUTH,
@@ -1332,8 +1711,7 @@ object DesktopDialogs {
       false,
     )
     dialog.defaultCloseOperation = JDialog.DISPOSE_ON_CLOSE
-    dialog.setSize(580, 390)
-    dialog.setLocationRelativeTo(owner)
+    fitDialogToScreen(dialog, owner, 620, 440)
 
     val defaultHeading = st.primaryRunwayCalc.headingDeg
     val headingField = JTextField(String.format(Locale.US, "%03d", defaultHeading), 6)
@@ -1348,18 +1726,21 @@ object DesktopDialogs {
     val unitBtn = JButton(windLabel(st.windUnit, lang))
     var useCustomWind = false
 
-    val headwindResultLabel = JLabel("", SwingConstants.LEFT).apply {
-      font = Font("Consolas", Font.BOLD, 15)
-      putClientProperty("preserveForeground", true)
-    }
-    val crosswindResultLabel = JLabel("", SwingConstants.LEFT).apply {
-      font = Font("Consolas", Font.BOLD, 15)
-      putClientProperty("preserveForeground", true)
-    }
-    val limitBannerLabel = JLabel("", SwingConstants.LEFT).apply {
-      font = Font("Segoe UI", Font.BOLD, 12)
-      putClientProperty("preserveForeground", true)
-    }
+    val headwindResultLabel = createWrappedCardText(
+      text = "",
+      fontSpec = Font("Consolas", Font.BOLD, 14),
+      fg = pal.textPrimary,
+    )
+    val crosswindResultLabel = createWrappedCardText(
+      text = "",
+      fontSpec = Font("Consolas", Font.BOLD, 14),
+      fg = pal.accentCyan,
+    )
+    val limitBannerLabel = createWrappedCardText(
+      text = "",
+      fontSpec = Font("Segoe UI", Font.BOLD, 12),
+      fg = pal.headwindPositive,
+    )
 
     fun normalizeHeading(deg: Int): Int {
       val m = ((deg % 360) + 360) % 360
@@ -1477,7 +1858,7 @@ object DesktopDialogs {
     panel.add(headingField, gbc)
     gbc.gridx = 2; gbc.weightx = 0.0
     panel.add(
-      JPanel(FlowLayout(FlowLayout.LEFT, 4, 0)).apply {
+      JPanel(WrapFlowLayout(FlowLayout.LEFT, 4, 2)).apply {
         isOpaque = false
         add(JButton("-10°").apply {
           addActionListener {
@@ -1574,9 +1955,15 @@ object DesktopDialogs {
 
     recalculate(st)
     dialog.contentPane.layout = BorderLayout()
-    dialog.contentPane.add(panel, BorderLayout.CENTER)
     dialog.contentPane.add(
-      JPanel(FlowLayout(FlowLayout.RIGHT)).apply {
+      JScrollPane(panel).apply {
+        horizontalScrollBarPolicy = JScrollPane.HORIZONTAL_SCROLLBAR_NEVER
+        border = BorderFactory.createEmptyBorder()
+      },
+      BorderLayout.CENTER,
+    )
+    dialog.contentPane.add(
+      JPanel(WrapFlowLayout(FlowLayout.RIGHT, 8, 6)).apply {
         add(JButton(tr(lang, "Закрыть", "Close", "Ýap")).apply { addActionListener { dialog.dispose() } })
       },
       BorderLayout.SOUTH,
@@ -1597,17 +1984,18 @@ object DesktopDialogs {
       false,
     )
     dialog.defaultCloseOperation = JDialog.DISPOSE_ON_CLOSE
-    dialog.setSize(860, 560)
-    dialog.setLocationRelativeTo(owner)
+    fitDialogToScreen(dialog, owner, 860, 560)
 
     val pairSelector = JComboBox(st.station.runways.map { "${it.primaryDesignator} / ${it.reciprocalDesignator}" }.toTypedArray()).apply {
       selectedIndex = st.selectedRunwayPairIndex.coerceIn(0, st.station.runways.lastIndex)
     }
     val leftRose = RunwayWindRosePanel { controller.toggleWindUnit() }
     val rightRose = RunwayWindRosePanel { controller.toggleWindUnit() }
-    val summaryLabel = JLabel("", SwingConstants.CENTER).apply {
-      font = Font("Consolas", Font.BOLD, 13)
-    }
+    val summaryLabel = createWrappedCardText(
+      text = "",
+      fontSpec = Font("Consolas", Font.BOLD, 12.5f.toInt()),
+      fg = st.palette.textPrimary,
+    )
     val runwayLbl = JLabel(tr(initLang, "Полоса ВПП:", "Runway Pair:", "UGZ jübüti:"))
     val toggleWindBtn = JButton(tr(initLang, "Сменить ед. ветра", "Switch Wind Unit", "Şemal birligi")).apply {
       addActionListener { controller.toggleWindUnit() }
@@ -1701,7 +2089,7 @@ object DesktopDialogs {
       }
     }
 
-    val topBar = JPanel(FlowLayout(FlowLayout.LEFT, 10, 6)).apply {
+    val topBar = JPanel(WrapFlowLayout(FlowLayout.LEFT, 10, 6)).apply {
       add(runwayLbl)
       add(pairSelector)
       add(toggleWindBtn)
@@ -1711,7 +2099,7 @@ object DesktopDialogs {
     dialog.contentPane.add(topBar, BorderLayout.NORTH)
     dialog.contentPane.add(centerGrid, BorderLayout.CENTER)
     dialog.contentPane.add(
-      JPanel(BorderLayout(6, 6)).apply {
+      JPanel(BorderLayout(8, 6)).apply {
         border = BorderFactory.createEmptyBorder(4, 10, 8, 10)
         add(summaryLabel, BorderLayout.CENTER)
         add(closeBtn, BorderLayout.EAST)
@@ -1759,11 +2147,12 @@ object DesktopDialogs {
       true,
     )
     dialog.defaultCloseOperation = JDialog.DISPOSE_ON_CLOSE
-    dialog.setSize(720, 520)
-    dialog.setLocationRelativeTo(owner)
+    fitDialogToScreen(dialog, owner, 720, 520)
 
     val previewArea = JTextArea(summaryText).apply {
       isEditable = false
+      lineWrap = true
+      wrapStyleWord = true
       font = Font("Consolas", Font.PLAIN, 12)
       background = pal.fieldBackground
       foreground = pal.textPrimary
@@ -1832,9 +2221,14 @@ object DesktopDialogs {
     }
 
     dialog.contentPane.layout = BorderLayout(8, 8)
-    dialog.contentPane.add(JScrollPane(previewArea), BorderLayout.CENTER)
     dialog.contentPane.add(
-      JPanel(FlowLayout(FlowLayout.RIGHT, 8, 8)).apply {
+      JScrollPane(previewArea).apply {
+        horizontalScrollBarPolicy = JScrollPane.HORIZONTAL_SCROLLBAR_NEVER
+      },
+      BorderLayout.CENTER,
+    )
+    dialog.contentPane.add(
+      JPanel(WrapFlowLayout(FlowLayout.RIGHT, 8, 6)).apply {
         add(copyBtn)
         add(saveTxtBtn)
         add(saveHtmlBtn)
@@ -1854,8 +2248,7 @@ object DesktopDialogs {
     val lang = controller.state.appLanguage
     val dialog = JDialog(owner, tr(lang, "Журнал событий (Лог)", "Event Log", "Wakalar žurnaly (Log)"), true)
     dialog.defaultCloseOperation = JDialog.DISPOSE_ON_CLOSE
-    dialog.setSize(680, 420)
-    dialog.setLocationRelativeTo(owner)
+    fitDialogToScreen(dialog, owner, 680, 440)
 
     val logsText = controller.state.logs.joinToString("\n") { entry ->
       "[${entry.timestamp}] [${entry.level}] ${entry.message}"
@@ -1868,9 +2261,14 @@ object DesktopDialogs {
     }
 
     dialog.contentPane.layout = BorderLayout(8, 8)
-    dialog.contentPane.add(JScrollPane(area), BorderLayout.CENTER)
     dialog.contentPane.add(
-      JPanel(FlowLayout(FlowLayout.RIGHT)).apply {
+      JScrollPane(area).apply {
+        horizontalScrollBarPolicy = JScrollPane.HORIZONTAL_SCROLLBAR_NEVER
+      },
+      BorderLayout.CENTER,
+    )
+    dialog.contentPane.add(
+      JPanel(WrapFlowLayout(FlowLayout.RIGHT, 8, 6)).apply {
         add(JButton(tr(lang, "Закрыть", "Close", "Ýap")).apply { addActionListener { dialog.dispose() } })
       },
       BorderLayout.SOUTH,
@@ -1896,8 +2294,7 @@ object DesktopDialogs {
       true,
     )
     dialog.defaultCloseOperation = JDialog.DISPOSE_ON_CLOSE
-    dialog.setSize(780, 620)
-    dialog.setLocationRelativeTo(owner)
+    fitDialogToScreen(dialog, owner, 820, 640)
 
     val cfg = state.alertConfig
     val enabledCheck = JCheckBox(
@@ -2087,12 +2484,31 @@ object DesktopDialogs {
     vfrWindCombo.addActionListener { applyAlertPrefs() }
     vfrAllCheck.addActionListener { applyAlertPrefs() }
 
-    val topPanel = JPanel().apply {
+    val contentColumn = ScrollableCardColumn(unitIncrementPx = 28).apply {
+      border = BorderFactory.createEmptyBorder(8, 10, 10, 10)
+    }
+
+    val settingsCard = JPanel().apply {
       layout = BoxLayout(this, BoxLayout.Y_AXIS)
-      border = BorderFactory.createEmptyBorder(8, 10, 8, 10)
-      add(enabledCheck)
+      isOpaque = true
+      putClientProperty("preserveBackground", true)
+      background = state.palette.panelSurface
+      border = BorderFactory.createCompoundBorder(
+        BorderFactory.createLineBorder(state.palette.border, 1),
+        BorderFactory.createEmptyBorder(8, 10, 8, 10),
+      )
+      alignmentX = Component.LEFT_ALIGNMENT
       add(
-        JPanel(FlowLayout(FlowLayout.LEFT, 8, 3)).apply {
+        JPanel(WrapFlowLayout(FlowLayout.LEFT, 8, 3)).apply {
+          isOpaque = false
+          alignmentX = Component.LEFT_ALIGNMENT
+          add(enabledCheck)
+        },
+      )
+      add(
+        JPanel(WrapFlowLayout(FlowLayout.LEFT, 8, 3)).apply {
+          isOpaque = false
+          alignmentX = Component.LEFT_ALIGNMENT
           add(JLabel(tr(lang, "Сдвиг ветра:", "Wind Shift:", "Şemal üýtgemegi:")))
           add(windCombo)
           add(JLabel(tr(lang, "Порог видимости:", "Visibility Threshold:", "Görüş çägi:")))
@@ -2100,7 +2516,9 @@ object DesktopDialogs {
         },
       )
       add(
-        JPanel(FlowLayout(FlowLayout.LEFT, 8, 3)).apply {
+        JPanel(WrapFlowLayout(FlowLayout.LEFT, 8, 3)).apply {
+          isOpaque = false
+          alignmentX = Component.LEFT_ALIGNMENT
           add(crosswindWarnCheck)
           add(JLabel(tr(lang, "Тип ВС:", "Aircraft:", "Uçar görnüşi:")))
           add(aircraftCombo)
@@ -2110,7 +2528,9 @@ object DesktopDialogs {
         },
       )
       add(
-        JPanel(FlowLayout(FlowLayout.LEFT, 8, 3)).apply {
+        JPanel(WrapFlowLayout(FlowLayout.LEFT, 8, 3)).apply {
+          isOpaque = false
+          alignmentX = Component.LEFT_ALIGNMENT
           add(tableAlertCheck)
           add(JLabel(tr(lang, "Ветер:", "Wind:", "Şemal:")))
           add(tableWindCombo)
@@ -2119,7 +2539,9 @@ object DesktopDialogs {
         },
       )
       add(
-        JPanel(FlowLayout(FlowLayout.LEFT, 8, 3)).apply {
+        JPanel(WrapFlowLayout(FlowLayout.LEFT, 8, 3)).apply {
+          isOpaque = false
+          alignmentX = Component.LEFT_ALIGNMENT
           add(vfrCheck)
           add(vfrVisCombo)
           add(vfrCeilCombo)
@@ -2128,43 +2550,68 @@ object DesktopDialogs {
         },
       )
     }
+    contentColumn.add(settingsCard)
+    contentColumn.add(Box.createVerticalStrut(10))
 
-    val listPanel = JPanel().apply {
-      layout = BoxLayout(this, BoxLayout.Y_AXIS)
-      border = BorderFactory.createEmptyBorder(6, 10, 6, 10)
-    }
     if (state.weatherAlerts.isEmpty()) {
-      listPanel.add(
-        JLabel(
-          tr(
+      contentColumn.add(
+        createWrappedCardText(
+          text = tr(
             lang,
             "Пока нет зафиксированных изменений погоды или нарушений VFR.",
             "No weather change alerts or VFR breaches recorded yet.",
             "Häzirlikçe howa üýtgemegi ýa-da VFR bozulmasy hasaba alynmady.",
           ),
-        ),
+          fontSpec = Font("Segoe UI", Font.PLAIN, 12.5f.toInt()),
+          fg = state.palette.textSecondary,
+          themeRole = "secondary",
+        ).apply { alignmentX = Component.LEFT_ALIGNMENT },
       )
     } else {
       state.weatherAlerts.forEach { alert ->
-        val card = JPanel(BorderLayout(6, 4)).apply {
+        val accent = if (alert.severity == com.example.model.WeatherAlertSeverity.CRITICAL) {
+          state.palette.tailwindNegative
+        } else {
+          state.palette.metarAmber
+        }
+        val card = JPanel(BorderLayout(8, 4)).apply {
           putClientProperty("preserveBackground", true)
           background = state.palette.secondaryFieldBackground
           border = BorderFactory.createCompoundBorder(
-            BorderFactory.createLineBorder(
-              if (alert.severity == com.example.model.WeatherAlertSeverity.CRITICAL) Color(0xC6, 0x28, 0x28)
-              else Color(0xC9, 0x7A, 0x00),
-              1,
+            BorderFactory.createCompoundBorder(
+              BorderFactory.createLineBorder(accent, 1),
+              BorderFactory.createMatteBorder(0, 4, 0, 0, accent),
             ),
-            BorderFactory.createEmptyBorder(6, 8, 6, 8),
+            BorderFactory.createEmptyBorder(7, 10, 7, 10),
           )
-          maximumSize = Dimension(Int.MAX_VALUE, 96)
+          alignmentX = Component.LEFT_ALIGNMENT
         }
-        val titleLbl = JLabel("${alert.icao} (${alert.airportName}) · ${alert.severity.localizedLabel(lang)} · ${alert.observationTimeUtc}").apply {
-          font = Font("Segoe UI", Font.BOLD, 12)
-        }
-        val bodyLbl = JLabel().apply {
-          font = Font("Segoe UI", Font.PLAIN, 11)
-          putClientProperty("htmlBody", "<b>${alert.summary}</b><br/><code>${alert.rawMetar}</code>")
+        val titleLbl = createWrappedCardText(
+          text = "${alert.icao} (${alert.airportName}) · ${alert.severity.localizedLabel(lang)} · ${alert.observationTimeUtc}",
+          fontSpec = Font("Segoe UI", Font.BOLD, 12.5f.toInt()),
+          fg = state.palette.textPrimary,
+        )
+        val bodyStack = JPanel().apply {
+          layout = BoxLayout(this, BoxLayout.Y_AXIS)
+          isOpaque = false
+          add(titleLbl)
+          add(Box.createVerticalStrut(3))
+          add(
+            createWrappedCardText(
+              text = alert.summary,
+              fontSpec = Font("Segoe UI", Font.BOLD, 12),
+              fg = state.palette.textPrimary,
+            ),
+          )
+          add(Box.createVerticalStrut(2))
+          add(
+            createWrappedCardText(
+              text = alert.rawMetar,
+              fontSpec = Font("Consolas", Font.PLAIN, 11.5f.toInt()),
+              fg = state.palette.textSecondary,
+              themeRole = "secondary",
+            ),
+          )
         }
         val openBtn = JButton(tr(lang, "Открыть", "Open", "Aç")).apply {
           addActionListener {
@@ -2172,15 +2619,20 @@ object DesktopDialogs {
             dialog.dispose()
           }
         }
-        card.add(titleLbl, BorderLayout.NORTH)
-        card.add(bodyLbl, BorderLayout.CENTER)
-        card.add(openBtn, BorderLayout.EAST)
-        listPanel.add(card)
-        listPanel.add(Box.createVerticalStrut(6))
+        card.add(bodyStack, BorderLayout.CENTER)
+        card.add(
+          JPanel(FlowLayout(FlowLayout.RIGHT, 0, 0)).apply {
+            isOpaque = false
+            add(openBtn)
+          },
+          BorderLayout.EAST,
+        )
+        contentColumn.add(card)
+        contentColumn.add(Box.createVerticalStrut(6))
       }
     }
 
-    val footerRow = JPanel(FlowLayout(FlowLayout.RIGHT, 8, 6)).apply {
+    val footerRow = JPanel(WrapFlowLayout(FlowLayout.RIGHT, 8, 6)).apply {
       add(
         JButton(tr(lang, "Проверить VFR / Избранные", "Check VFR / Favorites", "VFR / Saýlananlary barla")).apply {
           addActionListener {
@@ -2211,8 +2663,12 @@ object DesktopDialogs {
     }
 
     dialog.contentPane.layout = BorderLayout(8, 8)
-    dialog.contentPane.add(topPanel, BorderLayout.NORTH)
-    dialog.contentPane.add(JScrollPane(listPanel), BorderLayout.CENTER)
+    dialog.contentPane.add(
+      JScrollPane(contentColumn).apply {
+        horizontalScrollBarPolicy = JScrollPane.HORIZONTAL_SCROLLBAR_NEVER
+      },
+      BorderLayout.CENTER,
+    )
     dialog.contentPane.add(footerRow, BorderLayout.SOUTH)
     DesktopThemeHelper.applyThemeTree(dialog.contentPane, state.palette)
     dialog.isVisible = true
@@ -2229,19 +2685,20 @@ object DesktopDialogs {
       false,
     )
     dialog.defaultCloseOperation = JDialog.DISPOSE_ON_CLOSE
-    dialog.setSize(680, 480)
-    dialog.setLocationRelativeTo(owner)
+    fitDialogToScreen(dialog, owner, 700, 500)
 
-    val listPanel = JPanel().apply {
-      layout = BoxLayout(this, BoxLayout.Y_AXIS)
+    val listPanel = ScrollableCardColumn(unitIncrementPx = 28).apply {
       border = BorderFactory.createEmptyBorder(8, 10, 8, 10)
     }
     val desigField = JTextField(6)
     val hdgField = JTextField("120", 5)
     val recipField = JTextField(6)
-    val previewLbl = JLabel("", SwingConstants.LEFT).apply {
-      font = Font("Consolas", Font.PLAIN, 12)
-    }
+    val previewLbl = createWrappedCardText(
+      text = "",
+      fontSpec = Font("Consolas", Font.PLAIN, 12),
+      fg = controller.state.palette.textSecondary,
+      themeRole = "secondary",
+    )
 
     fun updatePreview() {
       val curLang = controller.state.appLanguage
@@ -2322,7 +2779,7 @@ object DesktopDialogs {
         BorderFactory.createEmptyBorder(6, 8, 6, 8),
       )
       add(
-        JPanel(FlowLayout(FlowLayout.LEFT, 6, 3)).apply {
+        JPanel(WrapFlowLayout(FlowLayout.LEFT, 6, 4)).apply {
           add(desigLbl)
           add(desigField)
           add(hdgLbl)
@@ -2356,17 +2813,17 @@ object DesktopDialogs {
           background = if (isSel) pal.buttonActiveBackground else pal.secondaryFieldBackground
           border = BorderFactory.createCompoundBorder(
             BorderFactory.createLineBorder(if (isSel) pal.accentCyan else pal.border, if (isSel) 2 else 1),
-            BorderFactory.createEmptyBorder(6, 10, 6, 10),
+            BorderFactory.createEmptyBorder(7, 10, 7, 10),
           )
-          maximumSize = Dimension(Int.MAX_VALUE, 52)
+          alignmentX = Component.LEFT_ALIGNMENT
         }
         val rwyPrefix = tr(lang, "ВПП", "RWY", "UGZ")
-        val lbl = JLabel(
-          "${if (isSel) "● " else ""}$rwyPrefix ${pair.primaryDesignator} (${AirportRunwaysSerializer.formatMagneticHeading(pair.primaryHeadingDeg)})  ↔  " +
+        val lbl = createWrappedCardText(
+          text = "${if (isSel) "● " else ""}$rwyPrefix ${pair.primaryDesignator} (${AirportRunwaysSerializer.formatMagneticHeading(pair.primaryHeadingDeg)})  ↔  " +
             "${pair.reciprocalDesignator} (${AirportRunwaysSerializer.formatMagneticHeading(pair.reciprocalHeadingDeg)})",
-        ).apply {
-          font = Font("Segoe UI", if (isSel) Font.BOLD else Font.PLAIN, 13)
-        }
+          fontSpec = Font("Segoe UI", if (isSel) Font.BOLD else Font.PLAIN, 13),
+          fg = pal.textPrimary,
+        )
         val btns = JPanel(FlowLayout(FlowLayout.RIGHT, 4, 0)).apply {
           isOpaque = false
           add(
@@ -2405,9 +2862,14 @@ object DesktopDialogs {
 
     dialog.contentPane.layout = BorderLayout(8, 8)
     dialog.contentPane.add(addFormPanel, BorderLayout.NORTH)
-    dialog.contentPane.add(JScrollPane(listPanel), BorderLayout.CENTER)
     dialog.contentPane.add(
-      JPanel(FlowLayout(FlowLayout.RIGHT, 8, 6)).apply {
+      JScrollPane(listPanel).apply {
+        horizontalScrollBarPolicy = JScrollPane.HORIZONTAL_SCROLLBAR_NEVER
+      },
+      BorderLayout.CENTER,
+    )
+    dialog.contentPane.add(
+      JPanel(WrapFlowLayout(FlowLayout.RIGHT, 8, 6)).apply {
         add(resetBtn)
         add(closeBtn)
       },
@@ -2428,10 +2890,9 @@ object DesktopDialogs {
       false,
     )
     dialog.defaultCloseOperation = JDialog.DISPOSE_ON_CLOSE
-    dialog.setSize(780, 600)
-    dialog.setLocationRelativeTo(owner)
+    fitDialogToScreen(dialog, owner, 800, 620)
 
-    val briefingArea = JTextArea(7, 60).apply {
+    val briefingArea = JTextArea(6, 56).apply {
       isEditable = false
       lineWrap = true
       wrapStyleWord = true
@@ -2451,12 +2912,12 @@ object DesktopDialogs {
     val closeBtn = JButton(tr(initLang, "Закрыть", "Close", "Ýap")).apply {
       addActionListener { dialog.dispose() }
     }
-    val sigmetListPanel = JPanel().apply {
-      layout = BoxLayout(this, BoxLayout.Y_AXIS)
-      border = BorderFactory.createEmptyBorder(6, 10, 6, 10)
+    val sigmetListPanel = ScrollableCardColumn(unitIncrementPx = 28).apply {
+      border = BorderFactory.createEmptyBorder(6, 10, 8, 10)
     }
     val briefingScroll = JScrollPane(briefingArea).apply {
-      preferredSize = Dimension(740, 148)
+      horizontalScrollBarPolicy = JScrollPane.HORIZONTAL_SCROLLBAR_NEVER
+      preferredSize = Dimension(680, 144)
       border = BorderFactory.createTitledBorder(
         tr(initLang, "Оперативный брифинг диспетчера", "Dispatcher Operational Briefing", "Dispetçeriň operatiw brifingi"),
       )
@@ -2552,8 +3013,8 @@ object DesktopDialogs {
       sigmetListPanel.removeAll()
       if (st.activeSigmets.isEmpty()) {
         sigmetListPanel.add(
-          JLabel(
-            if (st.isLoadingSigmets) {
+          createWrappedCardText(
+            text = if (st.isLoadingSigmets) {
               tr(
                 lang,
                 "Запрос активных SIGMET с aviationweather.gov…",
@@ -2568,32 +3029,55 @@ object DesktopDialogs {
                 "${st.station.icao} golaýynda işjeň SIGMET tapylmady.",
               )
             },
-          ),
+            fontSpec = Font("Segoe UI", Font.PLAIN, 12.5f.toInt()),
+            fg = pal.textSecondary,
+            themeRole = "secondary",
+          ).apply { alignmentX = Component.LEFT_ALIGNMENT },
         )
       } else {
         st.activeSigmets.forEach { s ->
-          val card = JPanel(BorderLayout(6, 4)).apply {
+          val accent = if (s.hazard.isSevere) pal.tailwindNegative else pal.metarAmber
+          val card = JPanel().apply {
+            layout = BoxLayout(this, BoxLayout.Y_AXIS)
             putClientProperty("preserveBackground", true)
             background = pal.secondaryFieldBackground
             border = BorderFactory.createCompoundBorder(
-              BorderFactory.createLineBorder(if (s.hazard.isSevere) Color(0xC6, 0x28, 0x28) else pal.metarAmber, 1),
-              BorderFactory.createEmptyBorder(6, 8, 6, 8),
+              BorderFactory.createCompoundBorder(
+                BorderFactory.createLineBorder(accent, 1),
+                BorderFactory.createMatteBorder(0, 4, 0, 0, accent),
+              ),
+              BorderFactory.createEmptyBorder(7, 10, 7, 10),
             )
-            maximumSize = Dimension(Int.MAX_VALUE, 120)
+            alignmentX = Component.LEFT_ALIGNMENT
           }
           val kmU = if (lang == AppLanguage.RU) "км" else "km"
           val distPart = s.distanceKm?.let { " · ~$it $kmU" }.orEmpty()
           val typeTag = if (s.isAirmet) "AIRSIGMET" else "SIGMET"
           val hazardLbl = s.hazard.localizedLabel(lang)
-          val hdr = JLabel("[$typeTag · $hazardLbl] ${s.icaoId} ${s.firName}$distPart · ${s.altitudeRangeLabel(st.pressureUnit, lang)}").apply {
-            font = Font("Segoe UI", Font.BOLD, 12)
+          val hdr = createWrappedCardText(
+            text = "[$typeTag · $hazardLbl] ${s.icaoId} ${s.firName}$distPart · ${s.altitudeRangeLabel(st.pressureUnit, lang)}",
+            fontSpec = Font("Segoe UI", Font.BOLD, 12.5f.toInt()),
+            fg = accent,
+          ).apply {
+            putClientProperty("preserveForeground", true)
+            alignmentX = Component.LEFT_ALIGNMENT
           }
-          val body = JLabel().apply {
-            font = Font("Consolas", Font.PLAIN, 11)
-            putClientProperty("htmlBody", "${s.validFromUtc}–${s.validToUtc} (${s.qualifier})<br/>${s.rawText}")
-          }
-          card.add(hdr, BorderLayout.NORTH)
-          card.add(body, BorderLayout.CENTER)
+          val windowLbl = createWrappedCardText(
+            text = "${s.validFromUtc}–${s.validToUtc} (${s.qualifier})",
+            fontSpec = Font("Segoe UI", Font.PLAIN, 11.5f.toInt()),
+            fg = pal.textSecondary,
+            themeRole = "secondary",
+          ).apply { alignmentX = Component.LEFT_ALIGNMENT }
+          val rawBody = createWrappedCardText(
+            text = s.rawText,
+            fontSpec = Font("Consolas", Font.PLAIN, 11.5f.toInt()),
+            fg = pal.textPrimary,
+          ).apply { alignmentX = Component.LEFT_ALIGNMENT }
+          card.add(hdr)
+          card.add(Box.createVerticalStrut(3))
+          card.add(windowLbl)
+          card.add(Box.createVerticalStrut(3))
+          card.add(rawBody)
           sigmetListPanel.add(card)
           sigmetListPanel.add(Box.createVerticalStrut(6))
         }
@@ -2622,9 +3106,14 @@ object DesktopDialogs {
 
     dialog.contentPane.layout = BorderLayout(8, 8)
     dialog.contentPane.add(topContainer, BorderLayout.NORTH)
-    dialog.contentPane.add(JScrollPane(sigmetListPanel), BorderLayout.CENTER)
     dialog.contentPane.add(
-      JPanel(FlowLayout(FlowLayout.RIGHT)).apply {
+      JScrollPane(sigmetListPanel).apply {
+        horizontalScrollBarPolicy = JScrollPane.HORIZONTAL_SCROLLBAR_NEVER
+      },
+      BorderLayout.CENTER,
+    )
+    dialog.contentPane.add(
+      JPanel(WrapFlowLayout(FlowLayout.RIGHT, 8, 6)).apply {
         add(closeBtn)
       },
       BorderLayout.SOUTH,
@@ -2633,12 +3122,144 @@ object DesktopDialogs {
     dialog.isVisible = true
   }
 
+  internal fun buildAbbreviationCard(
+    entry: com.example.domain.WeatherAbbreviationEntry,
+    pal: DesktopPalette,
+    lang: AppLanguage,
+  ): JPanel {
+    val accent = if (entry.isHazardous) pal.tailwindNegative else pal.metarAmber
+    val borderColor = if (entry.isHazardous) pal.tailwindNegative else pal.border
+    val card = JPanel(BorderLayout(8, 0)).apply {
+      isOpaque = true
+      putClientProperty("preserveBackground", true)
+      background = if (entry.isHazardous) pal.secondaryFieldBackground else pal.panelSurface
+      border = BorderFactory.createCompoundBorder(
+        BorderFactory.createLineBorder(borderColor, 1),
+        BorderFactory.createMatteBorder(0, 4, 0, 0, accent),
+      )
+      alignmentX = Component.LEFT_ALIGNMENT
+    }
+
+    val body = JPanel().apply {
+      layout = BoxLayout(this, BoxLayout.Y_AXIS)
+      isOpaque = false
+      border = BorderFactory.createEmptyBorder(8, 10, 8, 10)
+    }
+
+    val headerRow = JPanel(BorderLayout(8, 2)).apply {
+      isOpaque = false
+      alignmentX = Component.LEFT_ALIGNMENT
+    }
+    val leftHeader = JPanel(WrapFlowLayout(FlowLayout.LEFT, 8, 2)).apply {
+      isOpaque = false
+      val codeBadge = JPanel(BorderLayout()).apply {
+        isOpaque = true
+        putClientProperty("preserveBackground", true)
+        background = pal.fieldBackground
+        border = BorderFactory.createCompoundBorder(
+          BorderFactory.createLineBorder(if (entry.isHazardous) pal.tailwindNegative else pal.borderStrong, 1),
+          BorderFactory.createEmptyBorder(2, 8, 2, 8),
+        )
+        add(
+          JLabel(entry.code).apply {
+            font = Font("Consolas", Font.BOLD, 13)
+            putClientProperty("preserveForeground", true)
+            foreground = accent
+          },
+          BorderLayout.CENTER,
+        )
+      }
+      add(codeBadge)
+      add(
+        JLabel(entry.localizedTitle(lang)).apply {
+          font = Font("Segoe UI", Font.BOLD, 13)
+          foreground = pal.textPrimary
+        },
+      )
+      add(
+        JLabel("· ${entry.category.localizedTitle(lang)}").apply {
+          font = Font("Segoe UI", Font.PLAIN, 11.5f.toInt())
+          putClientProperty("themeRole", "secondary")
+          foreground = pal.textSecondary
+        },
+      )
+    }
+    headerRow.add(leftHeader, BorderLayout.CENTER)
+
+    if (entry.isHazardous) {
+      val hazardTag = JPanel(BorderLayout()).apply {
+        isOpaque = true
+        putClientProperty("preserveBackground", true)
+        background = pal.fieldBackground
+        border = BorderFactory.createCompoundBorder(
+          BorderFactory.createLineBorder(pal.tailwindNegative, 1),
+          BorderFactory.createEmptyBorder(2, 7, 2, 7),
+        )
+        add(
+          JLabel(tr(lang, "ОПАСНО / СМУ", "HAZARD / IMC", "HOWPLY / ÇYLŞ.")).apply {
+            font = Font("Segoe UI", Font.BOLD, 10.5f.toInt())
+            putClientProperty("preserveForeground", true)
+            foreground = pal.tailwindNegative
+          },
+          BorderLayout.CENTER,
+        )
+      }
+      headerRow.add(
+        JPanel(FlowLayout(FlowLayout.RIGHT, 0, 0)).apply {
+          isOpaque = false
+          add(hazardTag)
+        },
+        BorderLayout.EAST,
+      )
+    }
+
+    val descArea = createWrappedCardText(
+      text = entry.localizedDescription(lang),
+      fontSpec = Font("Segoe UI", Font.PLAIN, 12.5f.toInt()),
+      fg = pal.textPrimary,
+    ).apply {
+      alignmentX = Component.LEFT_ALIGNMENT
+    }
+
+    body.add(headerRow)
+    body.add(Box.createVerticalStrut(5))
+    body.add(descArea)
+
+    if (entry.example.isNotBlank()) {
+      body.add(Box.createVerticalStrut(6))
+      val exBox = JPanel(BorderLayout()).apply {
+        isOpaque = true
+        putClientProperty("preserveBackground", true)
+        background = pal.fieldBackground
+        border = BorderFactory.createCompoundBorder(
+          BorderFactory.createLineBorder(pal.border, 1),
+          BorderFactory.createEmptyBorder(4, 8, 4, 8),
+        )
+        alignmentX = Component.LEFT_ALIGNMENT
+      }
+      val exLabel = tr(lang, "Пример", "Example", "Mysal")
+      exBox.add(
+        createWrappedCardText(
+          text = "$exLabel: ${entry.example}",
+          fontSpec = Font("Consolas", Font.PLAIN, 11.5f.toInt()),
+          fg = pal.accentCyan,
+          themeRole = "cyan",
+        ),
+        BorderLayout.CENTER,
+      )
+      body.add(exBox)
+    }
+
+    card.add(body, BorderLayout.CENTER)
+    return card
+  }
+
   fun showAbbreviationsDialog(
     owner: Frame,
     controller: DesktopController,
   ) {
     val st = controller.state
-    val pal = st.palette
+    val initPal = st.palette
     val initLang = st.appLanguage
     val dialog = JDialog(
       owner,
@@ -2651,111 +3272,81 @@ object DesktopDialogs {
       false,
     )
     dialog.defaultCloseOperation = JDialog.DISPOSE_ON_CLOSE
-    dialog.setSize(900, 620)
-    dialog.setLocationRelativeTo(owner)
+    fitDialogToScreen(dialog, owner, 880, 640)
 
-    val searchField = JTextField(24)
+    val searchField = JTextField(22)
     val categoryCombo = JComboBox(GlossaryCategory.entries.map { it.localizedTitle(initLang) }.toTypedArray())
-    val countLabel = JLabel().apply { font = Font("Consolas", Font.BOLD, 12) }
+    val countLabel = JLabel().apply {
+      font = Font("Consolas", Font.BOLD, 12)
+      putClientProperty("themeRole", "amber")
+      foreground = initPal.metarAmber
+    }
     val searchLbl = JLabel(tr(initLang, "Поиск (код / явление):", "Search (code / term):", "Gözleg (kod / hadysa):"))
     val sectionLbl = JLabel(tr(initLang, "Раздел:", "Section:", "Bölüm:"))
     val resetFilterBtn = JButton(tr(initLang, "Сбросить фильтр", "Reset Filter", "Süzgüji arassala"))
     val closeBtn = JButton(tr(initLang, "Закрыть", "Close", "Ýap"))
 
-    fun glossaryColumnsFor(lang: AppLanguage): Array<String> = when (lang) {
-      AppLanguage.RU -> arrayOf("Код", "Категория", "Термин", "Пояснение и пример")
-      AppLanguage.EN -> arrayOf("Code", "Category", "Term", "Explanation & Example")
-      AppLanguage.TK -> arrayOf("Kod", "Kategoriýa", "Adalga", "Düşündiriş we mysal")
-    }
     var lastGlossaryLang = initLang
     var syncingCategories = false
 
-    val tableModel = object : DefaultTableModel(glossaryColumnsFor(initLang), 0) {
-      override fun isCellEditable(row: Int, column: Int): Boolean = false
+    val cardsColumn = ScrollableCardColumn(unitIncrementPx = 30).apply {
+      border = BorderFactory.createEmptyBorder(8, 10, 10, 10)
     }
-    var currentRows = emptyList<com.example.domain.WeatherAbbreviationEntry>()
-
-    val table = JTable(tableModel).apply {
-      rowHeight = 44
-      font = Font("Segoe UI", Font.PLAIN, 12)
-      tableHeader.font = Font("Segoe UI", Font.BOLD, 12)
-      columnModel.getColumn(0).preferredWidth = 85
-      columnModel.getColumn(1).preferredWidth = 135
-      columnModel.getColumn(2).preferredWidth = 175
-      columnModel.getColumn(3).preferredWidth = 460
-      setDefaultRenderer(
-        Any::class.java,
-        object : DefaultTableCellRenderer() {
-          override fun getTableCellRendererComponent(
-            t: JTable,
-            value: Any?,
-            isSelected: Boolean,
-            hasFocus: Boolean,
-            row: Int,
-            column: Int,
-          ): Component {
-            val comp = super.getTableCellRendererComponent(t, value, isSelected, hasFocus, row, column)
-            val curPal = controller.state.palette
-            val entry = currentRows.getOrNull(row)
-            if (!isSelected) {
-              background = if (entry?.isHazardous == true) Color(217, 119, 6, 36) else curPal.fieldBackground
-              foreground = when {
-                column == 0 && entry?.isHazardous == true -> curPal.tailwindNegative
-                column == 0 -> curPal.metarAmber
-                else -> curPal.textPrimary
-              }
-            }
-            if (column == 0) {
-              font = Font("Consolas", Font.BOLD, 13)
-            } else {
-              font = Font("Segoe UI", Font.PLAIN, 12)
-            }
-            return comp
-          }
-        },
-      )
+    val cardsScroll = JScrollPane(cardsColumn).apply {
+      horizontalScrollBarPolicy = JScrollPane.HORIZONTAL_SCROLLBAR_NEVER
     }
 
-    fun reloadGlossary() {
-      val curLang = controller.state.appLanguage
+    fun reloadGlossary(scrollToTop: Boolean = true) {
+      val curState = controller.state
+      val curLang = curState.appLanguage
+      val curPal = curState.palette
       val cat = GlossaryCategory.entries.getOrElse(categoryCombo.selectedIndex) { GlossaryCategory.ALL }
-      currentRows = AviationWeatherGlossary.filter(searchField.text, cat)
-      countLabel.text = "${tr(curLang, "Найдено", "Found", "Tapyldy")}: ${currentRows.size}"
-      tableModel.rowCount = 0
-      currentRows.forEach { item ->
-        val hazardTag = if (item.isHazardous) {
-          tr(curLang, " [ОПАСНО]", " [HAZARD]", " [HOWPLY]")
-        } else {
-          ""
-        }
-        val details = buildString {
-          append(item.localizedDescription(curLang))
-          if (item.example.isNotBlank()) {
-            append(" | ${tr(curLang, "Пример", "Ex.", "Mysal")}: ${item.example}")
-          }
-        }
-        tableModel.addRow(
-          arrayOf(
-            item.code,
-            item.category.localizedTitle(curLang) + hazardTag,
-            item.localizedTitle(curLang),
-            details,
-          ),
+      val entries = AviationWeatherGlossary.filter(searchField.text, cat)
+      countLabel.text = "${tr(curLang, "Найдено", "Found", "Tapyldy")}: ${entries.size}"
+      countLabel.foreground = curPal.metarAmber
+
+      cardsColumn.background = curPal.bezelSurface
+      cardsColumn.removeAll()
+      if (entries.isEmpty()) {
+        cardsColumn.add(
+          createWrappedCardText(
+            text = tr(
+              curLang,
+              "По вашему запросу сокращения не найдены. Нажмите «Сбросить фильтр».",
+              "No abbreviations match your filter. Click Reset Filter.",
+              "Gözleg boýunça hiç zat tapylmady. «Süzgüji arassala» düwmesine basyň.",
+            ),
+            fontSpec = Font("Segoe UI", Font.PLAIN, 13),
+            fg = curPal.textSecondary,
+            themeRole = "secondary",
+          ).apply { alignmentX = Component.LEFT_ALIGNMENT },
         )
+      } else {
+        entries.forEach { item ->
+          cardsColumn.add(buildAbbreviationCard(item, curPal, curLang))
+          cardsColumn.add(Box.createVerticalStrut(6))
+        }
       }
-      table.repaint()
+      cardsColumn.revalidate()
+      cardsColumn.repaint()
+      if (scrollToTop) {
+        SwingUtilities.invokeLater {
+          cardsScroll.verticalScrollBar.value = 0
+        }
+      }
+      DesktopThemeHelper.applyThemeTree(dialog.contentPane, curPal)
     }
 
     searchField.document.addDocumentListener(object : DocumentListener {
-      override fun insertUpdate(e: DocumentEvent?) = reloadGlossary()
-      override fun removeUpdate(e: DocumentEvent?) = reloadGlossary()
-      override fun changedUpdate(e: DocumentEvent?) = reloadGlossary()
+      override fun insertUpdate(e: DocumentEvent?) = reloadGlossary(scrollToTop = true)
+      override fun removeUpdate(e: DocumentEvent?) = reloadGlossary(scrollToTop = true)
+      override fun changedUpdate(e: DocumentEvent?) = reloadGlossary(scrollToTop = true)
     })
     categoryCombo.addActionListener {
-      if (!syncingCategories) reloadGlossary()
+      if (!syncingCategories) reloadGlossary(scrollToTop = true)
     }
 
-    val topFilterBar = JPanel(FlowLayout(FlowLayout.LEFT, 8, 6)).apply {
+    val topFilterBar = JPanel(WrapFlowLayout(FlowLayout.LEFT, 8, 6)).apply {
       add(searchLbl)
       add(searchField)
       add(sectionLbl)
@@ -2763,7 +3354,7 @@ object DesktopDialogs {
       add(countLabel)
     }
 
-    reloadGlossary()
+    reloadGlossary(scrollToTop = true)
 
     val listener: (DesktopUiState) -> Unit = { nextState ->
       val nextLang = nextState.appLanguage
@@ -2789,16 +3380,8 @@ object DesktopDialogs {
         } finally {
           syncingCategories = false
         }
-
-        tableModel.setColumnIdentifiers(glossaryColumnsFor(nextLang))
-        table.columnModel.getColumn(0).preferredWidth = 85
-        table.columnModel.getColumn(1).preferredWidth = 135
-        table.columnModel.getColumn(2).preferredWidth = 175
-        table.columnModel.getColumn(3).preferredWidth = 460
-        reloadGlossary()
       }
-      DesktopThemeHelper.applyThemeTree(dialog.contentPane, nextState.palette)
-      table.repaint()
+      reloadGlossary(scrollToTop = false)
     }
     controller.addListener(listener)
     dialog.addWindowListener(object : WindowAdapter() {
@@ -2809,21 +3392,21 @@ object DesktopDialogs {
 
     dialog.contentPane.layout = BorderLayout(8, 8)
     dialog.contentPane.add(topFilterBar, BorderLayout.NORTH)
-    dialog.contentPane.add(JScrollPane(table), BorderLayout.CENTER)
+    dialog.contentPane.add(cardsScroll, BorderLayout.CENTER)
     dialog.contentPane.add(
-      JPanel(FlowLayout(FlowLayout.RIGHT)).apply {
+      JPanel(WrapFlowLayout(FlowLayout.RIGHT, 8, 6)).apply {
         add(resetFilterBtn.apply {
           addActionListener {
             searchField.text = ""
             categoryCombo.selectedIndex = 0
-            reloadGlossary()
+            reloadGlossary(scrollToTop = true)
           }
         })
         add(closeBtn.apply { addActionListener { dialog.dispose() } })
       },
       BorderLayout.SOUTH,
     )
-    DesktopThemeHelper.applyThemeTree(dialog.contentPane, pal)
+    DesktopThemeHelper.applyThemeTree(dialog.contentPane, initPal)
     dialog.isVisible = true
   }
 

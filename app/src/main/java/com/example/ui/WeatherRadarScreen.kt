@@ -61,6 +61,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
@@ -104,7 +105,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Locale
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
@@ -154,6 +157,7 @@ fun WeatherRadarScreen(
   var frameIndex by remember(initialTimeline) {
     mutableIntStateOf((initialTimeline?.frames?.lastIndex ?: 0).coerceAtLeast(0))
   }
+  var sweepAngleDeg by remember { mutableStateOf(38f) }
   var isPlaying by remember { mutableStateOf(false) }
   var layerStyle by remember(isNightMode) {
     mutableStateOf(if (isNightMode) MapLayerStyle.CARTO_DARK else MapLayerStyle.CARTO_VOYAGER)
@@ -175,10 +179,12 @@ fun WeatherRadarScreen(
     targetKey: String = owmApiKey,
     targetLat: Double = camera.centerLat,
     targetLon: Double = camera.centerLon,
+    targetZoom: Double = camera.zoom,
   ) {
     scope.launch {
       isLoadingRadar = true
       errorMsg = null
+      val dynamicSpanDeg = (12.5 - targetZoom).coerceIn(2.6, 11.0)
       val timelineDeferred = async {
         radarRepo.fetchLatestTimeline(
           preferredSource = targetSource,
@@ -191,6 +197,7 @@ fun WeatherRadarScreen(
           stations = (listOf(activeStation) + stations).distinctBy { it.icao },
           centerLat = targetLat,
           centerLon = targetLon,
+          spanDeg = dynamicSpanDeg,
         )
       }
       val timelineRes = timelineDeferred.await()
@@ -246,6 +253,7 @@ fun WeatherRadarScreen(
     while (isPlaying) {
       delay(650L)
       frameIndex = (frameIndex + 1) % frames.size
+      sweepAngleDeg = (sweepAngleDeg + 32f) % 360f
     }
   }
 
@@ -580,7 +588,215 @@ fun WeatherRadarScreen(
           }
         }
 
-        // 2. Keyless Open-Meteo Gridded Weather Phenomena (Clouds, Precip/Snow, Wind Barbs, Storms/CAPE/Lightning, Press/Temp)
+        // 2. Subtle contrast scrim over satellite / imagery base
+        if (layerStyle == MapLayerStyle.ESRI_SATELLITE) {
+          drawRect(color = Color(0xFF060C16).copy(alpha = 0.22f))
+        }
+
+        val isDarkBase = layerStyle == MapLayerStyle.CARTO_DARK || layerStyle == MapLayerStyle.ESRI_SATELLITE
+        val basePlumeRadius = (46f * 2.0.pow((camera.zoom - 5.0) * 0.35).toFloat()).coerceIn(34f, 126f)
+
+        // 3a. Feathered Cloud Shields (IR / Synoptic Cover)
+        if (showClouds) {
+          phenomenaGrid.forEach { gp ->
+            val cover = (gp.cloudCoverPct ?: 0).coerceIn(0, 100)
+            if (cover < 15) return@forEach
+            val pt = AirportMapProjection.projectMercator(gp.latitude, gp.longitude, camera, size.width, size.height)
+            if (pt.x < -basePlumeRadius || pt.x > size.width + basePlumeRadius || pt.y < -basePlumeRadius || pt.y > size.height + basePlumeRadius) {
+              return@forEach
+            }
+            val r = basePlumeRadius * (0.72f + cover / 140f)
+            val peakAlpha = ((cover / 100f) * if (activePhenomenon == RadarPhenomenonLayer.CLOUDS_IR) 0.56f else 0.32f).coerceIn(0.08f, 0.58f)
+            val cloudBase = if (isDarkBase) Color(0xFFE0EEFC) else Color(0xFF94A3B8)
+            drawCircle(
+              brush = Brush.radialGradient(
+                0.0f to cloudBase.copy(alpha = peakAlpha),
+                0.55f to cloudBase.copy(alpha = peakAlpha * 0.45f),
+                1.0f to cloudBase.copy(alpha = 0f),
+                center = Offset(pt.x, pt.y),
+                radius = r,
+              ),
+              radius = r,
+              center = Offset(pt.x, pt.y),
+            )
+          }
+        }
+
+        // 3b. NEXRAD dBZ Precipitation Plumes & Convective Cores
+        if (showPrecip) {
+          phenomenaGrid.forEach { gp ->
+            if (!gp.hasPrecipitation && !gp.isFogOrMist) return@forEach
+            val pt = AirportMapProjection.projectMercator(gp.latitude, gp.longitude, camera, size.width, size.height)
+            if (pt.x < -basePlumeRadius || pt.x > size.width + basePlumeRadius || pt.y < -basePlumeRadius || pt.y > size.height + basePlumeRadius) {
+              return@forEach
+            }
+            val precipMm = gp.precipitationMm ?: 0.0
+            val r = (basePlumeRadius * (0.75f + (precipMm.coerceAtMost(8.0) / 10.0).toFloat())).coerceIn(36f, 134f)
+            val plumeBrush = when {
+              gp.isSnowOrFreezing -> Brush.radialGradient(
+                0.00f to Color(0xFFBAE6FD).copy(alpha = 0.82f),
+                0.36f to Color(0xFF38BDF8).copy(alpha = 0.65f),
+                0.72f to Color(0xFF2563EB).copy(alpha = 0.36f),
+                1.00f to Color(0xFF2563EB).copy(alpha = 0f),
+                center = Offset(pt.x, pt.y),
+                radius = r,
+              )
+              gp.isFogOrMist -> Brush.radialGradient(
+                0.00f to Color(0xFFFDE047).copy(alpha = 0.54f),
+                0.55f to Color(0xFFCBD5E1).copy(alpha = 0.36f),
+                1.00f to Color(0xFF94A3B8).copy(alpha = 0f),
+                center = Offset(pt.x, pt.y),
+                radius = r,
+              )
+              precipMm >= 2.5 || gp.isThunderstorm -> Brush.radialGradient(
+                0.00f to Color(0xFFEC4899).copy(alpha = 0.88f),
+                0.24f to Color(0xFFEF4444).copy(alpha = 0.78f),
+                0.50f to Color(0xFFF59E0B).copy(alpha = 0.62f),
+                0.78f to Color(0xFF22C55E).copy(alpha = 0.35f),
+                1.00f to Color(0xFF22C55E).copy(alpha = 0f),
+                center = Offset(pt.x, pt.y),
+                radius = r,
+              )
+              precipMm >= 0.6 -> Brush.radialGradient(
+                0.00f to Color(0xFFFACC15).copy(alpha = 0.80f),
+                0.42f to Color(0xFF22C55E).copy(alpha = 0.64f),
+                0.76f to Color(0xFF10B981).copy(alpha = 0.33f),
+                1.00f to Color(0xFF10B981).copy(alpha = 0f),
+                center = Offset(pt.x, pt.y),
+                radius = r,
+              )
+              else -> Brush.radialGradient(
+                0.00f to Color(0xFF22C55E).copy(alpha = 0.68f),
+                0.56f to Color(0xFF10B981).copy(alpha = 0.40f),
+                1.00f to Color(0xFF10B981).copy(alpha = 0f),
+                center = Offset(pt.x, pt.y),
+                radius = r,
+              )
+            }
+            drawCircle(brush = plumeBrush, radius = r, center = Offset(pt.x, pt.y))
+          }
+        }
+
+        // 3c. Convective Storm / Lightning Glow Cells
+        if (showStorms) {
+          phenomenaGrid.forEach { gp ->
+            if (!gp.isThunderstorm && !gp.hasLightning && (gp.capeJkg ?: 0.0) < 450.0) return@forEach
+            val pt = AirportMapProjection.projectMercator(gp.latitude, gp.longitude, camera, size.width, size.height)
+            if (pt.x < -80f || pt.x > size.width + 80f || pt.y < -80f || pt.y > size.height + 80f) return@forEach
+            val stormRadius = if (gp.hasLightning) 52f else 38f
+            val stormColor = if (gp.hasLightning) Color(0xFFEF4444) else Color(0xFFA855F7)
+            drawCircle(
+              brush = Brush.radialGradient(
+                0.0f to stormColor.copy(alpha = if (gp.hasLightning) 0.65f else 0.50f),
+                0.55f to stormColor.copy(alpha = 0.22f),
+                1.0f to stormColor.copy(alpha = 0f),
+                center = Offset(pt.x, pt.y),
+                radius = stormRadius,
+              ),
+              radius = stormRadius,
+              center = Offset(pt.x, pt.y),
+            )
+            drawCircle(
+              color = stormColor.copy(alpha = 0.86f),
+              radius = stormRadius * 0.72f,
+              center = Offset(pt.x, pt.y),
+              style = Stroke(width = 2f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 4f))),
+            )
+          }
+        }
+
+        // 4. Active Station PPI Radar Scope (100 / 250 km Range Rings, Sweep Wedge, Runway Heading) & SIGMET Perimeter
+        val centerPt = AirportMapProjection.projectMercator(
+          lat = activeStation.latitude,
+          lon = activeStation.longitude,
+          camera = camera,
+          widthPx = size.width,
+          heightPx = size.height,
+        )
+        val pxPerDegLat = abs(
+          AirportMapProjection.projectMercator(
+            lat = activeStation.latitude + 1.0,
+            lon = activeStation.longitude,
+            camera = camera,
+            widthPx = size.width,
+            heightPx = size.height,
+          ).y - centerPt.y,
+        ).coerceAtLeast(18f)
+        val r100Px = pxPerDegLat * (100f / 111.32f)
+        val r250Px = pxPerDegLat * (250f / 111.32f)
+
+        // PPI sweep wedge (Android startAngle clockwise: map counter-clockwise display nicely)
+        val sweepExtent = 44f
+        val screenSweepStart = -sweepAngleDeg - sweepExtent
+        val sweepRad = (sweepAngleDeg * PI / 180.0)
+        val beamTip = Offset(
+          centerPt.x + (cos(sweepRad) * r250Px).toFloat(),
+          centerPt.y - (sin(sweepRad) * r250Px).toFloat(),
+        )
+        drawArc(
+          brush = Brush.linearGradient(
+            colors = listOf(Color(0xFF38BDF8).copy(alpha = 0.22f), Color(0xFF22C55E).copy(alpha = 0.05f)),
+            start = Offset(centerPt.x, centerPt.y),
+            end = beamTip,
+          ),
+          startAngle = screenSweepStart,
+          sweepAngle = sweepExtent,
+          useCenter = true,
+          topLeft = Offset(centerPt.x - r250Px, centerPt.y - r250Px),
+          size = Size(r250Px * 2f, r250Px * 2f),
+        )
+        drawLine(
+          color = Color(0xFF38BDF8).copy(alpha = 0.52f),
+          start = Offset(centerPt.x, centerPt.y),
+          end = beamTip,
+          strokeWidth = 1.5f,
+        )
+
+        val ringColor = if (isDarkBase) Color(0xFF7DD3FC).copy(alpha = 0.42f) else Color(0xFF0F172A).copy(alpha = 0.36f)
+        val ringStroke = Stroke(width = 1.4f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 5f)))
+        drawCircle(color = ringColor, radius = r100Px, center = Offset(centerPt.x, centerPt.y), style = ringStroke)
+        drawCircle(color = ringColor, radius = r250Px, center = Offset(centerPt.x, centerPt.y), style = ringStroke)
+        val kmWord = if (appLanguage == AppLanguage.RU) "км" else "km"
+        val ringTextColor = if (isDarkBase) Color(0xFFBAE6FD).copy(alpha = 0.78f) else Color(0xFF0F172A).copy(alpha = 0.78f)
+        drawRadarBadge(textMeasurer, "100 $kmWord", Offset(centerPt.x + r100Px * 0.70f, centerPt.y - r100Px * 0.70f), Color(0x6609111B), ringTextColor)
+        drawRadarBadge(textMeasurer, "250 $kmWord", Offset(centerPt.x + r250Px * 0.70f, centerPt.y - r250Px * 0.70f), Color(0x6609111B), ringTextColor)
+
+        activeStation.runways.firstOrNull()?.let { rwy ->
+          val rwyRad = (rwy.primaryHeadingDeg - 90.0) * PI / 180.0
+          val halfLen = 24f
+          drawLine(
+            color = Color(0xFFFF981A),
+            start = Offset(centerPt.x - (cos(rwyRad) * halfLen).toFloat(), centerPt.y - (sin(rwyRad) * halfLen).toFloat()),
+            end = Offset(centerPt.x + (cos(rwyRad) * halfLen).toFloat(), centerPt.y + (sin(rwyRad) * halfLen).toFloat()),
+            strokeWidth = 3f,
+            cap = StrokeCap.Round,
+          )
+        }
+
+        if (showSigmet && activeSigmets.isNotEmpty()) {
+          val sigR = (r100Px * 1.15f).coerceIn(64f, 130f)
+          drawCircle(
+            color = Color(0xFFEF4444).copy(alpha = 0.14f),
+            radius = sigR,
+            center = Offset(centerPt.x, centerPt.y),
+          )
+          drawCircle(
+            color = Color(0xFFEF4444).copy(alpha = 0.85f),
+            radius = sigR,
+            center = Offset(centerPt.x, centerPt.y),
+            style = Stroke(width = 2f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 6f))),
+          )
+          val sigSummary = activeSigmets.take(2).joinToString(" / ") { it.hazard.code }
+          drawRadarBadge(
+            textMeasurer = textMeasurer,
+            text = "⚠ SIGMET: $sigSummary",
+            center = Offset(centerPt.x, centerPt.y - sigR - 10f),
+            bgColor = Color(0xDD991B1B),
+            textColor = Color.White,
+          )
+        }
+
+        // 5. Crisp Wind Barbs, Streamlines & Decluttered Telemetry Badges
         phenomenaGrid.forEach { gp ->
           val pt = AirportMapProjection.projectMercator(
             lat = gp.latitude,
@@ -589,80 +805,32 @@ fun WeatherRadarScreen(
             widthPx = size.width,
             heightPx = size.height,
           )
-          if (pt.x < -40f || pt.x > size.width + 40f || pt.y < -40f || pt.y > size.height + 40f) return@forEach
+          if (pt.x < -45f || pt.x > size.width + 45f || pt.y < -45f || pt.y > size.height + 45f) return@forEach
 
-          // Cloud cover soft shield
-          if (showClouds) {
-            val cover = (gp.cloudCoverPct ?: 0).coerceIn(0, 100)
-            if (cover >= 15) {
-              val cloudAlpha = (cover / 100f) * if (activePhenomenon == RadarPhenomenonLayer.CLOUDS_IR) 0.42f else 0.22f
-              drawCircle(
-                color = Color(0xFFCBD5E1).copy(alpha = cloudAlpha),
-                radius = 28f + (cover * 0.25f),
-                center = Offset(pt.x, pt.y),
-              )
-              if (activePhenomenon == RadarPhenomenonLayer.CLOUDS_IR || gp.label == null) {
-                drawRadarBadge(
-                  textMeasurer = textMeasurer,
-                  text = "☁ $cover%",
-                  center = Offset(pt.x, pt.y - if (showWind) 18f else 0f),
-                  bgColor = Color(0xCC1E293B),
-                  textColor = Color(0xFFE2E8F0),
-                )
-              }
-            }
-          }
-
-          // Precipitation / Snow / Fog indicators from Open-Meteo
-          if (showPrecip && (gp.hasPrecipitation || gp.isFogOrMist)) {
-            val tagText = when {
-              gp.isSnowOrFreezing -> "❄ ${String.format(Locale.US, "%.1f", gp.snowfallCm ?: gp.precipitationMm ?: 0.0)}"
-              gp.isFogOrMist -> "🌫 FG"
-              else -> "🌧 ${String.format(Locale.US, "%.1f", gp.precipitationMm ?: 0.0)}mm"
-            }
-            val badgeBg = if (gp.isSnowOrFreezing) Color(0xCC0369A1) else Color(0xCC1D4ED8)
-            drawRadarBadge(
-              textMeasurer = textMeasurer,
-              text = tagText,
-              center = Offset(pt.x, pt.y + 18f),
-              bgColor = badgeBg,
-              textColor = Color.White,
-            )
-          }
-
-          // Thunderstorms, Lightning ⚡ & High CAPE convection cells
-          if (showStorms && (gp.isThunderstorm || gp.hasLightning || (gp.capeJkg ?: 0.0) >= 450.0)) {
-            val stormRadius = if (gp.hasLightning) 42f else 30f
-            val stormColor = if (gp.hasLightning) Color(0xFFEF4444) else Color(0xFFA855F7)
-            drawCircle(
-              color = stormColor.copy(alpha = 0.22f),
-              radius = stormRadius,
-              center = Offset(pt.x, pt.y),
-            )
-            drawCircle(
-              color = stormColor.copy(alpha = 0.85f),
-              radius = stormRadius,
-              center = Offset(pt.x, pt.y),
-              style = Stroke(width = 2f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 4f))),
-            )
-            val capeVal = (gp.capeJkg ?: 0.0).roundToInt()
-            val stormLabel = if (gp.hasLightning) "⚡ TS" else "CB $capeVal"
-            drawRadarBadge(
-              textMeasurer = textMeasurer,
-              text = stormLabel,
-              center = Offset(pt.x, pt.y - 20f),
-              bgColor = Color(0xDD4C1D95),
-              textColor = Color(0xFFFDE047),
-            )
-          }
-
-          // Wind Barbs & Gusts
           if (showWind && gp.windSpeedKt != null && gp.windDirectionDeg != null) {
+            val windColor = if ((gp.windGustKt ?: gp.windSpeedKt) >= 25.0) Color(0xFFFF981A) else Color(0xFF38BDF8)
+            val flowRad = (gp.windDirectionDeg + 90.0) * PI / 180.0
+            val streamLen = (18f + gp.windSpeedKt.toFloat() * 0.7f).coerceIn(18f, 48f)
+            val streamEnd = Offset(
+              pt.x + (cos(flowRad) * streamLen).toFloat(),
+              pt.y + (sin(flowRad) * streamLen).toFloat(),
+            )
+            drawLine(
+              brush = Brush.linearGradient(
+                colors = listOf(windColor.copy(alpha = 0.58f), windColor.copy(alpha = 0f)),
+                start = Offset(pt.x, pt.y),
+                end = streamEnd,
+              ),
+              start = Offset(pt.x, pt.y),
+              end = streamEnd,
+              strokeWidth = 1.6f,
+              cap = StrokeCap.Round,
+            )
             drawWindBarb(
               center = Offset(pt.x, pt.y),
               directionFromDeg = gp.windDirectionDeg,
               speedKt = gp.windSpeedKt,
-              color = if ((gp.windGustKt ?: gp.windSpeedKt) >= 25.0) Color(0xFFFF981A) else Color(0xFF38BDF8),
+              color = windColor,
             )
             if (activePhenomenon == RadarPhenomenonLayer.WIND || gp.label != null) {
               val spdConv = UnitConverter.convertWindFromKnots(gp.windSpeedKt, windUnit).roundToInt()
@@ -679,8 +847,52 @@ fun WeatherRadarScreen(
             }
           }
 
-          // MSL Pressure & Temperature
-          if (showPressureTemp && gp.pressureMslHpa != null && gp.temperatureC != null) {
+          if (showClouds && (activePhenomenon == RadarPhenomenonLayer.CLOUDS_IR || gp.label != null)) {
+            val cover = (gp.cloudCoverPct ?: 0).coerceIn(0, 100)
+            if (cover >= 15) {
+              drawRadarBadge(
+                textMeasurer = textMeasurer,
+                text = "☁ $cover%",
+                center = Offset(pt.x, pt.y - if (showWind) 18f else 0f),
+                bgColor = Color(0xCC1E293B),
+                textColor = Color(0xFFE2E8F0),
+              )
+            }
+          }
+
+          if (showPrecip && (gp.hasPrecipitation || gp.isFogOrMist) &&
+            (activePhenomenon == RadarPhenomenonLayer.PRECIPITATION || gp.label != null || (gp.precipitationMm ?: 0.0) >= 0.4)
+          ) {
+            val tagText = when {
+              gp.isSnowOrFreezing -> "❄ ${String.format(Locale.US, "%.1f", gp.snowfallCm ?: gp.precipitationMm ?: 0.0)}"
+              gp.isFogOrMist -> "🌫 FG"
+              else -> "🌧 ${String.format(Locale.US, "%.1f", gp.precipitationMm ?: 0.0)}mm"
+            }
+            val badgeBg = if (gp.isSnowOrFreezing) Color(0xCC0369A1) else Color(0xCC1D4ED8)
+            drawRadarBadge(
+              textMeasurer = textMeasurer,
+              text = tagText,
+              center = Offset(pt.x, pt.y + 18f),
+              bgColor = badgeBg,
+              textColor = Color.White,
+            )
+          }
+
+          if (showStorms && (gp.isThunderstorm || gp.hasLightning || (gp.capeJkg ?: 0.0) >= 450.0)) {
+            val capeVal = (gp.capeJkg ?: 0.0).roundToInt()
+            val stormLabel = if (gp.hasLightning) "⚡ TS" else "CB $capeVal"
+            drawRadarBadge(
+              textMeasurer = textMeasurer,
+              text = stormLabel,
+              center = Offset(pt.x, pt.y - 20f),
+              bgColor = Color(0xDD4C1D95),
+              textColor = Color(0xFFFDE047),
+            )
+          }
+
+          if (showPressureTemp && gp.pressureMslHpa != null && gp.temperatureC != null &&
+            (activePhenomenon == RadarPhenomenonLayer.PRESSURE_TEMP || gp.label != null)
+          ) {
             val pressStr = if (pressureUnit == PressureUnit.HPA) {
               "${gp.pressureMslHpa.roundToInt()}"
             } else {
@@ -697,44 +909,7 @@ fun WeatherRadarScreen(
           }
         }
 
-        // 3. Airport Pins & Range Rings around Active Station
-        val centerPt = AirportMapProjection.projectMercator(
-          lat = activeStation.latitude,
-          lon = activeStation.longitude,
-          camera = camera,
-          widthPx = size.width,
-          heightPx = size.height,
-        )
-        drawCircle(
-          color = Color(0xFFFF981A).copy(alpha = 0.35f),
-          radius = 60f,
-          center = Offset(centerPt.x, centerPt.y),
-          style = Stroke(width = 1.5f),
-        )
-
-        // 4. Active SIGMET Hazard Ring / Badge near Active Station
-        if (showSigmet && activeSigmets.isNotEmpty()) {
-          drawCircle(
-            color = Color(0xFFEF4444).copy(alpha = 0.14f),
-            radius = 86f,
-            center = Offset(centerPt.x, centerPt.y),
-          )
-          drawCircle(
-            color = Color(0xFFEF4444).copy(alpha = 0.85f),
-            radius = 86f,
-            center = Offset(centerPt.x, centerPt.y),
-            style = Stroke(width = 2f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 6f))),
-          )
-          val sigSummary = activeSigmets.take(2).joinToString(" / ") { it.hazard.code }
-          drawRadarBadge(
-            textMeasurer = textMeasurer,
-            text = "⚠ SIGMET: $sigSummary",
-            center = Offset(centerPt.x, centerPt.y - 74f),
-            bgColor = Color(0xDD991B1B),
-            textColor = Color.White,
-          )
-        }
-
+        // 6. Airport Markers on Top
         stations.forEach { st ->
           val pt = AirportMapProjection.projectMercator(
             lat = st.latitude,
@@ -825,7 +1000,7 @@ fun WeatherRadarScreen(
         IconButton(
           onClick = {
             camera = camera.copy(centerLat = activeStation.latitude, centerLon = activeStation.longitude, zoom = 5.5)
-            loadTimeline(targetLat = activeStation.latitude, targetLon = activeStation.longitude)
+            loadTimeline(targetLat = activeStation.latitude, targetLon = activeStation.longitude, targetZoom = 5.5)
           },
           modifier = Modifier
             .size(48.dp)
@@ -836,25 +1011,54 @@ fun WeatherRadarScreen(
         }
       }
 
-      // Compact Legend Pill at bottom-left
-      Row(
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
+      // Realistic dBZ Colorbar & Attribution Pill at bottom-left
+      Column(
+        verticalArrangement = Arrangement.spacedBy(3.dp),
         modifier = Modifier
           .align(Alignment.BottomStart)
           .padding(8.dp)
-          .background(palette.panelSurface.copy(alpha = 0.88f), RoundedCornerShape(4.dp))
-          .border(1.dp, palette.border, RoundedCornerShape(4.dp))
-          .padding(horizontal = 8.dp, vertical = 4.dp),
+          .background(palette.panelSurface.copy(alpha = 0.90f), RoundedCornerShape(6.dp))
+          .border(1.dp, palette.border, RoundedCornerShape(6.dp))
+          .padding(horizontal = 8.dp, vertical = 5.dp),
       ) {
+        Row(
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Box(
+            modifier = Modifier
+              .width(86.dp)
+              .heightIn(min = 7.dp)
+              .clip(RoundedCornerShape(4.dp))
+              .background(
+                Brush.horizontalGradient(
+                  listOf(
+                    Color(0xFF38BDF8),
+                    Color(0xFF22C55E),
+                    Color(0xFFFACC15),
+                    Color(0xFFEF4444),
+                    Color(0xFFEC4899),
+                  ),
+                ),
+              ),
+          )
+          Text(
+            text = tr("dBZ: Слаб → Сильн / TS", "dBZ: Light → Heavy / TS", "dBZ: Ýeňil → Güýçli / TS"),
+            color = palette.textPrimary,
+            fontSize = 9.5.sp,
+            fontFamily = FontFamily.Monospace,
+            fontWeight = FontWeight.Bold,
+          )
+        }
+        val layerAttr = when (layerStyle) {
+          MapLayerStyle.ESRI_SATELLITE -> "Esri World Imagery · NASA / RainViewer / Open-Meteo"
+          MapLayerStyle.OSM -> "OpenStreetMap · RainViewer / Open-Meteo"
+          else -> "CartoDB · RainViewer / NASA GIBS / Open-Meteo"
+        }
         Text(
-          text = tr(
-            "🌧 Осадки · ☁ ИК облака · ↗ Ветер · ⚡ Грозы/CAPE · ⚠ SIGMET",
-            "🌧 Precip · ☁ IR Clouds · ↗ Wind · ⚡ Storms/CAPE · ⚠ SIGMET",
-            "🌧 Ygal · ☁ IK bulut · ↗ Şemal · ⚡ Ýyldyrym/CAPE · ⚠ SIGMET",
-          ),
-          color = palette.textSecondary,
-          fontSize = 10.sp,
+          text = layerAttr,
+          color = palette.textMuted,
+          fontSize = 9.sp,
           fontFamily = FontFamily.Monospace,
         )
       }
@@ -892,7 +1096,9 @@ fun WeatherRadarScreen(
           value = safeIdx.toFloat(),
           onValueChange = { v ->
             isPlaying = false
-            frameIndex = v.roundToInt().coerceIn(0, (frames.size - 1).coerceAtLeast(0))
+            val nextIdx = v.roundToInt().coerceIn(0, (frames.size - 1).coerceAtLeast(0))
+            frameIndex = nextIdx
+            sweepAngleDeg = (nextIdx * 34f + 24f) % 360f
           },
           valueRange = 0f..(frames.size - 1).coerceAtLeast(1).toFloat(),
           enabled = frames.size > 1,

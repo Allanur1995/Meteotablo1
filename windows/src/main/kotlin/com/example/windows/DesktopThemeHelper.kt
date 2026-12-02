@@ -594,9 +594,13 @@ object DesktopThemeHelper {
           }
         }
         is JTextArea -> {
-          comp.background = pal.fieldBackground
-          if (comp.getClientProperty("preserveForeground") != true) {
-            comp.foreground = pal.textPrimary
+          if (comp.getClientProperty("preserveBackground") != true) {
+            comp.background = pal.fieldBackground
+          }
+          val roleColor = colorForRole(comp.getClientProperty("themeRole"), pal)
+          when {
+            roleColor != null -> comp.foreground = roleColor
+            comp.getClientProperty("preserveForeground") != true -> comp.foreground = pal.textPrimary
           }
           comp.caretColor = pal.textPrimary
         }

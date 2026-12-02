@@ -1967,18 +1967,56 @@ class DesktopController(
     onResult: (CombinedConnectivityReport) -> Unit,
   ) {
     scope.launch {
+      val mode = config.resolvedMode()
+      val lang = state.appLanguage
       val osSnap = WindowsSystemProxyResolver.detectSnapshot(forceRefresh = true)
-      val wdrReport = CustomMeteoServerClient().testConnection(icao, config)
-      val netReport = com.example.network.AviationWeatherNetworkManager().testInternetConnectivity(icao, config)
+      val wdrReport = if (mode == DataSourceMode.INTERNET_ONLY) {
+        null
+      } else {
+        CustomMeteoServerClient().testConnection(icao, config)
+      }
+      val skipInternet = mode == DataSourceMode.IP_ONLY &&
+        !config.useAviationWeatherGov && !config.useNoaaTgftp && !config.useVatsimMetar
+      val netReport = if (skipInternet) {
+        null
+      } else {
+        com.example.network.AviationWeatherNetworkManager().testInternetConnectivity(icao, config)
+      }
+      val serverOk = when {
+        mode == DataSourceMode.INTERNET_ONLY -> false
+        wdrReport != null -> wdrReport.metarFound || wdrReport.reachable
+        else -> false
+      }
+      val internetOk = netReport?.metarFound == true
+      val wdrLine = if (wdrReport == null) {
+        LocalizationManager.pick(
+          lang,
+          "WDR: Пропущен (активен режим «Только Интернет»)",
+          "WDR: Skipped (Internet-only mode active)",
+          "WDR: Geçildi («Diňe Internet» tertibi işjeň)",
+        )
+      } else {
+        "WDR: ${wdrReport.summary}"
+      }
+      val netLine = if (netReport == null) {
+        LocalizationManager.pick(
+          lang,
+          "Internet: Пропущен (интернет-источники отключены)",
+          "Internet: Skipped (internet feeds disabled)",
+          "Internet: Geçildi (internet çeşmeleri öçürilen)",
+        )
+      } else {
+        "Internet: ${netReport.summary}"
+      }
       val combined = CombinedConnectivityReport(
-        serverOk = wdrReport.metarFound || wdrReport.reachable,
-        internetOk = netReport.metarFound,
+        serverOk = serverOk,
+        internetOk = internetOk,
         summaryLines = listOf(
           "OS Proxy: ${osSnap.primaryDisplaySummary()}",
-          "WDR: ${wdrReport.summary}",
-          "Internet: ${netReport.summary}",
+          wdrLine,
+          netLine,
         ),
-        logs = (wdrReport.logs + netReport.logs).takeLast(12),
+        logs = ((wdrReport?.logs ?: emptyList()) + (netReport?.logs ?: emptyList())).takeLast(12),
       )
       SwingUtilities.invokeLater { onResult(combined) }
     }

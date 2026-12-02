@@ -306,27 +306,29 @@ class WeatherRadarRepository(
     runCatching {
       val clampedLat = centerLat.coerceIn(-75.0, 75.0)
       val clampedLon = centerLon.coerceIn(-175.0, 175.0)
-      val step = (spanDeg / 1.5).coerceIn(1.5, 8.0)
+      val halfSpan = spanDeg.coerceIn(1.8, 12.0)
+      val step = (halfSpan / 2.0).coerceIn(0.8, 6.0)
 
       val targets = linkedMapOf<String, Pair<Pair<Double, Double>, String?>>()
-      // First include up to 7 nearest stations around the camera center so airport weather matches exact coordinates
+      // First include up to 8 nearest stations around the camera center so airport weather matches exact coordinates
       stations
         .sortedBy { abs(it.latitude - clampedLat) + abs(it.longitude - clampedLon) }
-        .take(7)
+        .take(8)
         .forEach { st ->
           val key = String.format(Locale.US, "%.2f,%.2f", st.latitude, st.longitude)
           targets[key] = (st.latitude to st.longitude) to st.icao
         }
 
-      // Surround with 3x3 regional grid points for cloud cover, wind barbs, thunderstorms/CAPE & pressure contours
-      for (dLat in listOf(-step, 0.0, step)) {
-        for (dLon in listOf(-step * 1.25, 0.0, step * 1.25)) {
+      // Surround with 5x5 regional grid points so cloud shields, rain bands, winds & convection render smoothly
+      val offsets = listOf(-2.0 * step, -step, 0.0, step, 2.0 * step)
+      for (dLat in offsets) {
+        for (dLon in offsets) {
           val lat = (clampedLat + dLat).coerceIn(-78.0, 78.0)
-          val lon = (clampedLon + dLon).coerceIn(-179.0, 179.0)
+          val lon = (clampedLon + dLon * 1.2).coerceIn(-179.0, 179.0)
           val tooCloseToStation = targets.values.any { (coord, _) ->
-            abs(coord.first - lat) < 0.7 && abs(coord.second - lon) < 0.7
+            abs(coord.first - lat) < (step * 0.42) && abs(coord.second - lon) < (step * 0.42)
           }
-          if (!tooCloseToStation && targets.size < 16) {
+          if (!tooCloseToStation && targets.size < 32) {
             val key = String.format(Locale.US, "%.2f,%.2f", lat, lon)
             targets[key] = (lat to lon) to null
           }
@@ -515,6 +517,14 @@ class WeatherRadarRepository(
     const val NASA_GIBS_IMERG_TEMPLATE =
       "https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/IMERG_Precipitation_Rate/default/default/GoogleMapsCompatible_Level6/{z}/{y}/{x}.png"
 
+    fun nasaGibsCloudTopTemplate(nowMillis: Long = System.currentTimeMillis()): String {
+      val dateFmt = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
+        timeZone = TimeZone.getTimeZone("UTC")
+      }
+      val dayStr = dateFmt.format(Date(nowMillis - 24L * 3600L * 1000L))
+      return "https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/MODIS_Terra_Cloud_Top_Temp_Day/default/$dayStr/GoogleMapsCompatible_Level6/{z}/{y}/{x}.png"
+    }
+
     fun buildNasaGibsSnapshot(
       nowMillis: Long = System.currentTimeMillis(),
       fallbackNotice: String? = null,
@@ -524,6 +534,7 @@ class WeatherRadarRepository(
         timeZone = TimeZone.getTimeZone("UTC")
       }
       val epochSec = nowMillis / 1000L
+      val cloudTpl = nasaGibsCloudTopTemplate(nowMillis)
       return RadarTimelineSnapshot(
         host = "https://gibs.earthdata.nasa.gov",
         frames = listOf(
@@ -535,6 +546,18 @@ class WeatherRadarRepository(
             maxTileZoom = 6,
             sourceMode = RadarSourceMode.NASA_GIBS,
             customTileTemplate = NASA_GIBS_IMERG_TEMPLATE,
+          ),
+        ),
+        infraredFrames = listOf(
+          RadarFrame(
+            timestampEpochSec = epochSec,
+            path = "/nasa_gibs/cloud_top",
+            timeUtcLabel = "${utcFmt.format(Date(nowMillis))} (IR Clouds)",
+            isNowcast = false,
+            maxTileZoom = 6,
+            sourceMode = RadarSourceMode.NASA_GIBS,
+            layerKind = "satellite",
+            customTileTemplate = cloudTpl,
           ),
         ),
         generatedAtMillis = nowMillis,
@@ -628,6 +651,7 @@ class WeatherRadarRepository(
 
       val maxZoom = if (sourceMode == RadarSourceMode.RAINVIEWER) 7 else 10
       val maxIrZoom = if (sourceMode == RadarSourceMode.RAINVIEWER) 7 else 8
+      val radarColorScheme = if (sourceMode == RadarSourceMode.LIBREWXR) 4 else 2
       val utcFmt = SimpleDateFormat("HH:mm'Z'", Locale.US).apply {
         timeZone = TimeZone.getTimeZone("UTC")
       }
@@ -648,6 +672,7 @@ class WeatherRadarRepository(
                 isNowcast = false,
                 maxTileZoom = maxZoom,
                 sourceMode = sourceMode,
+                colorScheme = radarColorScheme,
               ),
             )
           }
@@ -670,6 +695,7 @@ class WeatherRadarRepository(
                 isNowcast = true,
                 maxTileZoom = maxZoom,
                 sourceMode = sourceMode,
+                colorScheme = radarColorScheme,
               ),
             )
           }

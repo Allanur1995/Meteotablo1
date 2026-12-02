@@ -989,6 +989,140 @@ class DesktopSmokeTest {
       controller.shutdown()
     }
   }
+
+  private fun collectDescendants(root: java.awt.Container): List<java.awt.Component> {
+    val result = mutableListOf<java.awt.Component>()
+    for (i in 0 until root.componentCount) {
+      val c = root.getComponent(i)
+      result.add(c)
+      if (c is java.awt.Container) {
+        result.addAll(collectDescendants(c))
+      }
+    }
+    return result
+  }
+
+  @Test
+  fun `realistic weather radar supports NASA GIBS IR frames and Windows ESRI satellite layer`() {
+    val snap = com.example.data.WeatherRadarRepository.buildNasaGibsSnapshot(language = com.example.model.AppLanguage.EN)
+    assertTrue(snap.frames.isNotEmpty())
+    assertTrue(snap.infraredFrames.isNotEmpty())
+    assertEquals(com.example.data.RadarSourceMode.NASA_GIBS, snap.activeSourceMode)
+
+    val controller = DesktopController(autoFetch = false)
+    try {
+      controller.setAppLanguage(com.example.model.AppLanguage.TK)
+      controller.selectStation("UTAM")
+      val radarPanel = WeatherRadarDesktopPanel(onBackToBoard = {}, onSelectStationOnBoard = {})
+      radarPanel.applyState(controller.state)
+      radarPanel.setSize(900, 560)
+      radarPanel.doLayout()
+
+      val satBtn = collectDescendants(radarPanel)
+        .filterIsInstance<javax.swing.JButton>()
+        .firstOrNull { it.text == com.example.domain.MapLayerStyle.ESRI_SATELLITE.localizedLabel(com.example.model.AppLanguage.TK) }
+      assertTrue("Windows WeatherRadarDesktopPanel must expose ESRI_SATELLITE (Hemra/Satellite) button", satBtn != null)
+
+      com.example.domain.MapLayerStyle.entries.forEach { layerStyle ->
+        val layerBtn = collectDescendants(radarPanel)
+          .filterIsInstance<javax.swing.JButton>()
+          .first { it.text == layerStyle.localizedLabel(com.example.model.AppLanguage.TK) }
+        layerBtn.doClick()
+        radarPanel.doLayout()
+        val img = java.awt.image.BufferedImage(900, 560, java.awt.image.BufferedImage.TYPE_INT_ARGB)
+        val g2 = img.createGraphics()
+        try {
+          radarPanel.paint(g2)
+        } finally {
+          g2.dispose()
+        }
+      }
+    } finally {
+      controller.shutdown()
+    }
+  }
+
+  @Test
+  fun `internet-only mode skips departmental WDR connectivity probe without timeout failure`() {
+    val controller = DesktopController(autoFetch = false)
+    try {
+      controller.setAppLanguage(com.example.model.AppLanguage.RU)
+      val cfg = ServerConfig(
+        url = "http://10.255.255.1:8181/cgi-bin/wdr",
+        sourceMode = com.example.data.DataSourceMode.INTERNET_ONLY,
+        useCustomServer = false,
+        useAviationWeatherGov = false,
+        useNoaaTgftp = false,
+        useVatsimMetar = false,
+      )
+      val latch = java.util.concurrent.CountDownLatch(1)
+      var report: DesktopController.CombinedConnectivityReport? = null
+      controller.testFullNetworkConnectivity("UTAM", cfg) { res ->
+        report = res
+        latch.countDown()
+      }
+      assertTrue("Connectivity test timed out waiting for callback", latch.await(8, java.util.concurrent.TimeUnit.SECONDS))
+      val r = report!!
+      val wdrLine = r.summaryLines.first { it.startsWith("WDR:") }
+      assertTrue("Expected WDR to be skipped in INTERNET_ONLY mode, got: $wdrLine", wdrLine.contains("Пропущен"))
+      assertTrue("Unexpected WDR failure in INTERNET_ONLY mode: $wdrLine", !wdrLine.contains("недоступен") && !wdrLine.contains("timed out"))
+      val netLine = r.summaryLines.first { it.startsWith("Internet:") }
+      assertTrue("Expected Internet feeds summary line, got: $netLine", netLine.contains("Пропущен") || netLine.isNotBlank())
+    } finally {
+      controller.shutdown()
+    }
+  }
+
+  @Test
+  fun `desktop dialog clamping WrapFlowLayout and Android-parity cards prevent screen overflow and truncation`() {
+    val smallScreen = java.awt.Rectangle(0, 0, 1090, 610)
+    val clampedRect = computeDialogBoundsWithinWorkArea(
+      desiredWidth = 980,
+      desiredHeight = 640,
+      workArea = smallScreen,
+      ownerBounds = null,
+    )
+    assertTrue("Dialog width ${clampedRect.width} must stay inside workArea width ${smallScreen.width}", clampedRect.width <= smallScreen.width - 16)
+    assertTrue("Dialog height ${clampedRect.height} must stay inside workArea height ${smallScreen.height}", clampedRect.height <= smallScreen.height - 16)
+    assertTrue(clampedRect.x >= smallScreen.x + 8 && clampedRect.y >= smallScreen.y + 8)
+
+    val clampedDim = DesktopDialogs.computeClampedDialogSize(980, 640, smallScreen)
+    assertEquals(clampedRect.width, clampedDim.width)
+    assertEquals(clampedRect.height, clampedDim.height)
+
+    // Verify WrapFlowLayout wraps buttons onto >= 2 rows on narrow width instead of overflowing horizontally
+    val wrapBar = javax.swing.JPanel(WrapFlowLayout(java.awt.FlowLayout.LEFT, 6, 4))
+    repeat(6) { idx ->
+      wrapBar.add(javax.swing.JButton("Action Button #$idx Long Label"))
+    }
+    wrapBar.setSize(360, 200)
+    val wrappedPref = wrapBar.preferredSize
+    assertTrue("WrapFlowLayout width ${wrappedPref.width} should stay near 360px", wrappedPref.width <= 370)
+    assertTrue("WrapFlowLayout height ${wrappedPref.height} should expand for multiple rows", wrappedPref.height >= 60)
+
+    // Verify decoder & abbreviation cards across all 3 themes & all 3 languages render wrapped text without clipping
+    val decoded = com.example.domain.MetarTafDecoder.decodeMetar(
+      rawMetarInput = "METAR UTAM 021000Z 35018G28KT 0600 +TSRA BKN008CB 22/20 Q1004 WS R35L",
+      stationHint = com.example.data.AirportCatalog.findOrDefault("UTAM"),
+      language = com.example.model.AppLanguage.TK,
+    )
+    val tsItem = decoded.items.first { it.rawCode.contains("TSRA") }
+    val abbrEntry = com.example.domain.AviationWeatherGlossary.entries.first { it.code == "TS" }
+
+    com.example.model.CockpitThemeMode.entries.forEach { themeMode ->
+      val pal = desktopPaletteFor(themeMode)
+      com.example.model.AppLanguage.entries.forEach { lang ->
+        val tokenCard = DesktopDialogs.buildDecodedTokenCard(tsItem, pal)
+        val abbrCard = DesktopDialogs.buildAbbreviationCard(abbrEntry, pal, lang)
+        DesktopThemeHelper.applyThemeTree(tokenCard, pal)
+        DesktopThemeHelper.applyThemeTree(abbrCard, pal)
+        val tokenAreas = collectDescendants(tokenCard).filterIsInstance<javax.swing.JTextArea>()
+        val abbrAreas = collectDescendants(abbrCard).filterIsInstance<javax.swing.JTextArea>()
+        assertTrue(tokenAreas.isNotEmpty() && tokenAreas.all { it.lineWrap && it.wrapStyleWord })
+        assertTrue(abbrAreas.isNotEmpty() && abbrAreas.all { it.lineWrap && it.wrapStyleWord })
+      }
+    }
+  }
 }
 
 
