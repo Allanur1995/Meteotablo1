@@ -871,6 +871,124 @@ class DesktopSmokeTest {
       }
     }
   }
+
+  @Test
+  fun `windows proxy resolver decodes IBM866 WinHTTP space-separated registry and host-port field`() {
+    val ruWinHttp = "Текущие параметры прокси WinHTTP:\n" +
+      "    Прокси-сервер(ы) : http=10.10.2.5:3128;https=10.10.2.5:3128\n" +
+      "    Список обхода    : localhost;10.*;*.corp.local"
+    val ibm866Bytes = ruWinHttp.toByteArray(java.nio.charset.Charset.forName("IBM866"))
+    val decoded = WindowsSystemProxyResolver.decodeConsoleOutput(ibm866Bytes)
+    assertTrue(decoded.contains("Прокси-сервер"))
+    val parsedWinHttp = WindowsSystemProxyResolver.parseWinHttpOutput(decoded)
+    assertEquals(true, parsedWinHttp?.proxyEnabled)
+    assertEquals("10.10.2.5", parsedWinHttp?.httpProxyHost)
+    assertEquals(3128, parsedWinHttp?.httpProxyPort)
+    assertEquals("localhost;10.*;*.corp.local", parsedWinHttp?.bypassPatterns)
+
+    val spaceDelimReg = """
+      HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Internet Settings
+          ProxyEnable    REG_DWORD    0x1
+          ProxyServer    REG_SZ    http=proxy1.local:8080 https=proxy2.local:8443 socks=socks.local:1081
+          ProxyOverride    REG_SZ    localhost;<local>
+    """.trimIndent()
+    val parsedReg = WindowsSystemProxyResolver.parseRegistryOutput(spaceDelimReg)
+    assertTrue(parsedReg.proxyEnabled)
+    assertEquals("proxy1.local", parsedReg.httpProxyHost)
+    assertEquals(8080, parsedReg.httpProxyPort)
+    assertEquals("proxy2.local", parsedReg.httpsProxyHost)
+    assertEquals(8443, parsedReg.httpsProxyPort)
+    assertEquals("socks.local", parsedReg.socksProxyHost)
+    assertEquals(1081, parsedReg.socksProxyPort)
+
+    val pastedCfg = ServerConfig(
+      proxyMode = com.example.data.ProxyMode.HTTP,
+      proxyHost = "http://corp-gw.local:3129",
+      proxyPort = 8080,
+      proxyBypassLocalIp = false,
+    )
+    val explicit = com.example.network.NetworkProxyHelper.resolveExplicitProxy(
+      config = pastedCfg,
+      targetUri = java.net.URI("https://aviationweather.gov/"),
+    )!!
+    assertEquals(java.net.Proxy.Type.HTTP, explicit.type())
+    val addr = explicit.address() as java.net.InetSocketAddress
+    assertEquals("corp-gw.local", addr.hostString)
+    assertEquals(3129, addr.port)
+  }
+
+  @Test
+  fun `turkmen language localizes decoder report sigmet radar and desktop table rows`() {
+    val tk = com.example.model.AppLanguage.TK
+    val controller = DesktopController(autoFetch = false)
+    try {
+      controller.setAppLanguage(tk)
+      assertEquals(tk, controller.state.appLanguage)
+      controller.selectStation("UTAM")
+      controller.applyCustomMetar(
+        rawMetar = "METAR UTAM 021000Z 35018G28KT 2500 +TSRA BKN012CB 28/21 Q1011",
+        rawTaf = "TAF UTAM 020900Z 0212/0312 35014KT 6000 SCT025",
+      )
+
+      val utam = controller.state.station
+      val weather = controller.state.weather
+      val decodedMetar = com.example.domain.MetarTafDecoder.decodeMetar(
+        rawMetarInput = weather.rawMetar,
+        stationHint = utam,
+        language = tk,
+      )
+      assertTrue(decodedMetar.items.any { it.category.contains("Şemal") || it.category.contains("Görüş") })
+
+      val sigmet = com.example.model.SigmetAlert(
+        id = "sig-1",
+        icaoId = "UTAA",
+        firName = "Ashgabat FIR",
+        qualifier = "EMBD",
+        hazard = com.example.model.SigmetHazardType.TS,
+        rawText = "UTAA SIGMET 1 EMBD TS",
+        validFromUtc = "021000Z",
+        validToUtc = "021400Z",
+        minAltitudeFt = null,
+        maxAltitudeFt = 42000,
+        distanceKm = 250,
+      )
+      assertEquals("Ýyldyrym / Konweksiýa", sigmet.hazard.localizedLabel(tk))
+      val altTk = sigmet.altitudeRangeLabel(PressureUnit.HPA, tk)
+      assertTrue(altTk.contains("m") && !altTk.contains("м"))
+
+      val nasaSnap = com.example.data.WeatherRadarRepository.buildNasaGibsSnapshot(language = tk)
+      assertTrue(nasaSnap.sourceLabel.contains("açarsyz"))
+
+      val rowsTk = DesktopDialogs.buildTableRows(
+        station = utam,
+        weather = weather,
+        windUnit = WindSpeedUnit.KT,
+        pressureUnit = PressureUnit.HPA,
+        cloudAltitudeUnit = com.example.model.CloudAltitudeUnit.METERS,
+        visibilityUnit = com.example.model.VisibilityUnit.METERS,
+        language = tk,
+      )
+      assertEquals("Şemal", rowsTk[1][0])
+      assertEquals("Görüş", rowsTk[2][0])
+
+      val payload = com.example.domain.WeatherExportPayload(
+        station = utam,
+        weather = weather,
+        primaryRunwayCalc = controller.state.primaryRunwayCalc,
+        reciprocalRunwayCalc = controller.state.reciprocalRunwayCalc,
+        windUnit = WindSpeedUnit.KT,
+        pressureUnit = PressureUnit.HPA,
+        windTrend = controller.state.windTrend,
+        qnhTrend24h = controller.state.qnhTrend24h,
+        weatherHistory24h = controller.state.weatherHistory24h,
+      )
+      val summaryTk = com.example.domain.WeatherReportFormatter.buildTextSummary(payload = payload, language = tk)
+      assertTrue(summaryTk.contains("UTAM") && summaryTk.contains("beýiklik"))
+      assertTrue(com.example.domain.WeatherReportFormatter.buildPrintableHtml(payload = payload, language = tk).contains("<html lang=\"tk\">"))
+    } finally {
+      controller.shutdown()
+    }
+  }
 }
 
 

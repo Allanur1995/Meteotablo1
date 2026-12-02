@@ -11,6 +11,7 @@ import com.example.domain.AviationWeatherParser
 import com.example.domain.DecodedTokenSeverity
 import com.example.domain.DispatcherBriefingHelper
 import com.example.domain.GlossaryCategory
+import com.example.domain.LocalizationManager
 import com.example.domain.MetarTafDecoder
 import com.example.domain.UnitConverter
 import com.example.domain.WeatherExportPayload
@@ -77,27 +78,31 @@ import kotlin.math.sin
 
 object DesktopDialogs {
 
-  private fun windLabel(unit: WindSpeedUnit, en: Boolean): String = if (!en) unit.label else when (unit) {
-    WindSpeedUnit.KT -> "kt"
-    WindSpeedUnit.MPS -> "m/s"
-    WindSpeedUnit.KPH -> "km/h"
-  }
+  private fun tr(lang: AppLanguage, ru: String, en: String, tk: String): String =
+    LocalizationManager.pick(lang, ru, en, tk)
 
-  private fun pressureLabel(unit: PressureUnit, en: Boolean): String = if (!en) unit.label else when (unit) {
-    PressureUnit.HPA -> "hPa"
-    PressureUnit.INHG -> "inHg"
-  }
+  private fun windLabel(unit: WindSpeedUnit, lang: AppLanguage): String = unit.localizedLabel(lang)
 
-  private fun cloudLabel(unit: CloudAltitudeUnit, en: Boolean): String =
-    if (!en) unit.label else if (unit == CloudAltitudeUnit.METERS) "m" else "ft"
+  private fun pressureLabel(unit: PressureUnit, lang: AppLanguage): String = unit.localizedLabel(lang)
 
-  private fun autoRefreshLabel(interval: AutoRefreshInterval, en: Boolean): String = if (!en) {
-    interval.label
-  } else when (interval) {
-    AutoRefreshInterval.ONE_MIN -> "Every 60 sec (1 min)"
-    AutoRefreshInterval.FIVE_MIN -> "Every 5 min"
-    AutoRefreshInterval.FIFTEEN_MIN -> "Every 15 min"
-    AutoRefreshInterval.THIRTY_MIN -> "Every 30 min"
+  private fun cloudLabel(unit: CloudAltitudeUnit, lang: AppLanguage): String = unit.localizedLabel(lang)
+
+  private fun visUnitLabel(unit: VisibilityUnit, lang: AppLanguage): String = unit.localizedLabel(lang)
+
+  private fun autoRefreshLabel(interval: AutoRefreshInterval, lang: AppLanguage): String = when (lang) {
+    AppLanguage.RU -> interval.label
+    AppLanguage.EN -> when (interval) {
+      AutoRefreshInterval.ONE_MIN -> "Every 60 sec (1 min)"
+      AutoRefreshInterval.FIVE_MIN -> "Every 5 min"
+      AutoRefreshInterval.FIFTEEN_MIN -> "Every 15 min"
+      AutoRefreshInterval.THIRTY_MIN -> "Every 30 min"
+    }
+    AppLanguage.TK -> when (interval) {
+      AutoRefreshInterval.ONE_MIN -> "Her 60 sek (1 min)"
+      AutoRefreshInterval.FIVE_MIN -> "Her 5 min"
+      AutoRefreshInterval.FIFTEEN_MIN -> "Her 15 min"
+      AutoRefreshInterval.THIRTY_MIN -> "Her 30 min"
+    }
   }
 
   fun showStationAndServerDialog(
@@ -107,10 +112,15 @@ object DesktopDialogs {
   ) {
     val state = controller.state
     val palette = state.palette
-    val en = state.appLanguage == AppLanguage.EN
+    val lang = state.appLanguage
     val dialog = JDialog(
       owner,
-      if (en) "Station, METAR, Server, Proxy & Auto-Refresh" else "Станция, METAR, Сервер и Автообновление",
+      tr(
+        lang,
+        "Станция, METAR, Сервер, Прокси и Автообновление",
+        "Station, METAR, Server, Proxy & Auto-Refresh",
+        "Stansiýa, METAR, Serwer, Proksi we Awtotäzeleme",
+      ),
       true,
     )
     dialog.defaultCloseOperation = JDialog.DISPOSE_ON_CLOSE
@@ -127,7 +137,7 @@ object DesktopDialogs {
     val customIcaoRow = JPanel(FlowLayout(FlowLayout.LEFT, 6, 4)).apply {
       background = palette.panelSurface
       val icaoField = JTextField(state.station.icao, 8)
-      val applyIcaoBtn = JButton(if (en) "Open ICAO" else "Открыть ICAO").apply {
+      val applyIcaoBtn = JButton(tr(lang, "Открыть ICAO", "Open ICAO", "ICAO aç")).apply {
         addActionListener {
           val code = icaoField.text.trim().uppercase()
           if (code.length == 4) {
@@ -136,7 +146,7 @@ object DesktopDialogs {
           }
         }
       }
-      val addFavBtn = JButton(if (en) "★ Favorite" else "★ В избранное").apply {
+      val addFavBtn = JButton(tr(lang, "★ В избранное", "★ Favorite", "★ Saýlananlara")).apply {
         addActionListener {
           val code = icaoField.text.trim().uppercase()
           if (code.length == 4) {
@@ -145,7 +155,7 @@ object DesktopDialogs {
           }
         }
       }
-      add(JLabel(if (en) "ICAO Code:" else "Код ICAO:"))
+      add(JLabel(tr(lang, "Код ICAO:", "ICAO Code:", "ICAO kody:")))
       add(icaoField)
       add(applyIcaoBtn)
       add(addFavBtn)
@@ -155,16 +165,22 @@ object DesktopDialogs {
       background = palette.panelSurface
       val latField = JTextField(String.format(Locale.US, "%.4f", state.station.latitude), 9)
       val lonField = JTextField(String.format(Locale.US, "%.4f", state.station.longitude), 9)
-      val fetchCoordBtn = JButton(if (en) "Fetch by Coords" else "Загрузить по координатам").apply {
+      val fetchCoordBtn = JButton(
+        tr(lang, "Загрузить по координатам", "Fetch by Coords", "Koordinat boýunça ýükle"),
+      ).apply {
         addActionListener {
           val lat = latField.text.trim().replace(',', '.').toDoubleOrNull()
           val lon = lonField.text.trim().replace(',', '.').toDoubleOrNull()
           if (lat == null || lon == null || lat !in -90.0..90.0 || lon !in -180.0..180.0) {
             JOptionPane.showMessageDialog(
               dialog,
-              if (en) "Enter valid coordinates: latitude -90..90, longitude -180..180"
-              else "Введите корректные координаты: широта -90..90, долгота -180..180",
-              if (en) "Coordinate Error" else "Ошибка координат",
+              tr(
+                lang,
+                "Введите корректные координаты: широта -90..90, долгота -180..180",
+                "Enter valid coordinates: latitude -90..90, longitude -180..180",
+                "Dogry koordinatlary giriziň: giňlik -90..90, uzynlyk -180..180",
+              ),
+              tr(lang, "Ошибка координат", "Coordinate Error", "Koordinat ýalňyşy"),
               JOptionPane.WARNING_MESSAGE,
             )
           } else {
@@ -173,9 +189,9 @@ object DesktopDialogs {
           }
         }
       }
-      add(JLabel(if (en) "Lat:" else "Широта:"))
+      add(JLabel(tr(lang, "Широта:", "Lat:", "Giňlik:")))
       add(latField)
-      add(JLabel(if (en) "Lon:" else "Долгота:"))
+      add(JLabel(tr(lang, "Долгота:", "Lon:", "Uzynlyk:")))
       add(lonField)
       add(fetchCoordBtn)
     }
@@ -186,7 +202,7 @@ object DesktopDialogs {
         val isCurrent = preset.icao == state.station.icao
         val isFav = preset.icao in state.favoriteIcaos
         val btn = JButton(
-          "${if (isFav) "★ " else ""}${preset.icao} — ${preset.localizedCity(en)} (${preset.name})",
+          "${if (isFav) "★ " else ""}${preset.icao} — ${preset.localizedCity(lang)} (${preset.name})",
         ).apply {
           horizontalAlignment = SwingConstants.LEFT
           font = Font("Segoe UI", if (isCurrent) Font.BOLD else Font.PLAIN, 12)
@@ -212,7 +228,7 @@ object DesktopDialogs {
         val delBtn = JButton("×").apply {
           font = Font("Segoe UI", Font.BOLD, 11)
           margin = Insets(2, 4, 2, 4)
-          toolTipText = if (en) "Delete preset" else "Удалить профиль"
+          toolTipText = tr(lang, "Удалить профиль", "Delete preset", "Profili poz")
           addActionListener {
             controller.deleteSavedPreset(preset.id)
             dialog.dispose()
@@ -227,8 +243,12 @@ object DesktopDialogs {
     val activePair = state.activeRunwayPair
     val presetNameField = JTextField(14)
     val savePresetBtn = JButton(
-      if (en) "Save RWY (${state.station.icao} ${activePair.primaryDesignator}/${activePair.reciprocalDesignator})"
-      else "Сохранить ВПП (${state.station.icao} ${activePair.primaryDesignator}/${activePair.reciprocalDesignator})",
+      tr(
+        lang,
+        "Сохранить ВПП (${state.station.icao} ${activePair.primaryDesignator}/${activePair.reciprocalDesignator})",
+        "Save RWY (${state.station.icao} ${activePair.primaryDesignator}/${activePair.reciprocalDesignator})",
+        "UGZ ýatda sakla (${state.station.icao} ${activePair.primaryDesignator}/${activePair.reciprocalDesignator})",
+      ),
     ).apply {
       addActionListener {
         controller.saveCurrentSetup(presetNameField.text.trim().takeIf { it.isNotBlank() })
@@ -239,7 +259,7 @@ object DesktopDialogs {
 
     val savePresetRow = JPanel(FlowLayout(FlowLayout.LEFT, 6, 4)).apply {
       background = palette.panelSurface
-      add(JLabel(if (en) "Preset Name:" else "Название профиля:"))
+      add(JLabel(tr(lang, "Название профиля:", "Preset Name:", "Profiliň ady:")))
       add(presetNameField)
       add(savePresetBtn)
     }
@@ -257,7 +277,7 @@ object DesktopDialogs {
 
     stationPanel.add(northSection, BorderLayout.NORTH)
     stationPanel.add(JScrollPane(presetsPanel), BorderLayout.CENTER)
-    tabs.addTab(if (en) "Stations / Coords" else "Станции / Коорд.", stationPanel)
+    tabs.addTab(tr(lang, "Станции / Коорд.", "Stations / Coords", "Stansiýalar / Koord."), stationPanel)
 
     // Tab 2: Manual METAR / TAF
     val metarPanel = JPanel(BorderLayout(8, 8)).apply {
@@ -275,15 +295,15 @@ object DesktopDialogs {
     }
     val metarFields = JPanel().apply {
       layout = BoxLayout(this, BoxLayout.Y_AXIS)
-      add(JLabel(if (en) "Raw METAR:" else "Сырой METAR:"))
+      add(JLabel(tr(lang, "Сырой METAR:", "Raw METAR:", "Çig METAR:")))
       add(Box.createVerticalStrut(4))
       add(JScrollPane(metarArea))
       add(Box.createVerticalStrut(10))
-      add(JLabel(if (en) "Raw TAF:" else "Сырой TAF:"))
+      add(JLabel(tr(lang, "Сырой TAF:", "Raw TAF:", "Çig TAF:")))
       add(Box.createVerticalStrut(4))
       add(JScrollPane(tafArea))
     }
-    val applyMetarBtn = JButton(if (en) "Apply METAR / TAF" else "Применить METAR / TAF").apply {
+    val applyMetarBtn = JButton(tr(lang, "Применить METAR / TAF", "Apply METAR / TAF", "METAR / TAF ulan")).apply {
       addActionListener {
         controller.applyCustomMetar(metarArea.text, tafArea.text)
         dialog.dispose()
@@ -303,12 +323,16 @@ object DesktopDialogs {
     }
     val cfg = state.serverConfig
     var resetToDefaultInternal = false
-    val modeCombo = JComboBox(DataSourceMode.entries.map { it.localizedDisplayName(en) }.toTypedArray()).apply {
+    val modeCombo = JComboBox(DataSourceMode.entries.map { it.localizedDisplayName(lang) }.toTypedArray()).apply {
       selectedIndex = cfg.resolvedMode().ordinal
     }
     val autoAuthStatusLabel = JLabel(
-      if (en) "Departmental Meteo Server · Auto-Login: Active (credentials protected)"
-      else "Ведомственный метеосервер · Авто-вход: активен (реквизиты скрыты)",
+      tr(
+        lang,
+        "Ведомственный метеосервер · Авто-вход: активен (реквизиты скрыты)",
+        "Departmental Meteo Server · Auto-Login: Active (credentials protected)",
+        "Wedomstwo meteo serweri · Awto-giriş: işjeň (maglumatlar goralan)",
+      ),
     ).apply {
       font = Font("Segoe UI", Font.BOLD, 12)
       putClientProperty("preserveForeground", true)
@@ -324,23 +348,28 @@ object DesktopDialogs {
       isOpaque = false
     }
     val autoRefreshCheck = JCheckBox(
-      if (en) "Board auto-refresh enabled" else "Автообновление табло включено",
+      tr(lang, "Автообновление табло включено", "Board auto-refresh enabled", "Tablony awtotäzeleme açyk"),
       state.autoRefreshEnabled,
     ).apply {
       isOpaque = false
     }
-    val intervalCombo = JComboBox(AutoRefreshInterval.entries.map { autoRefreshLabel(it, en) }.toTypedArray()).apply {
+    val intervalCombo = JComboBox(AutoRefreshInterval.entries.map { autoRefreshLabel(it, lang) }.toTypedArray()).apply {
       selectedIndex = AutoRefreshInterval.entries.indexOf(
         AutoRefreshInterval.fromMinutes(state.autoRefreshIntervalMinutes),
       ).coerceAtLeast(0)
     }
 
     // Corporate / Workplace Proxy settings
-    val proxyModeCombo = JComboBox(ProxyMode.entries.map { it.localizedLabel(en) }.toTypedArray()).apply {
+    val proxyModeCombo = JComboBox(ProxyMode.entries.map { it.localizedLabel(lang) }.toTypedArray()).apply {
       selectedIndex = cfg.proxyMode.ordinal
     }
     val proxyHostField = JTextField(cfg.proxyHost, 16).apply {
-      toolTipText = if (en) "Proxy hostname or IP (e.g. proxy.company.local)" else "Адрес прокси (напр. proxy.company.local)"
+      toolTipText = tr(
+        lang,
+        "Адрес прокси (напр. proxy.company.local)",
+        "Proxy hostname or IP (e.g. proxy.company.local)",
+        "Proksi salgysy (mysal: proxy.company.local)",
+      )
     }
     val proxyPortSpinner = JSpinner(SpinnerNumberModel(cfg.proxyPort.coerceIn(1, 65535), 1, 65535, 1)).apply {
       editor = JSpinner.NumberEditor(this, "#")
@@ -348,15 +377,23 @@ object DesktopDialogs {
     val proxyUserField = JTextField(cfg.proxyUsername, 11)
     val proxyPassField = JPasswordField(cfg.proxyPassword, 11)
     val proxyBypassLocalCheck = JCheckBox(
-      if (en) "Bypass proxy for local/internal IP (10.x, 192.168.x, 127.0.0.1)"
-      else "Напрямую для локальных/внутр. IP (10.x, 192.168.x, 127.0.0.1)",
+      tr(
+        lang,
+        "Напрямую для локальных/внутр. IP (10.x, 192.168.x, 127.0.0.1)",
+        "Bypass proxy for local/internal IP (10.x, 192.168.x, 127.0.0.1)",
+        "Ýerli/içerki IP üçin göni birikme (10.x, 192.168.x, 127.0.0.1)",
+      ),
       cfg.proxyBypassLocalIp,
     ).apply {
       isOpaque = false
     }
     val proxyBypassWdrCheck = JCheckBox(
-      if (en) "Bypass proxy for departmental WDR server (connect direct)"
-      else "Напрямую к ведомственному серверу WDR (в обход прокси)",
+      tr(
+        lang,
+        "Напрямую к ведомственному серверу WDR (в обход прокси)",
+        "Bypass proxy for departmental WDR server (connect direct)",
+        "WDR wedomstwo serwerine proksisiz göni birikme",
+      ),
       cfg.proxyBypassCustomServer,
     ).apply {
       isOpaque = false
@@ -370,20 +407,20 @@ object DesktopDialogs {
         fill = GridBagConstraints.HORIZONTAL
       }
       pgbc.gridx = 0; pgbc.gridy = 0; pgbc.weightx = 0.0
-      add(JLabel(if (en) "Proxy Host:" else "Хост прокси:"), pgbc)
+      add(JLabel(tr(lang, "Хост прокси:", "Proxy Host:", "Proksi hosty:")), pgbc)
       pgbc.gridx = 1; pgbc.weightx = 1.0
       add(proxyHostField, pgbc)
       pgbc.gridx = 2; pgbc.weightx = 0.0
-      add(JLabel(if (en) "Port:" else "Порт:"), pgbc)
+      add(JLabel(tr(lang, "Порт:", "Port:", "Port:")), pgbc)
       pgbc.gridx = 3; pgbc.weightx = 0.3
       add(proxyPortSpinner, pgbc)
 
       pgbc.gridx = 0; pgbc.gridy = 1; pgbc.weightx = 0.0
-      add(JLabel(if (en) "Proxy User (opt.):" else "Логин (опц.):"), pgbc)
+      add(JLabel(tr(lang, "Логин (опц.):", "Proxy User (opt.):", "Ulanyjy (hökmany däl):")), pgbc)
       pgbc.gridx = 1; pgbc.weightx = 1.0
       add(proxyUserField, pgbc)
       pgbc.gridx = 2; pgbc.weightx = 0.0
-      add(JLabel(if (en) "Password:" else "Пароль:"), pgbc)
+      add(JLabel(tr(lang, "Пароль:", "Password:", "Parol:")), pgbc)
       pgbc.gridx = 3; pgbc.weightx = 0.3
       add(proxyPassField, pgbc)
     }
@@ -414,11 +451,12 @@ object DesktopDialogs {
       foreground = palette.textSecondary
       border = BorderFactory.createEmptyBorder(6, 8, 6, 8)
       val osSnap = WindowsSystemProxyResolver.detectSnapshot(forceRefresh = false)
-      text = if (en) {
-        "Detected OS route: ${osSnap.primaryDisplaySummary()}\nSupports Windows Registry/PAC/WinHTTP proxy and direct bypass for WDR + all 7 airports."
-      } else {
-        "Определённый маршрут ОС: ${osSnap.primaryDisplaySummary()}\nПоддерживается прокси Windows (реестр/PAC/WinHTTP) + обход для WDR и всех 7 аэропортов."
-      }
+      text = tr(
+        lang,
+        "Определённый маршрут ОС: ${osSnap.primaryDisplaySummary()}\nПоддерживается прокси Windows (реестр/PAC/WinHTTP) + обход для WDR и всех 7 аэропортов.",
+        "Detected OS route: ${osSnap.primaryDisplaySummary()}\nSupports Windows Registry/PAC/WinHTTP proxy and direct bypass for WDR + all 7 airports.",
+        "Tapylan OS ugry: ${osSnap.primaryDisplaySummary()}\nWindows proksi (reýestr/PAC/WinHTTP) + WDR we 7 aeroport üçin göni aýlanyp geçmek goldanýar.",
+      )
     }
     val diagnosticScroll = JScrollPane(diagnosticArea).apply {
       preferredSize = Dimension(560, 88)
@@ -431,17 +469,17 @@ object DesktopDialogs {
       fill = GridBagConstraints.HORIZONTAL
     }
     gbc.gridx = 0; gbc.gridy = 0; gbc.weightx = 0.0
-    serverPanel.add(JLabel(if (en) "Source Mode:" else "Режим источника:"), gbc)
+    serverPanel.add(JLabel(tr(lang, "Режим источника:", "Source Mode:", "Çeşme tertibi:")), gbc)
     gbc.gridx = 1; gbc.weightx = 1.0
     serverPanel.add(modeCombo, gbc)
 
     gbc.gridx = 0; gbc.gridy = 1; gbc.weightx = 0.0
-    serverPanel.add(JLabel(if (en) "Authentication:" else "Авторизация:"), gbc)
+    serverPanel.add(JLabel(tr(lang, "Авторизация:", "Authentication:", "Awtorizasiýa:")), gbc)
     gbc.gridx = 1; gbc.weightx = 1.0
     serverPanel.add(autoAuthStatusLabel, gbc)
 
     gbc.gridx = 0; gbc.gridy = 2; gbc.weightx = 0.0
-    serverPanel.add(JLabel(if (en) "Auto-Refresh:" else "Автообновление:"), gbc)
+    serverPanel.add(JLabel(tr(lang, "Автообновление:", "Auto-Refresh:", "Awtotäzeleme:")), gbc)
     gbc.gridx = 1; gbc.weightx = 1.0
     serverPanel.add(
       JPanel(FlowLayout(FlowLayout.LEFT, 6, 0)).apply {
@@ -453,7 +491,7 @@ object DesktopDialogs {
     )
 
     gbc.gridx = 0; gbc.gridy = 3; gbc.weightx = 0.0
-    serverPanel.add(JLabel(if (en) "Internet Feeds:" else "Интернет-сайты:"), gbc)
+    serverPanel.add(JLabel(tr(lang, "Интернет-сайты:", "Internet Feeds:", "Internet çeşmeleri:")), gbc)
     gbc.gridx = 1; gbc.weightx = 1.0
     serverPanel.add(
       JPanel(FlowLayout(FlowLayout.LEFT, 8, 0)).apply {
@@ -466,18 +504,19 @@ object DesktopDialogs {
     )
 
     gbc.gridx = 0; gbc.gridy = 4; gbc.weightx = 0.0
-    serverPanel.add(JLabel(if (en) "Corporate Proxy:" else "Прокси-сервер:"), gbc)
+    serverPanel.add(JLabel(tr(lang, "Прокси-сервер:", "Corporate Proxy:", "Korporatiw proksi:")), gbc)
     gbc.gridx = 1; gbc.weightx = 1.0
     serverPanel.add(
       JPanel(BorderLayout(6, 0)).apply {
         isOpaque = false
         add(proxyModeCombo, BorderLayout.CENTER)
-        val detectProxyBtn = JButton(if (en) "Detect Windows Proxy" else "Определить прокси ОС").apply {
+        val detectProxyBtn = JButton(
+          tr(lang, "Определить прокси ОС", "Detect Windows Proxy", "Windows proksini tap"),
+        ).apply {
           font = Font("Segoe UI", Font.PLAIN, 11)
           addActionListener {
             val snap = WindowsSystemProxyResolver.detectSnapshot(forceRefresh = true)
             val detectedHost = snap.httpsProxyHost ?: snap.httpProxyHost ?: snap.socksProxyHost
-            val detectedPort = snap.httpsProxyPort ?: snap.httpProxyPort ?: snap.socksProxyPort ?: 8080
             if (detectedHost != null) {
               if (!snap.httpsProxyHost.isNullOrBlank() || !snap.httpProxyHost.isNullOrBlank()) {
                 proxyHostField.text = snap.httpsProxyHost ?: snap.httpProxyHost
@@ -490,20 +529,22 @@ object DesktopDialogs {
               proxyBypassWdrCheck.isSelected = true
               updateProxyFieldVisibility()
               diagnosticArea.foreground = palette.headwindPositive
-              diagnosticArea.text = if (en) {
-                "Detected: ${snap.primaryDisplaySummary()}\nSwitched to System Proxy (OS) with direct WDR bypass."
-              } else {
-                "Обнаружен прокси: ${snap.primaryDisplaySummary()}\nВыбран «Системный прокси (ОС)» + прямой доступ к WDR."
-              }
+              diagnosticArea.text = tr(
+                lang,
+                "Обнаружен прокси: ${snap.primaryDisplaySummary()}\nВыбран «Системный прокси (ОС)» + прямой доступ к WDR.",
+                "Detected: ${snap.primaryDisplaySummary()}\nSwitched to System Proxy (OS) with direct WDR bypass.",
+                "Proksi tapyldy: ${snap.primaryDisplaySummary()}\n«Ulgam proksisi (OS)» we WDR-a göni giriş saýlandy.",
+              )
             } else {
               proxyModeCombo.selectedIndex = ProxyMode.SYSTEM.ordinal
               updateProxyFieldVisibility()
               diagnosticArea.foreground = palette.metarAmber
-              diagnosticArea.text = if (en) {
-                "Windows status: ${snap.primaryDisplaySummary()}"
-              } else {
-                "Статус Windows: ${snap.primaryDisplaySummary()}"
-              }
+              diagnosticArea.text = tr(
+                lang,
+                "Статус Windows: ${snap.primaryDisplaySummary()}",
+                "Windows status: ${snap.primaryDisplaySummary()}",
+                "Windows ýagdaýy: ${snap.primaryDisplaySummary()}",
+              )
             }
           }
         }
@@ -545,18 +586,28 @@ object DesktopDialogs {
 
     val serverButtons = JPanel(FlowLayout(FlowLayout.RIGHT)).apply {
       isOpaque = false
-      val testAllBtn = JButton(
-        if (en) "Test Internet + Server (${state.station.icao})" else "Тест: Интернет + Сервер (${state.station.icao})",
+      val testAllBtnLabel = tr(
+        lang,
+        "Тест: Интернет + Сервер (${state.station.icao})",
+        "Test Internet + Server (${state.station.icao})",
+        "Synag: Internet + Serwer (${state.station.icao})",
       )
+      val testAllBtn = JButton(testAllBtnLabel)
       testAllBtn.addActionListener {
         testAllBtn.isEnabled = false
-        testAllBtn.text = if (en) "Testing (${state.station.icao})…" else "Проверка (${state.station.icao})…"
+        testAllBtn.text = tr(
+          lang,
+          "Проверка (${state.station.icao})…",
+          "Testing (${state.station.icao})…",
+          "Barlanýar (${state.station.icao})…",
+        )
         diagnosticArea.foreground = palette.textSecondary
-        diagnosticArea.text = if (en) {
-          "Checking Windows proxy, public Internet feeds and departmental WDR server…"
-        } else {
-          "Проверка прокси Windows, интернет-сайтов и ведомственного сервера WDR…"
-        }
+        diagnosticArea.text = tr(
+          lang,
+          "Проверка прокси Windows, интернет-сайтов и ведомственного сервера WDR…",
+          "Checking Windows proxy, public Internet feeds and departmental WDR server…",
+          "Windows proksisi, Internet çeşmeleri we WDR wedomstwo serweri barlanýar…",
+        )
         val activeUrl = if (resetToDefaultInternal) ServerConfig.DEFAULT_SERVER_URL else cfg.url
         val activeUser = if (resetToDefaultInternal) ServerConfig.DEFAULT_USERNAME else cfg.username
         val activePass = if (resetToDefaultInternal) ServerConfig.DEFAULT_PASSWORD else cfg.password
@@ -580,10 +631,10 @@ object DesktopDialogs {
           }
           diagnosticArea.text = (report.summaryLines + report.logs.takeLast(4)).joinToString("\n")
           testAllBtn.isEnabled = true
-          testAllBtn.text = if (en) "Test Internet + Server (${state.station.icao})" else "Тест: Интернет + Сервер (${state.station.icao})"
+          testAllBtn.text = testAllBtnLabel
         }
       }
-      val resetBtn = JButton(if (en) "Auto Default" else "Авто по умолч.").apply {
+      val resetBtn = JButton(tr(lang, "Авто по умолч.", "Auto Default", "Awto başlangyç")).apply {
         addActionListener {
           resetToDefaultInternal = true
           modeCombo.selectedIndex = DataSourceMode.AUTO_IP_FIRST.ordinal
@@ -598,7 +649,7 @@ object DesktopDialogs {
           updateProxyFieldVisibility()
         }
       }
-      val saveBtn = JButton(if (en) "Save & Refresh" else "Сохранить и обновить").apply {
+      val saveBtn = JButton(tr(lang, "Сохранить и обновить", "Save & Refresh", "Ýatda sakla we täzele")).apply {
         addActionListener {
           val selectedMode = DataSourceMode.entries.getOrElse(modeCombo.selectedIndex) {
             DataSourceMode.AUTO_IP_FIRST
@@ -636,9 +687,10 @@ object DesktopDialogs {
     gbc.gridx = 0; gbc.gridy = 8; gbc.gridwidth = 2; gbc.anchor = GridBagConstraints.EAST
     serverPanel.add(serverButtons, gbc)
 
-    tabs.addTab(if (en) "Server & Proxy" else "Сервер и Прокси", JScrollPane(serverPanel).apply {
-      border = null
-    })
+    tabs.addTab(
+      tr(lang, "Сервер и Прокси", "Server & Proxy", "Serwer we Proksi"),
+      JScrollPane(serverPanel).apply { border = null },
+    )
 
     // Tab 4: About / Author Attribution
     val aboutPanel = JPanel(BorderLayout(8, 8)).apply {
@@ -649,12 +701,23 @@ object DesktopDialogs {
         appendLine("${AuthorBrand.APP_TITLE} v${AuthorBrand.APP_VERSION} (${AuthorBrand.SUBTITLE})")
         appendLine()
         appendLine(
-          if (en) "Author / Developer: ${AuthorBrand.AUTHOR_NAME} (${AuthorBrand.AUTHOR_HANDLE})"
-          else "Автор / Разработчик: ${AuthorBrand.AUTHOR_NAME} (${AuthorBrand.AUTHOR_HANDLE})",
+          tr(
+            lang,
+            "Автор / Разработчик: ${AuthorBrand.AUTHOR_NAME} (${AuthorBrand.AUTHOR_HANDLE})",
+            "Author / Developer: ${AuthorBrand.AUTHOR_NAME} (${AuthorBrand.AUTHOR_HANDLE})",
+            "Awtor / Işläp düzüji: ${AuthorBrand.AUTHOR_NAME} (${AuthorBrand.AUTHOR_HANDLE})",
+          ),
         )
         appendLine("Email: ${AuthorBrand.AUTHOR_EMAIL}")
         appendLine("GitHub: ${AuthorBrand.AUTHOR_URL}")
-        appendLine(if (en) "Copyright: ${AuthorBrand.COPYRIGHT_LINE}" else "Копирайт: ${AuthorBrand.COPYRIGHT_LINE}")
+        appendLine(
+          tr(
+            lang,
+            "Копирайт: ${AuthorBrand.COPYRIGHT_LINE}",
+            "Copyright: ${AuthorBrand.COPYRIGHT_LINE}",
+            "Awtorlyk hukugy: ${AuthorBrand.COPYRIGHT_LINE}",
+          ),
+        )
         appendLine()
         append(AuthorBrand.OWNERSHIP_NOTICE)
       },
@@ -666,7 +729,7 @@ object DesktopDialogs {
       border = BorderFactory.createEmptyBorder(10, 10, 10, 10)
     }
     aboutPanel.add(JScrollPane(aboutInfo), BorderLayout.CENTER)
-    tabs.addTab(if (en) "About" else "Автор", aboutPanel)
+    tabs.addTab(tr(lang, "Автор", "About", "Awtor barada"), aboutPanel)
 
     tabs.selectedIndex = initialTab.coerceIn(0, 3)
 
@@ -674,7 +737,7 @@ object DesktopDialogs {
     dialog.contentPane.add(tabs, BorderLayout.CENTER)
     dialog.contentPane.add(
       JPanel(FlowLayout(FlowLayout.RIGHT)).apply {
-        add(JButton(if (en) "Close" else "Закрыть").apply { addActionListener { dialog.dispose() } })
+        add(JButton(tr(lang, "Закрыть", "Close", "Ýap")).apply { addActionListener { dialog.dispose() } })
       },
       BorderLayout.SOUTH,
     )
@@ -686,10 +749,15 @@ object DesktopDialogs {
     owner: Frame,
     controller: DesktopController,
   ) {
-    val initEn = controller.state.appLanguage == AppLanguage.EN
+    val initLang = controller.state.appLanguage
     val dialog = JDialog(
       owner,
-      if (initEn) "METAR Table, Alert Thresholds & Wind Rose" else "Таблица METAR, пороги тревоги и Роза ветров",
+      tr(
+        initLang,
+        "Таблица METAR, пороги тревоги и Роза ветров",
+        "METAR Table, Alert Thresholds & Wind Rose",
+        "METAR tablisasy, howp çäkleri we Şemal güli",
+      ),
       false,
     )
     dialog.defaultCloseOperation = JDialog.DISPOSE_ON_CLOSE
@@ -702,7 +770,7 @@ object DesktopDialogs {
 
     val favoritesBar = JPanel(FlowLayout(FlowLayout.LEFT, 4, 4))
     val addIcaoField = JTextField(6)
-    val addFavBtn = JButton(if (initEn) "+ Add" else "+ Добавить").apply {
+    val addFavBtn = JButton(tr(initLang, "+ Добавить", "+ Add", "+ Goş")).apply {
       addActionListener {
         val code = addIcaoField.text.trim().uppercase()
         if (code.length == 4 && code.all { it.isLetter() }) {
@@ -717,24 +785,24 @@ object DesktopDialogs {
     val pressureToggleBtn = JButton().apply { addActionListener { controller.togglePressureUnit() } }
     val cloudToggleBtn = JButton().apply { addActionListener { controller.toggleCloudAltitudeUnit() } }
     val visToggleBtn = JButton().apply { addActionListener { controller.toggleVisibilityUnit() } }
-    val decoderBtn = JButton(if (initEn) "Decoder" else "Декодер").apply {
+    val decoderBtn = JButton(tr(initLang, "Декодер", "Decoder", "Dekoder")).apply {
       addActionListener { showDecoderDialog(owner, controller) }
     }
-    val thresholdsBtn = JButton(if (initEn) "Thresholds" else "Пороги").apply {
+    val thresholdsBtn = JButton(tr(initLang, "Пороги", "Thresholds", "Çäkler")).apply {
       addActionListener { showAlertsDialog(owner, controller) }
     }
-    val copyBtn = JButton(if (initEn) "Copy" else "Копировать").apply {
+    val copyBtn = JButton(tr(initLang, "Копировать", "Copy", "Göçür")).apply {
       addActionListener {
         val sel = StringSelection(controller.state.weather.rawMetar)
         Toolkit.getDefaultToolkit().systemClipboard.setContents(sel, null)
       }
     }
-    val editBtn = JButton(if (initEn) "Edit METAR" else "Изменить METAR").apply {
+    val editBtn = JButton(tr(initLang, "Изменить METAR", "Edit METAR", "METAR üýtget")).apply {
       addActionListener {
         showStationAndServerDialog(owner, controller, initialTab = 1)
       }
     }
-    val closeBtn = JButton(if (initEn) "Close" else "Закрыть").apply {
+    val closeBtn = JButton(tr(initLang, "Закрыть", "Close", "Ýap")).apply {
       addActionListener { dialog.dispose() }
     }
 
@@ -756,7 +824,7 @@ object DesktopDialogs {
 
     val favScroll = JScrollPane(favoritesBar).apply {
       preferredSize = Dimension(920, 46)
-      border = BorderFactory.createTitledBorder(if (initEn) "My Airports" else "Мои аэропорты")
+      border = BorderFactory.createTitledBorder(tr(initLang, "Мои аэропорты", "My Airports", "Aerodromlarym"))
     }
     val topStack = JPanel().apply {
       layout = BoxLayout(this, BoxLayout.Y_AXIS)
@@ -765,14 +833,15 @@ object DesktopDialogs {
     }
 
     val windRosePanel = WindRoseDetailPanel(onToggleUnit = { controller.toggleWindUnit() })
-    val tableModel = object : DefaultTableModel(
-      if (initEn) arrayOf("Parameter", "Value", "Details", "Code")
-      else arrayOf("Параметр", "Значение", "Детали", "Код"),
-      0,
-    ) {
+    fun tableColumnsFor(lang: AppLanguage): Array<String> = when (lang) {
+      AppLanguage.RU -> arrayOf("Параметр", "Значение", "Детали", "Код")
+      AppLanguage.EN -> arrayOf("Parameter", "Value", "Details", "Code")
+      AppLanguage.TK -> arrayOf("Görkeziji", "Bahasy", "Jikme-jik", "Kod")
+    }
+    val tableModel = object : DefaultTableModel(tableColumnsFor(initLang), 0) {
       override fun isCellEditable(row: Int, column: Int): Boolean = false
     }
-    var lastTableEnglish: Boolean? = initEn
+    var lastTableLang: AppLanguage? = initLang
     var windBreached = false
     var visBreached = false
 
@@ -797,9 +866,7 @@ object DesktopDialogs {
           ): Component {
             val comp = super.getTableCellRendererComponent(t, value, isSelected, hasFocus, row, column)
             val pal = controller.state.palette
-            val param = t.getValueAt(row, 0)?.toString().orEmpty()
-            val isRowAlert = ((param == "Ветер" || param == "Wind") && windBreached) ||
-              ((param == "Видимость" || param == "Visibility") && visBreached)
+            val isRowAlert = (row == 1 && windBreached) || (row == 2 && visBreached)
             if (!isSelected) {
               background = if (isRowAlert) Color(217, 119, 6, 48) else pal.fieldBackground
               foreground = if (isRowAlert) pal.tailwindNegative else pal.textPrimary
@@ -834,32 +901,30 @@ object DesktopDialogs {
 
     val listener: (DesktopUiState) -> Unit = { st ->
       val pal = st.palette
-      val en = st.appLanguage == AppLanguage.EN
-      dialog.title = if (en) {
-        "METAR Table, Alert Thresholds & Wind Rose"
-      } else {
-        "Таблица METAR, пороги тревоги и Роза ветров"
-      }
+      val lang = st.appLanguage
+      dialog.title = tr(
+        lang,
+        "Таблица METAR, пороги тревоги и Роза ветров",
+        "METAR Table, Alert Thresholds & Wind Rose",
+        "METAR tablisasy, howp çäkleri we Şemal güli",
+      )
       root.background = pal.bezelSurface
-      titleLabel.text = "${if (en) "METAR Table" else "Таблица METAR"} · ${st.station.icao} (${st.station.name})"
-      windToggleBtn.text = "${if (en) "Wind" else "Ветер"}: ${windLabel(st.windUnit, en)}"
-      pressureToggleBtn.text = "${if (en) "Pressure" else "Давление"}: ${pressureLabel(st.pressureUnit, en)}"
-      cloudToggleBtn.text = "${if (en) "Clouds" else "Облака"}: ${cloudLabel(st.cloudAltitudeUnit, en)}"
-      visToggleBtn.text = "${if (en) "Vis." else "Вид."}: ${if (st.visibilityUnit == VisibilityUnit.METERS) (if (en) "m" else "м") else "SM"}"
-      decoderBtn.text = if (en) "Decoder" else "Декодер"
-      thresholdsBtn.text = if (en) "Thresholds" else "Пороги"
-      copyBtn.text = if (en) "Copy" else "Копировать"
-      editBtn.text = if (en) "Edit METAR" else "Изменить METAR"
-      addFavBtn.text = if (en) "+ Add" else "+ Добавить"
-      closeBtn.text = if (en) "Close" else "Закрыть"
-      favScroll.border = BorderFactory.createTitledBorder(if (en) "My Airports" else "Мои аэропорты")
+      titleLabel.text = "${tr(lang, "Таблица METAR", "METAR Table", "METAR tablisasy")} · ${st.station.icao} (${st.station.name})"
+      windToggleBtn.text = "${tr(lang, "Ветер", "Wind", "Şemal")}: ${windLabel(st.windUnit, lang)}"
+      pressureToggleBtn.text = "${tr(lang, "Давление", "Pressure", "Basyş")}: ${pressureLabel(st.pressureUnit, lang)}"
+      cloudToggleBtn.text = "${tr(lang, "Облака", "Clouds", "Bulutlar")}: ${cloudLabel(st.cloudAltitudeUnit, lang)}"
+      visToggleBtn.text = "${tr(lang, "Вид.", "Vis.", "Gör.")}: ${visUnitLabel(st.visibilityUnit, lang)}"
+      decoderBtn.text = tr(lang, "Декодер", "Decoder", "Dekoder")
+      thresholdsBtn.text = tr(lang, "Пороги", "Thresholds", "Çäkler")
+      copyBtn.text = tr(lang, "Копировать", "Copy", "Göçür")
+      editBtn.text = tr(lang, "Изменить METAR", "Edit METAR", "METAR üýtget")
+      addFavBtn.text = tr(lang, "+ Добавить", "+ Add", "+ Goş")
+      closeBtn.text = tr(lang, "Закрыть", "Close", "Ýap")
+      favScroll.border = BorderFactory.createTitledBorder(tr(lang, "Мои аэропорты", "My Airports", "Aerodromlarym"))
 
-      if (lastTableEnglish != en) {
-        lastTableEnglish = en
-        tableModel.setColumnIdentifiers(
-          if (en) arrayOf("Parameter", "Value", "Details", "Code")
-          else arrayOf("Параметр", "Значение", "Детали", "Код"),
-        )
+      if (lastTableLang != lang) {
+        lastTableLang = lang
+        tableModel.setColumnIdentifiers(tableColumnsFor(lang))
         table.columnModel.getColumn(0).preferredWidth = 150
         table.columnModel.getColumn(1).preferredWidth = 170
         table.columnModel.getColumn(2).preferredWidth = 220
@@ -887,7 +952,12 @@ object DesktopDialogs {
         val rmBtn = JButton("×").apply {
           font = Font("Segoe UI", Font.BOLD, 11)
           margin = Insets(2, 4, 2, 4)
-          toolTipText = if (en) "Remove $icao from favorites" else "Удалить $icao из избранного"
+          toolTipText = tr(
+            lang,
+            "Удалить $icao из избранного",
+            "Remove $icao from favorites",
+            "$icao saýlananlardan aýyr",
+          )
           addActionListener { controller.removeFavorite(icao) }
         }
         favoritesBar.add(chipBtn)
@@ -899,7 +969,7 @@ object DesktopDialogs {
       favoritesBar.revalidate()
       favoritesBar.repaint()
 
-      windRosePanel.updateData(st.weather.wind, st.windUnit, pal, st.metarFetchSeq, isEnglish = en)
+      windRosePanel.updateData(st.weather.wind, st.windUnit, pal, st.metarFetchSeq, isEnglish = lang == AppLanguage.EN, language = lang)
       tableModel.rowCount = 0
       buildTableRows(
         st.station,
@@ -908,7 +978,7 @@ object DesktopDialogs {
         st.pressureUnit,
         st.cloudAltitudeUnit,
         st.visibilityUnit,
-        isEnglish = en,
+        language = lang,
       ).forEach { row ->
         tableModel.addRow(row)
       }
@@ -937,18 +1007,18 @@ object DesktopDialogs {
   ) {
     val st = controller.state
     val pal = st.palette
-    val en = st.appLanguage == AppLanguage.EN
+    val lang = st.appLanguage
     val dialog = JDialog(
       owner,
-      "${if (en) "METAR / TAF Decoder" else "Открытый декодер METAR / TAF"} · ${st.station.icao}",
+      "${tr(lang, "Открытый декодер METAR / TAF", "METAR / TAF Decoder", "Açyk METAR / TAF dekoderi")} · ${st.station.icao}",
       false,
     )
     dialog.defaultCloseOperation = JDialog.DISPOSE_ON_CLOSE
     dialog.setSize(820, 600)
     dialog.setLocationRelativeTo(owner)
 
-    val metarRes = MetarTafDecoder.decodeMetar(st.weather.rawMetar, st.station)
-    val tafRes = MetarTafDecoder.decodeTaf(st.weather.rawTaf, st.station)
+    val metarRes = MetarTafDecoder.decodeMetar(st.weather.rawMetar, st.station, lang)
+    val tafRes = MetarTafDecoder.decodeTaf(st.weather.rawTaf, st.station, lang)
 
     val tabs = JTabbedPane()
 
@@ -957,7 +1027,7 @@ object DesktopDialogs {
         border = BorderFactory.createEmptyBorder(10, 10, 10, 10)
         background = pal.panelSurface
       }
-      val summaryPrefix = if (en) "Summary" else "Сводка"
+      val summaryPrefix = tr(lang, "Сводка", "Summary", "Gysgaça")
       val summaryArea = JTextArea("${res.rawText}\n\n$summaryPrefix: ${res.plainSummaryParagraph}").apply {
         isEditable = false
         lineWrap = true
@@ -970,8 +1040,11 @@ object DesktopDialogs {
           BorderFactory.createEmptyBorder(8, 8, 8, 8),
         )
       }
-      val cols = if (en) arrayOf("Code", "Category", "Value", "Detailed Explanation")
-      else arrayOf("Код", "Категория", "Значение", "Подробная расшифровка")
+      val cols = when (lang) {
+        AppLanguage.RU -> arrayOf("Код", "Категория", "Значение", "Подробная расшифровка")
+        AppLanguage.EN -> arrayOf("Code", "Category", "Value", "Detailed Explanation")
+        AppLanguage.TK -> arrayOf("Kod", "Kategoriýa", "Bahasy", "Jikme-jik düşündiriş")
+      }
       val model = object : DefaultTableModel(cols, 0) {
         override fun isCellEditable(row: Int, column: Int): Boolean = false
       }
@@ -1017,13 +1090,13 @@ object DesktopDialogs {
       return p
     }
 
-    val grpUnit = if (en) "groups" else "групп"
+    val grpUnit = tr(lang, "групп", "groups", "topar")
     tabs.addTab("METAR (${metarRes.items.size} $grpUnit)", buildDecodedPanel(metarRes))
     tabs.addTab("TAF (${tafRes.items.size} $grpUnit)", buildDecodedPanel(tafRes))
 
-    val copyFullBtn = JButton(if (en) "Copy Full Decoding" else "Копировать расшифровку").apply {
+    val copyFullBtn = JButton(tr(lang, "Копировать расшифровку", "Copy Full Decoding", "Doly dekoderi göçür")).apply {
       addActionListener {
-        val text = MetarTafDecoder.formatPlainTextReport(st.weather.rawMetar, st.weather.rawTaf, st.station)
+        val text = MetarTafDecoder.formatPlainTextReport(st.weather.rawMetar, st.weather.rawTaf, st.station, lang)
         Toolkit.getDefaultToolkit().systemClipboard.setContents(StringSelection(text), null)
       }
     }
@@ -1033,7 +1106,7 @@ object DesktopDialogs {
     dialog.contentPane.add(
       JPanel(FlowLayout(FlowLayout.RIGHT)).apply {
         add(copyFullBtn)
-        add(JButton(if (en) "Close" else "Закрыть").apply { addActionListener { dialog.dispose() } })
+        add(JButton(tr(lang, "Закрыть", "Close", "Ýap")).apply { addActionListener { dialog.dispose() } })
       },
       BorderLayout.SOUTH,
     )
@@ -1047,11 +1120,15 @@ object DesktopDialogs {
   ) {
     val st = controller.state
     val pal = st.palette
-    val en = st.appLanguage == AppLanguage.EN
+    val lang = st.appLanguage
     val dialog = JDialog(
       owner,
-      if (en) "QNH / QFE Pressure Converter (hPa ↔ inHg ↔ mmHg)"
-      else "Конвертер давления QNH / QFE (hPa ↔ inHg ↔ mmHg)",
+      tr(
+        lang,
+        "Конвертер давления QNH / QFE (hPa ↔ inHg ↔ mmHg)",
+        "QNH / QFE Pressure Converter (hPa ↔ inHg ↔ mmHg)",
+        "QNH / QFE basyş öwrüjisi (hPa ↔ inHg ↔ mmHg)",
+      ),
       true,
     )
     dialog.defaultCloseOperation = JDialog.DISPOSE_ON_CLOSE
@@ -1075,23 +1152,23 @@ object DesktopDialogs {
     var updating = false
     var autoSyncMetar = true
 
-    fun updateDerived(qnhHpa: Double, curEn: Boolean = controller.state.appLanguage == AppLanguage.EN) {
+    fun updateDerived(qnhHpa: Double, curLang: AppLanguage = controller.state.appLanguage) {
       val elevM = elevField.text.trim().toIntOrNull() ?: controller.state.station.elevationMeters
       val qfeHpa = UnitConverter.computeQfeFromQnhHpa(qnhHpa, elevM)
       val qfeInHg = UnitConverter.convertHpaToInHg(qfeHpa)
       val qfeMm = UnitConverter.convertHpaToMmHg(qfeHpa.roundToInt())
       val qnhMm = UnitConverter.convertHpaToMmHg(qnhHpa.roundToInt())
-      qfeResultLabel.text = if (curEn) {
-        String.format(Locale.US, "QFE (%d m): %.1f hPa · %.2f inHg · %d mmHg", elevM, qfeHpa, qfeInHg, qfeMm)
-      } else {
-        String.format(Locale.US, "QFE (%d м): %.1f hPa · %.2f inHg · %d мм рт.ст.", elevM, qfeHpa, qfeInHg, qfeMm)
+      qfeResultLabel.text = when (curLang) {
+        AppLanguage.RU -> String.format(Locale.US, "QFE (%d м): %.1f hPa · %.2f inHg · %d мм рт.ст.", elevM, qfeHpa, qfeInHg, qfeMm)
+        AppLanguage.EN -> String.format(Locale.US, "QFE (%d m): %.1f hPa · %.2f inHg · %d mmHg", elevM, qfeHpa, qfeInHg, qfeMm)
+        AppLanguage.TK -> String.format(Locale.US, "QFE (%d m): %.1f hPa · %.2f inHg · %d mm.s.s.", elevM, qfeHpa, qfeInHg, qfeMm)
       }
       val deltaIsa = qnhHpa - 1013.25
       val sign = if (deltaIsa >= 0) "+" else ""
-      isaDiffLabel.text = if (curEn) {
-        String.format(Locale.US, "QNH: %d mmHg · ISA Deviation (1013.25): %s%.2f hPa", qnhMm, sign, deltaIsa)
-      } else {
-        String.format(Locale.US, "QNH: %d мм рт.ст. · Отклонение от ISA (1013.25): %s%.2f hPa", qnhMm, sign, deltaIsa)
+      isaDiffLabel.text = when (curLang) {
+        AppLanguage.RU -> String.format(Locale.US, "QNH: %d мм рт.ст. · Отклонение от ISA (1013.25): %s%.2f hPa", qnhMm, sign, deltaIsa)
+        AppLanguage.EN -> String.format(Locale.US, "QNH: %d mmHg · ISA Deviation (1013.25): %s%.2f hPa", qnhMm, sign, deltaIsa)
+        AppLanguage.TK -> String.format(Locale.US, "QNH: %d mm.s.s. · ISA gyşarmasy (1013.25): %s%.2f hPa", qnhMm, sign, deltaIsa)
       }
     }
 
@@ -1153,11 +1230,11 @@ object DesktopDialogs {
       fill = GridBagConstraints.HORIZONTAL
     }
     gbc.gridx = 0; gbc.gridy = 0; gbc.weightx = 0.0
-    panel.add(JLabel(if (en) "QNH (hPa):" else "QNH (hPa / гПа):"), gbc)
+    panel.add(JLabel(tr(lang, "QNH (hPa / гПа):", "QNH (hPa):", "QNH (hPa):")), gbc)
     gbc.gridx = 1; gbc.weightx = 1.0
     panel.add(qnhHpaField, gbc)
     gbc.gridx = 2; gbc.weightx = 0.0
-    panel.add(JButton(if (en) "From METAR" else "Из METAR").apply {
+    panel.add(JButton(tr(lang, "Из METAR", "From METAR", "METAR-dan")).apply {
       addActionListener {
         autoSyncMetar = true
         val curQnh = controller.state.weather.qnhHpa?.toDouble() ?: 1013.25
@@ -1180,11 +1257,11 @@ object DesktopDialogs {
     }, gbc)
 
     gbc.gridx = 0; gbc.gridy = 2; gbc.weightx = 0.0
-    panel.add(JLabel(if (en) "Elevation (m):" else "Превышение (м):"), gbc)
+    panel.add(JLabel(tr(lang, "Превышение (м):", "Elevation (m):", "Belentlik (m):")), gbc)
     gbc.gridx = 1; gbc.weightx = 1.0
     panel.add(elevField, gbc)
     gbc.gridx = 2; gbc.weightx = 0.0
-    panel.add(JButton(if (en) "Recalc QFE" else "Пересчёт QFE").apply {
+    panel.add(JButton(tr(lang, "Пересчёт QFE", "Recalc QFE", "QFE hasapla")).apply {
       addActionListener { syncFromHpaInput(markManual = false) }
     }, gbc)
 
@@ -1197,18 +1274,18 @@ object DesktopDialogs {
     panel.add(
       JPanel(FlowLayout(FlowLayout.LEFT, 8, 2)).apply {
         isOpaque = false
-        add(JLabel(if (en) "Board units:" else "Единицы на табло:"))
-        add(JButton(if (en) "hPa" else "hPa (гПа)").apply {
+        add(JLabel(tr(lang, "Единицы на табло:", "Board units:", "Tablo birlikleri:")))
+        add(JButton(tr(lang, "hPa (гПа)", "hPa", "hPa")).apply {
           addActionListener { controller.setPressureUnit(PressureUnit.HPA) }
         })
-        add(JButton(if (en) "inHg" else "inHg (дюймы)").apply {
+        add(JButton(tr(lang, "inHg (дюймы)", "inHg", "inHg")).apply {
           addActionListener { controller.setPressureUnit(PressureUnit.INHG) }
         })
       },
       gbc,
     )
 
-    updateDerived(initialQnh, en)
+    updateDerived(initialQnh, lang)
 
     val listener: (DesktopUiState) -> Unit = { nextState ->
       if (autoSyncMetar) {
@@ -1217,7 +1294,7 @@ object DesktopDialogs {
           updating = true
           qnhHpaField.text = String.format(Locale.US, "%.2f", nextQnh)
           qnhInHgField.text = String.format(Locale.US, "%.2f", UnitConverter.convertHpaToInHg(nextQnh))
-          updateDerived(nextQnh, nextState.appLanguage == AppLanguage.EN)
+          updateDerived(nextQnh, nextState.appLanguage)
           updating = false
         }
       }
@@ -1234,7 +1311,7 @@ object DesktopDialogs {
     dialog.contentPane.add(panel, BorderLayout.CENTER)
     dialog.contentPane.add(
       JPanel(FlowLayout(FlowLayout.RIGHT)).apply {
-        add(JButton(if (en) "Close" else "Закрыть").apply { addActionListener { dialog.dispose() } })
+        add(JButton(tr(lang, "Закрыть", "Close", "Ýap")).apply { addActionListener { dialog.dispose() } })
       },
       BorderLayout.SOUTH,
     )
@@ -1248,10 +1325,10 @@ object DesktopDialogs {
   ) {
     val st = controller.state
     val pal = st.palette
-    val en = st.appLanguage == AppLanguage.EN
+    val lang = st.appLanguage
     val dialog = JDialog(
       owner,
-      "${if (en) "Crosswind Calculator" else "Калькулятор бокового ветра"} · ${st.station.icao}",
+      "${tr(lang, "Калькулятор бокового ветра", "Crosswind Calculator", "Gapdal şemal kalkulýatory")} · ${st.station.icao}",
       false,
     )
     dialog.defaultCloseOperation = JDialog.DISPOSE_ON_CLOSE
@@ -1268,7 +1345,7 @@ object DesktopDialogs {
       UnitConverter.formatWindSpeedValue(st.weather.wind.speedKt, st.windUnit).toString(),
       6,
     )
-    val unitBtn = JButton(windLabel(st.windUnit, en))
+    val unitBtn = JButton(windLabel(st.windUnit, lang))
     var useCustomWind = false
 
     val headwindResultLabel = JLabel("", SwingConstants.LEFT).apply {
@@ -1291,8 +1368,8 @@ object DesktopDialogs {
 
     fun recalculate(curState: DesktopUiState) {
       val activePal = curState.palette
-      val curEn = curState.appLanguage == AppLanguage.EN
-      val wLabel = windLabel(curState.windUnit, curEn)
+      val curLang = curState.appLanguage
+      val wLabel = windLabel(curState.windUnit, curLang)
       val rwyHdg = normalizeHeading(headingField.text.trim().toIntOrNull() ?: defaultHeading)
       val windDir = windDirField.text.trim().toIntOrNull()?.let { normalizeHeading(it) }
         ?: (curState.weather.wind.directionDeg ?: 270)
@@ -1323,17 +1400,17 @@ object DesktopDialogs {
       val crossVal = UnitConverter.convertWindFromKnots(calc.crosswindKt, curState.windUnit)
       val isTailwind = calc.headwindKt < -0.05
       val headPrefix = when {
-        windData.isCalm -> if (curEn) "Calm" else "Штиль"
-        windData.isVariable -> if (curEn) "VRB (variable)" else "VRB (поперечный)"
-        isTailwind -> if (curEn) "Tailwind: -" else "Попутный (Tailwind): -"
-        else -> if (curEn) "Headwind: +" else "Встречный (Headwind): +"
+        windData.isCalm -> tr(curLang, "Штиль", "Calm", "Asuda")
+        windData.isVariable -> tr(curLang, "VRB (поперечный)", "VRB (variable)", "VRB (üýtgeýän)")
+        isTailwind -> tr(curLang, "Попутный (Tailwind): -", "Tailwind: -", "Arka şemal: -")
+        else -> tr(curLang, "Встречный (Headwind): +", "Headwind: +", "Garşy şemal: +")
       }
       headwindResultLabel.text = if (windData.isCalm || windData.isVariable) {
         headPrefix
-      } else if (curEn) {
-        String.format(Locale.US, "%s%.1f %s (RWY %03d° / wind %03d°)", headPrefix, headVal, wLabel, rwyHdg, windDir)
       } else {
-        String.format(Locale.US, "%s%.1f %s (ВПП %03d° / ветер %03d°)", headPrefix, headVal, wLabel, rwyHdg, windDir)
+        val rwyLbl = tr(curLang, "ВПП", "RWY", "UGZ")
+        val windWord = tr(curLang, "ветер", "wind", "şemal")
+        String.format(Locale.US, "%s%.1f %s (%s %03d° / %s %03d°)", headPrefix, headVal, wLabel, rwyLbl, rwyHdg, windWord, windDir)
       }
       headwindResultLabel.foreground = when {
         windData.isCalm || windData.isVariable -> activePal.textSecondary
@@ -1346,16 +1423,16 @@ object DesktopDialogs {
       } else 0.0
       val sideText = when {
         windData.isCalm -> ""
-        windData.isVariable -> if (curEn) " (var.)" else " (перем.)"
-        sinVal > 0.02 -> if (curEn) " from right" else " справа"
-        sinVal < -0.02 -> if (curEn) " from left" else " слева"
-        else -> if (curEn) " on centerline" else " по оси"
+        windData.isVariable -> tr(curLang, " (перем.)", " (var.)", " (üýtg.)")
+        sinVal > 0.02 -> tr(curLang, " справа", " from right", " sagdan")
+        sinVal < -0.02 -> tr(curLang, " слева", " from left", " çepden")
+        else -> tr(curLang, " по оси", " on centerline", " ok boýunça")
       }
       val exceeded = curState.alertConfig.isCrosswindExceeded(calc.crosswindKt, null)
       crosswindResultLabel.text = String.format(
         Locale.US,
         "%s%s: %.1f %s",
-        if (curEn) "Crosswind" else "Боковой (Crosswind)",
+        tr(curLang, "Боковой (Crosswind)", "Crosswind", "Gapdal şemal"),
         sideText,
         crossVal,
         wLabel,
@@ -1367,19 +1444,19 @@ object DesktopDialogs {
       }
 
       val limitDisp = UnitConverter.convertWindFromKnots(curState.alertConfig.maxCrosswindKt.toDouble(), curState.windUnit)
-      val acName = curState.alertConfig.resolvedAircraftName()
+      val acName = curState.alertConfig.resolvedAircraftName(curLang)
       if (exceeded) {
-        limitBannerLabel.text = if (curEn) {
-          String.format(Locale.US, "⚠ LIMIT EXCEEDED for %s: max %.0f %s", acName, limitDisp, wLabel)
-        } else {
-          String.format(Locale.US, "⚠ ПРЕВЫШЕНИЕ для %s: лимит %.0f %s", acName, limitDisp, wLabel)
+        limitBannerLabel.text = when (curLang) {
+          AppLanguage.RU -> String.format(Locale.US, "⚠ ПРЕВЫШЕНИЕ для %s: лимит %.0f %s", acName, limitDisp, wLabel)
+          AppLanguage.EN -> String.format(Locale.US, "⚠ LIMIT EXCEEDED for %s: max %.0f %s", acName, limitDisp, wLabel)
+          AppLanguage.TK -> String.format(Locale.US, "⚠ ÇÄK GEÇILDI (%s): iň köp %.0f %s", acName, limitDisp, wLabel)
         }
         limitBannerLabel.foreground = activePal.tailwindNegative
       } else {
-        limitBannerLabel.text = if (curEn) {
-          String.format(Locale.US, "Limit %s: %.0f %s — within limits", acName, limitDisp, wLabel)
-        } else {
-          String.format(Locale.US, "Ограничение %s: %.0f %s — в допуске", acName, limitDisp, wLabel)
+        limitBannerLabel.text = when (curLang) {
+          AppLanguage.RU -> String.format(Locale.US, "Ограничение %s: %.0f %s — в допуске", acName, limitDisp, wLabel)
+          AppLanguage.EN -> String.format(Locale.US, "Limit %s: %.0f %s — within limits", acName, limitDisp, wLabel)
+          AppLanguage.TK -> String.format(Locale.US, "%s çägi: %.0f %s — kadaly", acName, limitDisp, wLabel)
         }
         limitBannerLabel.foreground = activePal.headwindPositive
       }
@@ -1395,7 +1472,7 @@ object DesktopDialogs {
     }
 
     gbc.gridx = 0; gbc.gridy = 0; gbc.weightx = 0.0
-    panel.add(JLabel(if (en) "Runway Heading (°):" else "Курс ВПП (°):"), gbc)
+    panel.add(JLabel(tr(lang, "Курс ВПП (°):", "Runway Heading (°):", "UGZ ugry (°):")), gbc)
     gbc.gridx = 1; gbc.weightx = 1.0
     panel.add(headingField, gbc)
     gbc.gridx = 2; gbc.weightx = 0.0
@@ -1425,12 +1502,12 @@ object DesktopDialogs {
     )
 
     gbc.gridx = 0; gbc.gridy = 1; gbc.weightx = 0.0
-    panel.add(JLabel(if (en) "Wind Direction (°):" else "Направление ветра (°):"), gbc)
+    panel.add(JLabel(tr(lang, "Направление ветра (°):", "Wind Direction (°):", "Şemal ugry (°):")), gbc)
     gbc.gridx = 1; gbc.weightx = 1.0
     panel.add(windDirField, gbc)
     gbc.gridx = 2; gbc.weightx = 0.0
     panel.add(
-      JButton(if (en) "From METAR" else "Из METAR").apply {
+      JButton(tr(lang, "Из METAR", "From METAR", "METAR-dan")).apply {
         addActionListener {
           useCustomWind = false
           val cur = controller.state
@@ -1443,7 +1520,7 @@ object DesktopDialogs {
     )
 
     gbc.gridx = 0; gbc.gridy = 2; gbc.weightx = 0.0
-    panel.add(JLabel(if (en) "Wind Speed:" else "Скорость ветра:"), gbc)
+    panel.add(JLabel(tr(lang, "Скорость ветра:", "Wind Speed:", "Şemal tizligi:")), gbc)
     gbc.gridx = 1; gbc.weightx = 1.0
     panel.add(windSpeedField, gbc)
     gbc.gridx = 2; gbc.weightx = 0.0
@@ -1480,7 +1557,7 @@ object DesktopDialogs {
     windSpeedField.document.addDocumentListener(liveDocListener)
 
     val stateListener: (DesktopUiState) -> Unit = { nextState ->
-      unitBtn.text = windLabel(nextState.windUnit, nextState.appLanguage == AppLanguage.EN)
+      unitBtn.text = windLabel(nextState.windUnit, nextState.appLanguage)
       if (!useCustomWind) {
         windDirField.text = nextState.weather.wind.directionDeg?.let { String.format(Locale.US, "%03d", it) } ?: "270"
         windSpeedField.text = UnitConverter.formatWindSpeedValue(nextState.weather.wind.speedKt, nextState.windUnit).toString()
@@ -1500,7 +1577,7 @@ object DesktopDialogs {
     dialog.contentPane.add(panel, BorderLayout.CENTER)
     dialog.contentPane.add(
       JPanel(FlowLayout(FlowLayout.RIGHT)).apply {
-        add(JButton(if (en) "Close" else "Закрыть").apply { addActionListener { dialog.dispose() } })
+        add(JButton(tr(lang, "Закрыть", "Close", "Ýap")).apply { addActionListener { dialog.dispose() } })
       },
       BorderLayout.SOUTH,
     )
@@ -1513,10 +1590,10 @@ object DesktopDialogs {
     controller: DesktopController,
   ) {
     val st = controller.state
-    val initEn = st.appLanguage == AppLanguage.EN
+    val initLang = st.appLanguage
     val dialog = JDialog(
       owner,
-      "${if (initEn) "Dual Runway Wind Rose" else "Двойная Роза Ветров ВПП"} · ${st.station.icao}",
+      "${tr(initLang, "Двойная Роза Ветров ВПП", "Dual Runway Wind Rose", "Iki taraply UGZ Şemal güli")} · ${st.station.icao}",
       false,
     )
     dialog.defaultCloseOperation = JDialog.DISPOSE_ON_CLOSE
@@ -1531,11 +1608,11 @@ object DesktopDialogs {
     val summaryLabel = JLabel("", SwingConstants.CENTER).apply {
       font = Font("Consolas", Font.BOLD, 13)
     }
-    val runwayLbl = JLabel(if (initEn) "Runway Pair:" else "Полоса ВПП:")
-    val toggleWindBtn = JButton(if (initEn) "Switch Wind Unit" else "Сменить ед. ветра").apply {
+    val runwayLbl = JLabel(tr(initLang, "Полоса ВПП:", "Runway Pair:", "UGZ jübüti:"))
+    val toggleWindBtn = JButton(tr(initLang, "Сменить ед. ветра", "Switch Wind Unit", "Şemal birligi")).apply {
       addActionListener { controller.toggleWindUnit() }
     }
-    val closeBtn = JButton(if (initEn) "Close" else "Закрыть").apply {
+    val closeBtn = JButton(tr(initLang, "Закрыть", "Close", "Ýap")).apply {
       addActionListener { dialog.dispose() }
     }
 
@@ -1548,12 +1625,12 @@ object DesktopDialogs {
     var syncingSelector = false
     fun refreshRoses(stateSnap: DesktopUiState) {
       val curPal = stateSnap.palette
-      val en = stateSnap.appLanguage == AppLanguage.EN
-      val wLabel = windLabel(stateSnap.windUnit, en)
-      dialog.title = "${if (en) "Dual Runway Wind Rose" else "Двойная Роза Ветров ВПП"} · ${stateSnap.station.icao}"
-      runwayLbl.text = if (en) "Runway Pair:" else "Полоса ВПП:"
-      toggleWindBtn.text = if (en) "Switch Wind Unit ($wLabel)" else "Сменить ед. ветра ($wLabel)"
-      closeBtn.text = if (en) "Close" else "Закрыть"
+      val lang = stateSnap.appLanguage
+      val wLabel = windLabel(stateSnap.windUnit, lang)
+      dialog.title = "${tr(lang, "Двойная Роза Ветров ВПП", "Dual Runway Wind Rose", "Iki taraply UGZ Şemal güli")} · ${stateSnap.station.icao}"
+      runwayLbl.text = tr(lang, "Полоса ВПП:", "Runway Pair:", "UGZ jübüti:")
+      toggleWindBtn.text = "${tr(lang, "Сменить ед. ветра", "Switch Wind Unit", "Şemal birligi")} ($wLabel)"
+      closeBtn.text = tr(lang, "Закрыть", "Close", "Ýap")
 
       syncingSelector = true
       try {
@@ -1588,24 +1665,29 @@ object DesktopDialogs {
         frictionCoeff = stateSnap.weather.frictionCoeff,
         rvrMeters = stateSnap.weather.rvrReciprocalMeters,
       )
-      leftRose.updateData(primary, stateSnap.weather.wind, stateSnap.windUnit, curPal, stateSnap.metarFetchSeq, isEnglish = en)
-      rightRose.updateData(reciprocal, stateSnap.weather.wind, stateSnap.windUnit, curPal, stateSnap.metarFetchSeq, isEnglish = en)
+      leftRose.updateData(primary, stateSnap.weather.wind, stateSnap.windUnit, curPal, stateSnap.metarFetchSeq, isEnglish = lang == AppLanguage.EN, language = lang)
+      rightRose.updateData(reciprocal, stateSnap.weather.wind, stateSnap.windUnit, curPal, stateSnap.metarFetchSeq, isEnglish = lang == AppLanguage.EN, language = lang)
 
       val h1 = UnitConverter.convertWindFromKnots(primary.headwindKt, stateSnap.windUnit)
       val c1 = UnitConverter.convertWindFromKnots(primary.crosswindKt, stateSnap.windUnit)
       val h2 = UnitConverter.convertWindFromKnots(reciprocal.headwindKt, stateSnap.windUnit)
       val c2 = UnitConverter.convertWindFromKnots(reciprocal.crosswindKt, stateSnap.windUnit)
-      summaryLabel.text = if (en) {
-        String.format(
+      summaryLabel.text = when (lang) {
+        AppLanguage.RU -> String.format(
+          Locale.US,
+          "ВПП %s: Встр %.1f / Бок %.1f %s   |   ВПП %s: Встр %.1f / Бок %.1f %s",
+          primary.designator, h1, c1, wLabel,
+          reciprocal.designator, h2, c2, wLabel,
+        )
+        AppLanguage.EN -> String.format(
           Locale.US,
           "RWY %s: HW %.1f / XW %.1f %s   |   RWY %s: HW %.1f / XW %.1f %s",
           primary.designator, h1, c1, wLabel,
           reciprocal.designator, h2, c2, wLabel,
         )
-      } else {
-        String.format(
+        AppLanguage.TK -> String.format(
           Locale.US,
-          "ВПП %s: Встр %.1f / Бок %.1f %s   |   ВПП %s: Встр %.1f / Бок %.1f %s",
+          "UGZ %s: Gar %.1f / Gap %.1f %s   |   UGZ %s: Gar %.1f / Gap %.1f %s",
           primary.designator, h1, c1, wLabel,
           reciprocal.designator, h2, c2, wLabel,
         )
@@ -1656,7 +1738,7 @@ object DesktopDialogs {
   ) {
     val st = controller.state
     val pal = st.palette
-    val en = st.appLanguage == AppLanguage.EN
+    val lang = st.appLanguage
     val payload = WeatherExportPayload(
       station = st.station,
       weather = st.weather,
@@ -1668,12 +1750,12 @@ object DesktopDialogs {
       qnhTrend24h = st.qnhTrend24h,
       weatherHistory24h = st.weatherHistory24h,
     )
-    val summaryText = WeatherReportFormatter.buildTextSummary(payload)
+    val summaryText = WeatherReportFormatter.buildTextSummary(payload, language = lang)
     val baseName = WeatherReportFormatter.suggestedFileBaseName(st.station, st.weather)
 
     val dialog = JDialog(
       owner,
-      "${if (en) "Export Weather Report & Trends" else "Экспорт метеосводки и трендов"} · ${st.station.icao}",
+      "${tr(lang, "Экспорт метеосводки и трендов", "Export Weather Report & Trends", "Meteo hasabaty we trend eksporty")} · ${st.station.icao}",
       true,
     )
     dialog.defaultCloseOperation = JDialog.DISPOSE_ON_CLOSE
@@ -1688,11 +1770,14 @@ object DesktopDialogs {
       border = BorderFactory.createEmptyBorder(8, 8, 8, 8)
     }
 
-    val saveTxtBtn = JButton(if (en) "Save .TXT" else "Сохранить .TXT").apply {
+    val saveTxtBtn = JButton(tr(lang, "Сохранить .TXT", "Save .TXT", ".TXT ýatda sakla")).apply {
       addActionListener {
         val chooser = JFileChooser().apply {
           selectedFile = File("$baseName.txt")
-          fileFilter = FileNameExtensionFilter(if (en) "Text file (*.txt)" else "Текстовый файл (*.txt)", "txt")
+          fileFilter = FileNameExtensionFilter(
+            tr(lang, "Текстовый файл (*.txt)", "Text file (*.txt)", "Tekst faýly (*.txt)"),
+            "txt",
+          )
         }
         if (chooser.showSaveDialog(dialog) == JFileChooser.APPROVE_OPTION) {
           val file = chooser.selectedFile.let {
@@ -1701,18 +1786,23 @@ object DesktopDialogs {
           file.writeText(summaryText, StandardCharsets.UTF_8)
           JOptionPane.showMessageDialog(
             dialog,
-            if (en) "Summary saved:\n${file.absolutePath}" else "Сводка сохранена:\n${file.absolutePath}",
+            tr(
+              lang,
+              "Сводка сохранена:\n${file.absolutePath}",
+              "Summary saved:\n${file.absolutePath}",
+              "Hasabat ýatda saklandy:\n${file.absolutePath}",
+            ),
           )
         }
       }
     }
 
-    val saveHtmlBtn = JButton(if (en) "Save .HTML Report" else "Сохранить отчёт .HTML").apply {
+    val saveHtmlBtn = JButton(tr(lang, "Сохранить отчёт .HTML", "Save .HTML Report", ".HTML hasabat ýatda sakla")).apply {
       addActionListener {
         val chooser = JFileChooser().apply {
           selectedFile = File("$baseName.html")
           fileFilter = FileNameExtensionFilter(
-            if (en) "HTML print / PDF report (*.html)" else "HTML отчёт для печати / PDF (*.html)",
+            tr(lang, "HTML отчёт для печати / PDF (*.html)", "HTML print / PDF report (*.html)", "Çap / PDF üçin HTML hasabat (*.html)"),
             "html",
           )
         }
@@ -1720,17 +1810,22 @@ object DesktopDialogs {
           val file = chooser.selectedFile.let {
             if (it.name.endsWith(".html", ignoreCase = true)) it else File("${it.absolutePath}.html")
           }
-          val html = WeatherReportFormatter.buildPrintableHtml(payload)
+          val html = WeatherReportFormatter.buildPrintableHtml(payload, language = lang)
           file.writeText(html, StandardCharsets.UTF_8)
           JOptionPane.showMessageDialog(
             dialog,
-            if (en) "HTML report saved:\n${file.absolutePath}" else "HTML-отчёт сохранён:\n${file.absolutePath}",
+            tr(
+              lang,
+              "HTML-отчёт сохранён:\n${file.absolutePath}",
+              "HTML report saved:\n${file.absolutePath}",
+              "HTML hasabat ýatda saklandy:\n${file.absolutePath}",
+            ),
           )
         }
       }
     }
 
-    val copyBtn = JButton(if (en) "Copy Text" else "Копировать текст").apply {
+    val copyBtn = JButton(tr(lang, "Копировать текст", "Copy Text", "Teksti göçür")).apply {
       addActionListener {
         Toolkit.getDefaultToolkit().systemClipboard.setContents(StringSelection(summaryText), null)
       }
@@ -1743,7 +1838,7 @@ object DesktopDialogs {
         add(copyBtn)
         add(saveTxtBtn)
         add(saveHtmlBtn)
-        add(JButton(if (en) "Close" else "Закрыть").apply { addActionListener { dialog.dispose() } })
+        add(JButton(tr(lang, "Закрыть", "Close", "Ýap")).apply { addActionListener { dialog.dispose() } })
       },
       BorderLayout.SOUTH,
     )
@@ -1756,8 +1851,8 @@ object DesktopDialogs {
     controller: DesktopController,
   ) {
     val pal = controller.state.palette
-    val en = controller.state.appLanguage == AppLanguage.EN
-    val dialog = JDialog(owner, if (en) "Event Log" else "Журнал событий (Лог)", true)
+    val lang = controller.state.appLanguage
+    val dialog = JDialog(owner, tr(lang, "Журнал событий (Лог)", "Event Log", "Wakalar žurnaly (Log)"), true)
     dialog.defaultCloseOperation = JDialog.DISPOSE_ON_CLOSE
     dialog.setSize(680, 420)
     dialog.setLocationRelativeTo(owner)
@@ -1776,7 +1871,7 @@ object DesktopDialogs {
     dialog.contentPane.add(JScrollPane(area), BorderLayout.CENTER)
     dialog.contentPane.add(
       JPanel(FlowLayout(FlowLayout.RIGHT)).apply {
-        add(JButton(if (en) "Close" else "Закрыть").apply { addActionListener { dialog.dispose() } })
+        add(JButton(tr(lang, "Закрыть", "Close", "Ýap")).apply { addActionListener { dialog.dispose() } })
       },
       BorderLayout.SOUTH,
     )
@@ -1789,11 +1884,15 @@ object DesktopDialogs {
     controller: DesktopController,
   ) {
     val state = controller.state
-    val en = state.appLanguage == AppLanguage.EN
+    val lang = state.appLanguage
     val dialog = JDialog(
       owner,
-      if (en) "Weather Alerts, Aircraft Crosswind Limits, Table & VFR Minimums"
-      else "Оповещения, ВС (боковой ветер), таблица и минимумы VFR",
+      tr(
+        lang,
+        "Оповещения, ВС (боковой ветер), таблица и минимумы VFR",
+        "Weather Alerts, Aircraft Crosswind Limits, Table & VFR Minimums",
+        "Howa duýduryşlary, Uçar (gapdal şemal), tablisa we VFR minimumlary",
+      ),
       true,
     )
     dialog.defaultCloseOperation = JDialog.DISPOSE_ON_CLOSE
@@ -1802,7 +1901,7 @@ object DesktopDialogs {
 
     val cfg = state.alertConfig
     val enabledCheck = JCheckBox(
-      "${if (en) "Enable alerts" else "Включить оповещения"} (${state.favoriteIcaos.joinToString(", ")})",
+      "${tr(lang, "Включить оповещения", "Enable alerts", "Duýduryşlary aç")} (${state.favoriteIcaos.joinToString(", ")})",
       cfg.enabled,
     )
     val windCombo = JComboBox(arrayOf("±5 kt", "±8 kt", "±12 kt")).apply {
@@ -1813,8 +1912,8 @@ object DesktopDialogs {
       }
     }
     val visCombo = JComboBox(
-      if (en) arrayOf("< 1500 m / 500 ft", "< 3000 m / 1000 ft", "< 5000 m / 1500 ft")
-      else arrayOf("< 1500 м / 500 ft", "< 3000 м / 1000 ft", "< 5000 м / 1500 ft"),
+      if (lang == AppLanguage.RU) arrayOf("< 1500 м / 500 ft", "< 3000 м / 1000 ft", "< 5000 м / 1500 ft")
+      else arrayOf("< 1500 m / 500 ft", "< 3000 m / 1000 ft", "< 5000 m / 1500 ft"),
     ).apply {
       selectedIndex = when (cfg.visibilityThresholdMeters) {
         1500 -> 0
@@ -1824,18 +1923,25 @@ object DesktopDialogs {
     }
 
     val crosswindWarnCheck = JCheckBox(
-      if (en) "Warn on crosswind limit exceeded" else "Предупреждать о превышении бок. ветра",
+      tr(
+        lang,
+        "Предупреждать о превышении бок. ветра",
+        "Warn on crosswind limit exceeded",
+        "Gapdal şemal çäginden geçilende duýdur",
+      ),
       cfg.crosswindWarningEnabled,
     )
     val aircraftPresets = AircraftTypePreset.entries
-    val aircraftCombo = JComboBox(aircraftPresets.map { "${it.displayName} (${it.defaultMaxCrosswindKt} kt)" }.toTypedArray()).apply {
+    val aircraftCombo = JComboBox(
+      aircraftPresets.map { "${it.localizedDisplayName(lang)} (${it.defaultMaxCrosswindKt} kt)" }.toTypedArray(),
+    ).apply {
       selectedIndex = aircraftPresets.indexOfFirst { it.id == cfg.aircraftTypeId }.coerceAtLeast(0)
     }
     val maxCrosswindSpinner = JSpinner(SpinnerNumberModel(cfg.maxCrosswindKt.coerceIn(5, 60), 5, 60, 1))
     val customAircraftField = JTextField(cfg.customAircraftName, 14)
 
     val tableAlertCheck = JCheckBox(
-      if (en) "Highlight in METAR Table" else "Подсветка в таблице METAR",
+      tr(lang, "Подсветка в таблице METAR", "Highlight in METAR Table", "METAR tablisasynda reňkli duýduryş"),
       cfg.tableAlertsEnabled,
     )
     val tableWindCombo = JComboBox(arrayOf("≥ 15 kt", "≥ 20 kt", "≥ 25 kt", "≥ 30 kt")).apply {
@@ -1847,8 +1953,8 @@ object DesktopDialogs {
       }
     }
     val tableVisCombo = JComboBox(
-      if (en) arrayOf("≤ 1500 m", "≤ 3000 m", "≤ 5000 m")
-      else arrayOf("≤ 1500 м", "≤ 3000 м", "≤ 5000 м"),
+      if (lang == AppLanguage.RU) arrayOf("≤ 1500 м", "≤ 3000 м", "≤ 5000 м")
+      else arrayOf("≤ 1500 m", "≤ 3000 m", "≤ 5000 m"),
     ).apply {
       selectedIndex = when (cfg.tableVisibilityAlertMeters) {
         1500 -> 0
@@ -1858,12 +1964,12 @@ object DesktopDialogs {
     }
 
     val vfrCheck = JCheckBox(
-      if (en) "VFR Alerts (Minimums)" else "Оповещения VFR (ПВП минимумы)",
+      tr(lang, "Оповещения VFR (ПВП минимумы)", "VFR Alerts (Minimums)", "VFR duýduryşlary (Minimumlar)"),
       cfg.vfrAlertsEnabled,
     )
     val vfrVisCombo = JComboBox(
-      if (en) arrayOf("3000 m", "5000 m", "8000 m")
-      else arrayOf("3000 м", "5000 м", "8000 м"),
+      if (lang == AppLanguage.RU) arrayOf("3000 м", "5000 м", "8000 м")
+      else arrayOf("3000 m", "5000 m", "8000 m"),
     ).apply {
       selectedIndex = when (cfg.vfrMinVisibilityMeters) {
         3000 -> 0
@@ -1886,7 +1992,7 @@ object DesktopDialogs {
       }
     }
     val vfrAllCheck = JCheckBox(
-      if (en) "All Favorite Airports VFR" else "Все избранные аэропорты VFR",
+      tr(lang, "Все избранные аэропорты VFR", "All Favorite Airports VFR", "Ähli saýlanan aeroportlar VFR"),
       cfg.vfrMonitorAllFavorites,
     )
 
@@ -1940,7 +2046,9 @@ object DesktopDialogs {
           ceilingThresholdMeters = ceilM,
           crosswindWarningEnabled = crosswindWarnCheck.isSelected,
           aircraftTypeId = selPreset.id,
-          customAircraftName = customAircraftField.text.trim().ifBlank { if (en) "My Aircraft" else "Мой самолёт" },
+          customAircraftName = customAircraftField.text.trim().ifBlank {
+            tr(lang, "Мой самолёт", "My Aircraft", "Meniň uçarym")
+          },
           maxCrosswindKt = maxCrossKt,
           tableAlertsEnabled = tableAlertCheck.isSelected,
           tableWindAlertKt = tWind,
@@ -1985,18 +2093,18 @@ object DesktopDialogs {
       add(enabledCheck)
       add(
         JPanel(FlowLayout(FlowLayout.LEFT, 8, 3)).apply {
-          add(JLabel(if (en) "Wind Shift:" else "Сдвиг ветра:"))
+          add(JLabel(tr(lang, "Сдвиг ветра:", "Wind Shift:", "Şemal üýtgemegi:")))
           add(windCombo)
-          add(JLabel(if (en) "Visibility Threshold:" else "Порог видимости:"))
+          add(JLabel(tr(lang, "Порог видимости:", "Visibility Threshold:", "Görüş çägi:")))
           add(visCombo)
         },
       )
       add(
         JPanel(FlowLayout(FlowLayout.LEFT, 8, 3)).apply {
           add(crosswindWarnCheck)
-          add(JLabel(if (en) "Aircraft:" else "Тип ВС:"))
+          add(JLabel(tr(lang, "Тип ВС:", "Aircraft:", "Uçar görnüşi:")))
           add(aircraftCombo)
-          add(JLabel(if (en) "Limit (kt):" else "Лимит (kt):"))
+          add(JLabel(tr(lang, "Лимит (kt):", "Limit (kt):", "Çäk (kt):")))
           add(maxCrosswindSpinner)
           add(customAircraftField)
         },
@@ -2004,9 +2112,9 @@ object DesktopDialogs {
       add(
         JPanel(FlowLayout(FlowLayout.LEFT, 8, 3)).apply {
           add(tableAlertCheck)
-          add(JLabel(if (en) "Wind:" else "Ветер:"))
+          add(JLabel(tr(lang, "Ветер:", "Wind:", "Şemal:")))
           add(tableWindCombo)
-          add(JLabel(if (en) "Vis.:" else "Вид.:"))
+          add(JLabel(tr(lang, "Вид.:", "Vis.:", "Gör.:")))
           add(tableVisCombo)
         },
       )
@@ -2028,8 +2136,12 @@ object DesktopDialogs {
     if (state.weatherAlerts.isEmpty()) {
       listPanel.add(
         JLabel(
-          if (en) "No weather change alerts or VFR breaches recorded yet."
-          else "Пока нет зафиксированных изменений погоды или нарушений VFR.",
+          tr(
+            lang,
+            "Пока нет зафиксированных изменений погоды или нарушений VFR.",
+            "No weather change alerts or VFR breaches recorded yet.",
+            "Häzirlikçe howa üýtgemegi ýa-da VFR bozulmasy hasaba alynmady.",
+          ),
         ),
       )
     } else {
@@ -2047,14 +2159,14 @@ object DesktopDialogs {
           )
           maximumSize = Dimension(Int.MAX_VALUE, 96)
         }
-        val titleLbl = JLabel("${alert.icao} (${alert.airportName}) · ${alert.severity.localizedLabel(en)} · ${alert.observationTimeUtc}").apply {
+        val titleLbl = JLabel("${alert.icao} (${alert.airportName}) · ${alert.severity.localizedLabel(lang)} · ${alert.observationTimeUtc}").apply {
           font = Font("Segoe UI", Font.BOLD, 12)
         }
         val bodyLbl = JLabel().apply {
           font = Font("Segoe UI", Font.PLAIN, 11)
           putClientProperty("htmlBody", "<b>${alert.summary}</b><br/><code>${alert.rawMetar}</code>")
         }
-        val openBtn = JButton(if (en) "Open" else "Открыть").apply {
+        val openBtn = JButton(tr(lang, "Открыть", "Open", "Aç")).apply {
           addActionListener {
             controller.openAlertStation(alert.icao)
             dialog.dispose()
@@ -2070,7 +2182,7 @@ object DesktopDialogs {
 
     val footerRow = JPanel(FlowLayout(FlowLayout.RIGHT, 8, 6)).apply {
       add(
-        JButton(if (en) "Check VFR / Favorites" else "Проверить VFR / Избранные").apply {
+        JButton(tr(lang, "Проверить VFR / Избранные", "Check VFR / Favorites", "VFR / Saýlananlary barla")).apply {
           addActionListener {
             controller.checkVfrMinimumsNow()
             dialog.dispose()
@@ -2079,7 +2191,7 @@ object DesktopDialogs {
       )
       if (state.weatherAlerts.isNotEmpty()) {
         add(
-          JButton(if (en) "Clear" else "Очистить").apply {
+          JButton(tr(lang, "Очистить", "Clear", "Arassala")).apply {
             addActionListener {
               controller.clearWeatherAlerts()
               dialog.dispose()
@@ -2087,7 +2199,7 @@ object DesktopDialogs {
           },
         )
         add(
-          JButton(if (en) "Mark Read" else "Прочитано").apply {
+          JButton(tr(lang, "Прочитано", "Mark Read", "Okaldy")).apply {
             addActionListener {
               controller.markAllAlertsRead()
               dialog.dispose()
@@ -2095,7 +2207,7 @@ object DesktopDialogs {
           },
         )
       }
-      add(JButton(if (en) "Close" else "Закрыть").apply { addActionListener { dialog.dispose() } })
+      add(JButton(tr(lang, "Закрыть", "Close", "Ýap")).apply { addActionListener { dialog.dispose() } })
     }
 
     dialog.contentPane.layout = BorderLayout(8, 8)
@@ -2110,10 +2222,10 @@ object DesktopDialogs {
     owner: Frame,
     controller: DesktopController,
   ) {
-    val initEn = controller.state.appLanguage == AppLanguage.EN
+    val initLang = controller.state.appLanguage
     val dialog = JDialog(
       owner,
-      "${if (initEn) "Runway Manager" else "Управление ВПП аэропорта"} · ${controller.state.station.icao}",
+      "${tr(initLang, "Управление ВПП аэропорта", "Runway Manager", "Aeroport UGZ dolandyryşy")} · ${controller.state.station.icao}",
       false,
     )
     dialog.defaultCloseOperation = JDialog.DISPOSE_ON_CLOSE
@@ -2132,23 +2244,24 @@ object DesktopDialogs {
     }
 
     fun updatePreview() {
-      val curEn = controller.state.appLanguage == AppLanguage.EN
+      val curLang = controller.state.appLanguage
       val hdg = hdgField.text.trim().toIntOrNull()
       if (hdg == null || hdg !in 1..360) {
-        previewLbl.text = if (curEn) "Enter magnetic heading 1–360°" else "Введите магнитный курс 1–360°"
+        previewLbl.text = tr(
+          curLang,
+          "Введите магнитный курс 1–360°",
+          "Enter magnetic heading 1–360°",
+          "Magnit ugruny giriziň 1–360°",
+        )
       } else {
         val pair = AirportRunwaysSerializer.buildRunwayPair(
           primaryDesignatorInput = desigField.text,
           primaryMagneticHeadingDeg = hdg,
           reciprocalDesignatorInput = recipField.text.takeIf { it.isNotBlank() },
         )
-        previewLbl.text = if (curEn) {
-          "Will add pair: ${pair.primaryDesignator} (${AirportRunwaysSerializer.formatMagneticHeading(pair.primaryHeadingDeg)}) / " +
-            "${pair.reciprocalDesignator} (${AirportRunwaysSerializer.formatMagneticHeading(pair.reciprocalHeadingDeg)})"
-        } else {
-          "Будет добавлена пара: ${pair.primaryDesignator} (${AirportRunwaysSerializer.formatMagneticHeading(pair.primaryHeadingDeg)}) / " +
-            "${pair.reciprocalDesignator} (${AirportRunwaysSerializer.formatMagneticHeading(pair.reciprocalHeadingDeg)})"
-        }
+        val prefix = tr(curLang, "Будет добавлена пара:", "Will add pair:", "Goşuljak jübüt:")
+        previewLbl.text = "$prefix ${pair.primaryDesignator} (${AirportRunwaysSerializer.formatMagneticHeading(pair.primaryHeadingDeg)}) / " +
+          "${pair.reciprocalDesignator} (${AirportRunwaysSerializer.formatMagneticHeading(pair.reciprocalHeadingDeg)})"
       }
     }
 
@@ -2162,15 +2275,20 @@ object DesktopDialogs {
     recipField.document.addDocumentListener(previewDoc)
     updatePreview()
 
-    val addBtn = JButton(if (initEn) "+ Add RWY" else "+ Добавить ВПП").apply {
+    val addBtn = JButton(tr(initLang, "+ Добавить ВПП", "+ Add RWY", "+ UGZ goş")).apply {
       addActionListener {
-        val curEn = controller.state.appLanguage == AppLanguage.EN
+        val curLang = controller.state.appLanguage
         val hdg = hdgField.text.trim().toIntOrNull()
         if (hdg == null || hdg !in 1..360) {
           JOptionPane.showMessageDialog(
             dialog,
-            if (curEn) "Enter magnetic heading (1 to 360)" else "Укажите магнитный курс ВПП (число от 1 до 360)",
-            if (curEn) "Invalid Heading" else "Некорректный курс",
+            tr(
+              curLang,
+              "Укажите магнитный курс ВПП (число от 1 до 360)",
+              "Enter magnetic heading (1 to 360)",
+              "UGZ magnit ugruny görkeziň (1-den 360 çenli)",
+            ),
+            tr(curLang, "Некорректный курс", "Invalid Heading", "Nädogry ugur"),
             JOptionPane.WARNING_MESSAGE,
           )
           return@addActionListener
@@ -2185,25 +2303,31 @@ object DesktopDialogs {
       }
     }
 
-    val resetBtn = JButton(if (initEn) "Reset to Default" else "Сбросить к справочнику").apply {
+    val resetBtn = JButton(tr(initLang, "Сбросить к справочнику", "Reset to Default", "Başlangyça gaýtar")).apply {
       addActionListener { controller.resetRunwaysToDefault() }
     }
-    val closeBtn = JButton(if (initEn) "Close" else "Закрыть").apply {
+    val closeBtn = JButton(tr(initLang, "Закрыть", "Close", "Ýap")).apply {
       addActionListener { dialog.dispose() }
     }
 
+    val desigLbl = JLabel(tr(initLang, "Обозначение (напр. 12L):", "Designator (e.g. 12L):", "Belgisi (mysal: 12L):"))
+    val hdgLbl = JLabel(tr(initLang, "Магн. курс (°):", "Mag. Hdg (°):", "Magn. ugur (°):"))
+    val recipLbl = JLabel(tr(initLang, "Обратный (опц.):", "Recip. (opt.):", "Ters (hökmany däl):"))
+
     val addFormPanel = JPanel(BorderLayout(6, 4)).apply {
       border = BorderFactory.createCompoundBorder(
-        BorderFactory.createTitledBorder(if (initEn) "Add New Runway (RWY)" else "Добавить новую полосу (ВПП)"),
+        BorderFactory.createTitledBorder(
+          tr(initLang, "Добавить новую полосу (ВПП)", "Add New Runway (RWY)", "Täze zolak (UGZ) goş"),
+        ),
         BorderFactory.createEmptyBorder(6, 8, 6, 8),
       )
       add(
         JPanel(FlowLayout(FlowLayout.LEFT, 6, 3)).apply {
-          add(JLabel(if (initEn) "Designator (e.g. 12L):" else "Обозначение (напр. 12L):"))
+          add(desigLbl)
           add(desigField)
-          add(JLabel(if (initEn) "Mag. Hdg (°):" else "Магн. курс (°):"))
+          add(hdgLbl)
           add(hdgField)
-          add(JLabel(if (initEn) "Recip. (opt.):" else "Обратный (опц.):"))
+          add(recipLbl)
           add(recipField)
           add(addBtn)
         },
@@ -2214,8 +2338,16 @@ object DesktopDialogs {
 
     val listener: (DesktopUiState) -> Unit = { st ->
       val pal = st.palette
-      val en = st.appLanguage == AppLanguage.EN
-      dialog.title = "${if (en) "Runway Manager" else "Управление ВПП аэропорта"} · ${st.station.icao} (${st.station.localizedCity(en)})"
+      val lang = st.appLanguage
+      dialog.title = "${tr(lang, "Управление ВПП аэропорта", "Runway Manager", "Aeroport UGZ dolandyryşy")} · ${st.station.icao} (${st.station.localizedCity(lang)})"
+      desigLbl.text = tr(lang, "Обозначение (напр. 12L):", "Designator (e.g. 12L):", "Belgisi (mysal: 12L):")
+      hdgLbl.text = tr(lang, "Магн. курс (°):", "Mag. Hdg (°):", "Magn. ugur (°):")
+      recipLbl.text = tr(lang, "Обратный (опц.):", "Recip. (opt.):", "Ters (hökmany däl):")
+      addBtn.text = tr(lang, "+ Добавить ВПП", "+ Add RWY", "+ UGZ goş")
+      resetBtn.text = tr(lang, "Сбросить к справочнику", "Reset to Default", "Başlangyça gaýtar")
+      closeBtn.text = tr(lang, "Закрыть", "Close", "Ýap")
+      updatePreview()
+
       listPanel.removeAll()
       st.station.runways.forEachIndexed { idx, pair ->
         val isSel = idx == st.selectedRunwayPairIndex
@@ -2228,7 +2360,7 @@ object DesktopDialogs {
           )
           maximumSize = Dimension(Int.MAX_VALUE, 52)
         }
-        val rwyPrefix = if (en) "RWY" else "ВПП"
+        val rwyPrefix = tr(lang, "ВПП", "RWY", "UGZ")
         val lbl = JLabel(
           "${if (isSel) "● " else ""}$rwyPrefix ${pair.primaryDesignator} (${AirportRunwaysSerializer.formatMagneticHeading(pair.primaryHeadingDeg)})  ↔  " +
             "${pair.reciprocalDesignator} (${AirportRunwaysSerializer.formatMagneticHeading(pair.reciprocalHeadingDeg)})",
@@ -2237,14 +2369,21 @@ object DesktopDialogs {
         }
         val btns = JPanel(FlowLayout(FlowLayout.RIGHT, 4, 0)).apply {
           isOpaque = false
-          add(JButton(if (isSel) (if (en) "Active" else "Активна") else (if (en) "Select" else "Выбрать")).apply {
-            isEnabled = !isSel
-            addActionListener { controller.selectRunwayPair(idx) }
-          })
+          add(
+            JButton(
+              if (isSel) tr(lang, "Активна", "Active", "Işjeň")
+              else tr(lang, "Выбрать", "Select", "Saýla"),
+            ).apply {
+              isEnabled = !isSel
+              addActionListener { controller.selectRunwayPair(idx) }
+            },
+          )
           if (st.station.runways.size > 1) {
-            add(JButton(if (en) "Delete" else "Удалить").apply {
-              addActionListener { controller.removeRunwayPair(idx) }
-            })
+            add(
+              JButton(tr(lang, "Удалить", "Delete", "Poz")).apply {
+                addActionListener { controller.removeRunwayPair(idx) }
+              },
+            )
           }
         }
         row.add(lbl, BorderLayout.CENTER)
@@ -2282,10 +2421,10 @@ object DesktopDialogs {
     owner: Frame,
     controller: DesktopController,
   ) {
-    val initEn = controller.state.appLanguage == AppLanguage.EN
+    val initLang = controller.state.appLanguage
     val dialog = JDialog(
       owner,
-      "${if (initEn) "Dispatcher Briefing & SIGMET" else "Диспетчерский брифинг и SIGMET"} · ${controller.state.station.icao}",
+      "${tr(initLang, "Диспетчерский брифинг и SIGMET", "Dispatcher Briefing & SIGMET", "Dispetçer brifingi we SIGMET")} · ${controller.state.station.icao}",
       false,
     )
     dialog.defaultCloseOperation = JDialog.DISPOSE_ON_CLOSE
@@ -2300,64 +2439,75 @@ object DesktopDialogs {
       border = BorderFactory.createEmptyBorder(8, 10, 8, 10)
     }
     val sigmetHeaderLbl = JLabel(
-      if (initEn) "Active SIGMET / AIRSIGMET" else "Активные SIGMET / AIRSIGMET",
+      tr(initLang, "Активные SIGMET / AIRSIGMET", "Active SIGMET / AIRSIGMET", "Işjeň SIGMET / AIRSIGMET"),
     ).apply {
       font = Font("Segoe UI", Font.BOLD, 13)
     }
-    val refreshSigmetBtn = JButton(if (initEn) "↻ Refresh SIGMET" else "↻ Обновить SIGMET").apply {
+    val refreshSigmetBtn = JButton(
+      tr(initLang, "↻ Обновить SIGMET", "↻ Refresh SIGMET", "↻ SIGMET täzele"),
+    ).apply {
       addActionListener { controller.refreshSigmets(targetStation = controller.state.station, force = true) }
+    }
+    val closeBtn = JButton(tr(initLang, "Закрыть", "Close", "Ýap")).apply {
+      addActionListener { dialog.dispose() }
     }
     val sigmetListPanel = JPanel().apply {
       layout = BoxLayout(this, BoxLayout.Y_AXIS)
       border = BorderFactory.createEmptyBorder(6, 10, 6, 10)
     }
+    val briefingScroll = JScrollPane(briefingArea).apply {
+      preferredSize = Dimension(740, 148)
+      border = BorderFactory.createTitledBorder(
+        tr(initLang, "Оперативный брифинг диспетчера", "Dispatcher Operational Briefing", "Dispetçeriň operatiw brifingi"),
+      )
+    }
 
     val listener: (DesktopUiState) -> Unit = { st ->
       val pal = st.palette
-      val en = st.appLanguage == AppLanguage.EN
-      val wLabel = windLabel(st.windUnit, en)
-      dialog.title = "${if (en) "Dispatcher Briefing & SIGMET" else "Диспетчерский брифинг и SIGMET"} · ${st.station.icao}"
-      val summary = DispatcherBriefingHelper.evaluate(st.station, st.weather, st.alertConfig)
+      val lang = st.appLanguage
+      val wLabel = windLabel(st.windUnit, lang)
+      dialog.title = "${tr(lang, "Диспетчерский брифинг и SIGMET", "Dispatcher Briefing & SIGMET", "Dispetçer brifingi we SIGMET")} · ${st.station.icao}"
+      closeBtn.text = tr(lang, "Закрыть", "Close", "Ýap")
+      briefingScroll.border = BorderFactory.createTitledBorder(
+        tr(lang, "Оперативный брифинг диспетчера", "Dispatcher Operational Briefing", "Dispetçeriň operatiw brifingi"),
+      )
+
+      val summary = DispatcherBriefingHelper.evaluate(st.station, st.weather, st.alertConfig, language = lang)
       val bestText = summary.recommendedRunway?.let { rwy ->
         val h = UnitConverter.convertWindFromKnots(rwy.headwindKt, st.windUnit)
         val c = UnitConverter.convertWindFromKnots(rwy.crosswindKt, st.windUnit)
         val within = !st.alertConfig.isCrosswindExceeded(rwy.crosswindKt, null)
-        val status = if (within) (if (en) "WITHIN LIMIT" else "В ДОПУСКЕ") else (if (en) "⚠ EXCEEDED" else "⚠ ПРЕВЫШЕНИЕ")
-        if (en) {
-          String.format(Locale.US, "RWY %s (%03d°): HW %.1f / XW %.1f %s [%s]", rwy.designator, rwy.headingDeg, h, c, wLabel, status)
+        val status = if (within) {
+          tr(lang, "В ДОПУСКЕ", "WITHIN LIMIT", "KADALY")
         } else {
-          String.format(Locale.US, "ВПП %s (%03d°): Встр %.1f / Бок %.1f %s [%s]", rwy.designator, rwy.headingDeg, h, c, wLabel, status)
+          tr(lang, "⚠ ПРЕВЫШЕНИЕ", "⚠ EXCEEDED", "⚠ ÇÄK GEÇILDI")
+        }
+        when (lang) {
+          AppLanguage.RU -> String.format(Locale.US, "ВПП %s (%03d°): Встр %.1f / Бок %.1f %s [%s]", rwy.designator, rwy.headingDeg, h, c, wLabel, status)
+          AppLanguage.EN -> String.format(Locale.US, "RWY %s (%03d°): HW %.1f / XW %.1f %s [%s]", rwy.designator, rwy.headingDeg, h, c, wLabel, status)
+          AppLanguage.TK -> String.format(Locale.US, "UGZ %s (%03d°): Gar %.1f / Gap %.1f %s [%s]", rwy.designator, rwy.headingDeg, h, c, wLabel, status)
         }
       } ?: "--"
       val ageText = summary.metarAgeMinutes?.let { min ->
-        if (en) "$min min ago${if (summary.isMetarStale) " (STALE)" else ""}"
-        else "$min мин назад${if (summary.isMetarStale) " (УСТАРЕЛ)" else ""}"
-      } ?: (if (en) "no data" else "нет данных")
+        when (lang) {
+          AppLanguage.RU -> "$min мин назад${if (summary.isMetarStale) " (УСТАРЕЛ)" else ""}"
+          AppLanguage.EN -> "$min min ago${if (summary.isMetarStale) " (STALE)" else ""}"
+          AppLanguage.TK -> "$min min öň${if (summary.isMetarStale) " (KÖNE)" else ""}"
+        }
+      } ?: tr(lang, "нет данных", "no data", "maglumat ýok")
       val spreadText = summary.tempDewSpreadC?.let { "$it°C" } ?: "--"
-      val gustText = summary.gustSpreadKt?.let { "+$it kt" } ?: (if (en) "none" else "нет")
+      val gustText = summary.gustSpreadKt?.let { "+$it kt" } ?: tr(lang, "нет", "none", "ýok")
       val limitDisp = UnitConverter.convertWindFromKnots(st.alertConfig.maxCrosswindKt.toDouble(), st.windUnit)
       val elevDisp = UnitConverter.formatElevation(st.station.elevationMeters, st.cloudAltitudeUnit).let {
-        if (en) it.replace(" м", " m") else it
+        if (lang != AppLanguage.RU) it.replace(" м", " m") else it
       }
-      briefingArea.text = if (en) {
-        buildString {
-          appendLine("Station: ${st.station.icao} (${st.station.name}) · Elevation: $elevDisp")
-          appendLine("Flight Category: ${summary.flightCategory.code} · METAR Age: $ageText")
-          appendLine("Recommended RWY: $bestText")
-          appendLine(String.format(Locale.US, "Aircraft / Crosswind Limit: %s (≤ %.0f %s)", st.alertConfig.resolvedAircraftName(), limitDisp, wLabel))
-          appendLine("T−Td Spread: $spreadText · Gust Factor: $gustText")
-          if (summary.hazards.isEmpty()) {
-            append("METAR Hazards: none identified")
-          } else {
-            append("Hazards: ${summary.hazards.joinToString("; ")}")
-          }
-        }
-      } else {
-        buildString {
+      val acName = st.alertConfig.resolvedAircraftName(lang)
+      briefingArea.text = when (lang) {
+        AppLanguage.RU -> buildString {
           appendLine("Станция: ${st.station.icao} (${st.station.name}) · Превышение: $elevDisp")
           appendLine("Категория полётов: ${summary.flightCategory.code} · Возраст METAR: $ageText")
           appendLine("Рекомендуемая ВПП: $bestText")
-          appendLine(String.format(Locale.US, "ВС / Лимит бок. ветра: %s (≤ %.0f %s)", st.alertConfig.resolvedAircraftName(), limitDisp, wLabel))
+          appendLine(String.format(Locale.US, "ВС / Лимит бок. ветра: %s (≤ %.0f %s)", acName, limitDisp, wLabel))
           appendLine("T−Td спред: $spreadText · Порывистость: $gustText")
           if (summary.hazards.isEmpty()) {
             append("Опасные факторы по METAR: не выявлено")
@@ -2365,20 +2515,58 @@ object DesktopDialogs {
             append("Опасные факторы: ${summary.hazards.joinToString("; ")}")
           }
         }
+        AppLanguage.EN -> buildString {
+          appendLine("Station: ${st.station.icao} (${st.station.name}) · Elevation: $elevDisp")
+          appendLine("Flight Category: ${summary.flightCategory.code} · METAR Age: $ageText")
+          appendLine("Recommended RWY: $bestText")
+          appendLine(String.format(Locale.US, "Aircraft / Crosswind Limit: %s (≤ %.0f %s)", acName, limitDisp, wLabel))
+          appendLine("T−Td Spread: $spreadText · Gust Factor: $gustText")
+          if (summary.hazards.isEmpty()) {
+            append("METAR Hazards: none identified")
+          } else {
+            append("Hazards: ${summary.hazards.joinToString("; ")}")
+          }
+        }
+        AppLanguage.TK -> buildString {
+          appendLine("Stansiýa: ${st.station.icao} (${st.station.name}) · Belentlik: $elevDisp")
+          appendLine("Uçuş kategoriýasy: ${summary.flightCategory.code} · METAR ýaşy: $ageText")
+          appendLine("Maslahat berilýän UGZ: $bestText")
+          appendLine(String.format(Locale.US, "Uçar / Gapdal şemal çägi: %s (≤ %.0f %s)", acName, limitDisp, wLabel))
+          appendLine("T−Td tapawudy: $spreadText · Güýçlenmeler: $gustText")
+          if (summary.hazards.isEmpty()) {
+            append("METAR howplary: tapylmady")
+          } else {
+            append("Howplar: ${summary.hazards.joinToString("; ")}")
+          }
+        }
       }
 
       refreshSigmetBtn.isEnabled = !st.isLoadingSigmets
-      refreshSigmetBtn.text = if (st.isLoadingSigmets) (if (en) "Loading…" else "Загрузка…") else (if (en) "↻ Refresh SIGMET" else "↻ Обновить SIGMET")
-      sigmetHeaderLbl.text = "${if (en) "Active SIGMET / AIRSIGMET" else "Активные SIGMET / AIRSIGMET"} (${st.activeSigmets.size})"
+      refreshSigmetBtn.text = if (st.isLoadingSigmets) {
+        tr(lang, "Загрузка…", "Loading…", "Ýüklenýär…")
+      } else {
+        tr(lang, "↻ Обновить SIGMET", "↻ Refresh SIGMET", "↻ SIGMET täzele")
+      }
+      sigmetHeaderLbl.text = "${tr(lang, "Активные SIGMET / AIRSIGMET", "Active SIGMET / AIRSIGMET", "Işjeň SIGMET / AIRSIGMET")} (${st.activeSigmets.size})"
 
       sigmetListPanel.removeAll()
       if (st.activeSigmets.isEmpty()) {
         sigmetListPanel.add(
           JLabel(
             if (st.isLoadingSigmets) {
-              if (en) "Fetching active SIGMETs from aviationweather.gov…" else "Запрос активных SIGMET с aviationweather.gov…"
+              tr(
+                lang,
+                "Запрос активных SIGMET с aviationweather.gov…",
+                "Fetching active SIGMETs from aviationweather.gov…",
+                "aviationweather.gov sahypasyndan işjeň SIGMET-ler soralýar…",
+              )
             } else {
-              if (en) "No active SIGMETs detected near ${st.station.icao}." else "Активных SIGMET рядом с ${st.station.icao} не обнаружено."
+              tr(
+                lang,
+                "Активных SIGMET рядом с ${st.station.icao} не обнаружено.",
+                "No active SIGMETs detected near ${st.station.icao}.",
+                "${st.station.icao} golaýynda işjeň SIGMET tapylmady.",
+              )
             },
           ),
         )
@@ -2393,10 +2581,11 @@ object DesktopDialogs {
             )
             maximumSize = Dimension(Int.MAX_VALUE, 120)
           }
-          val distPart = s.distanceKm?.let { " · ~$it ${if (en) "km" else "км"}" }.orEmpty()
+          val kmU = if (lang == AppLanguage.RU) "км" else "km"
+          val distPart = s.distanceKm?.let { " · ~$it $kmU" }.orEmpty()
           val typeTag = if (s.isAirmet) "AIRSIGMET" else "SIGMET"
-          val hazardLbl = if (en) s.hazard.code else s.hazard.label
-          val hdr = JLabel("[$typeTag · $hazardLbl] ${s.icaoId} ${s.firName}$distPart · ${s.altitudeRangeLabel(st.pressureUnit)}").apply {
+          val hazardLbl = s.hazard.localizedLabel(lang)
+          val hdr = JLabel("[$typeTag · $hazardLbl] ${s.icaoId} ${s.firName}$distPart · ${s.altitudeRangeLabel(st.pressureUnit, lang)}").apply {
             font = Font("Segoe UI", Font.BOLD, 12)
           }
           val body = JLabel().apply {
@@ -2427,10 +2616,7 @@ object DesktopDialogs {
       add(refreshSigmetBtn, BorderLayout.EAST)
     }
     val topContainer = JPanel(BorderLayout(4, 4)).apply {
-      add(JScrollPane(briefingArea).apply {
-        preferredSize = Dimension(740, 148)
-        border = BorderFactory.createTitledBorder(if (initEn) "Dispatcher Operational Briefing" else "Оперативный брифинг диспетчера")
-      }, BorderLayout.CENTER)
+      add(briefingScroll, BorderLayout.CENTER)
       add(sigmetTopRow, BorderLayout.SOUTH)
     }
 
@@ -2439,7 +2625,7 @@ object DesktopDialogs {
     dialog.contentPane.add(JScrollPane(sigmetListPanel), BorderLayout.CENTER)
     dialog.contentPane.add(
       JPanel(FlowLayout(FlowLayout.RIGHT)).apply {
-        add(JButton(if (initEn) "Close" else "Закрыть").apply { addActionListener { dialog.dispose() } })
+        add(closeBtn)
       },
       BorderLayout.SOUTH,
     )
@@ -2453,11 +2639,15 @@ object DesktopDialogs {
   ) {
     val st = controller.state
     val pal = st.palette
-    val en = st.appLanguage == AppLanguage.EN
+    val initLang = st.appLanguage
     val dialog = JDialog(
       owner,
-      if (en) "METAR / TAF Abbreviations Glossary · Aviation Meteorology"
-      else "Справочник сокращений METAR / TAF · Авиационная метеорология",
+      tr(
+        initLang,
+        "Справочник сокращений METAR / TAF · Авиационная метеорология",
+        "METAR / TAF Abbreviations Glossary · Aviation Meteorology",
+        "METAR / TAF gysgaltmalarynyň sözlügi · Awiasiýa meteorologiýasy",
+      ),
       false,
     )
     dialog.defaultCloseOperation = JDialog.DISPOSE_ON_CLOSE
@@ -2465,14 +2655,22 @@ object DesktopDialogs {
     dialog.setLocationRelativeTo(owner)
 
     val searchField = JTextField(24)
-    val categoryCombo = JComboBox(GlossaryCategory.entries.map { it.localizedTitle(en) }.toTypedArray())
+    val categoryCombo = JComboBox(GlossaryCategory.entries.map { it.localizedTitle(initLang) }.toTypedArray())
     val countLabel = JLabel().apply { font = Font("Consolas", Font.BOLD, 12) }
+    val searchLbl = JLabel(tr(initLang, "Поиск (код / явление):", "Search (code / term):", "Gözleg (kod / hadysa):"))
+    val sectionLbl = JLabel(tr(initLang, "Раздел:", "Section:", "Bölüm:"))
+    val resetFilterBtn = JButton(tr(initLang, "Сбросить фильтр", "Reset Filter", "Süzgüji arassala"))
+    val closeBtn = JButton(tr(initLang, "Закрыть", "Close", "Ýap"))
 
-    val tableModel = object : DefaultTableModel(
-      if (en) arrayOf("Code", "Category", "Term", "Explanation & Example")
-      else arrayOf("Код", "Категория", "Термин", "Пояснение и пример"),
-      0,
-    ) {
+    fun glossaryColumnsFor(lang: AppLanguage): Array<String> = when (lang) {
+      AppLanguage.RU -> arrayOf("Код", "Категория", "Термин", "Пояснение и пример")
+      AppLanguage.EN -> arrayOf("Code", "Category", "Term", "Explanation & Example")
+      AppLanguage.TK -> arrayOf("Kod", "Kategoriýa", "Adalga", "Düşündiriş we mysal")
+    }
+    var lastGlossaryLang = initLang
+    var syncingCategories = false
+
+    val tableModel = object : DefaultTableModel(glossaryColumnsFor(initLang), 0) {
       override fun isCellEditable(row: Int, column: Int): Boolean = false
     }
     var currentRows = emptyList<com.example.domain.WeatherAbbreviationEntry>()
@@ -2519,24 +2717,28 @@ object DesktopDialogs {
     }
 
     fun reloadGlossary() {
-      val curEn = controller.state.appLanguage == AppLanguage.EN
+      val curLang = controller.state.appLanguage
       val cat = GlossaryCategory.entries.getOrElse(categoryCombo.selectedIndex) { GlossaryCategory.ALL }
       currentRows = AviationWeatherGlossary.filter(searchField.text, cat)
-      countLabel.text = "${if (curEn) "Found" else "Найдено"}: ${currentRows.size}"
+      countLabel.text = "${tr(curLang, "Найдено", "Found", "Tapyldy")}: ${currentRows.size}"
       tableModel.rowCount = 0
       currentRows.forEach { item ->
-        val hazardTag = if (item.isHazardous) (if (curEn) " [HAZARD]" else " [ОПАСНО]") else ""
+        val hazardTag = if (item.isHazardous) {
+          tr(curLang, " [ОПАСНО]", " [HAZARD]", " [HOWPLY]")
+        } else {
+          ""
+        }
         val details = buildString {
-          append(item.localizedDescription(curEn))
+          append(item.localizedDescription(curLang))
           if (item.example.isNotBlank()) {
-            append(" | ${if (curEn) "Ex." else "Пример"}: ${item.example}")
+            append(" | ${tr(curLang, "Пример", "Ex.", "Mysal")}: ${item.example}")
           }
         }
         tableModel.addRow(
           arrayOf(
             item.code,
-            item.category.localizedTitle(curEn) + hazardTag,
-            item.localizedTitle(curEn),
+            item.category.localizedTitle(curLang) + hazardTag,
+            item.localizedTitle(curLang),
             details,
           ),
         )
@@ -2549,12 +2751,14 @@ object DesktopDialogs {
       override fun removeUpdate(e: DocumentEvent?) = reloadGlossary()
       override fun changedUpdate(e: DocumentEvent?) = reloadGlossary()
     })
-    categoryCombo.addActionListener { reloadGlossary() }
+    categoryCombo.addActionListener {
+      if (!syncingCategories) reloadGlossary()
+    }
 
     val topFilterBar = JPanel(FlowLayout(FlowLayout.LEFT, 8, 6)).apply {
-      add(JLabel(if (en) "Search (code / term):" else "Поиск (код / явление):"))
+      add(searchLbl)
       add(searchField)
-      add(JLabel(if (en) "Section:" else "Раздел:"))
+      add(sectionLbl)
       add(categoryCombo)
       add(countLabel)
     }
@@ -2562,6 +2766,37 @@ object DesktopDialogs {
     reloadGlossary()
 
     val listener: (DesktopUiState) -> Unit = { nextState ->
+      val nextLang = nextState.appLanguage
+      if (lastGlossaryLang != nextLang) {
+        lastGlossaryLang = nextLang
+        dialog.title = tr(
+          nextLang,
+          "Справочник сокращений METAR / TAF · Авиационная метеорология",
+          "METAR / TAF Abbreviations Glossary · Aviation Meteorology",
+          "METAR / TAF gysgaltmalarynyň sözlügi · Awiasiýa meteorologiýasy",
+        )
+        searchLbl.text = tr(nextLang, "Поиск (код / явление):", "Search (code / term):", "Gözleg (kod / hadysa):")
+        sectionLbl.text = tr(nextLang, "Раздел:", "Section:", "Bölüm:")
+        resetFilterBtn.text = tr(nextLang, "Сбросить фильтр", "Reset Filter", "Süzgüji arassala")
+        closeBtn.text = tr(nextLang, "Закрыть", "Close", "Ýap")
+
+        syncingCategories = true
+        try {
+          val prevIdx = categoryCombo.selectedIndex.coerceAtLeast(0)
+          categoryCombo.removeAllItems()
+          GlossaryCategory.entries.forEach { categoryCombo.addItem(it.localizedTitle(nextLang)) }
+          categoryCombo.selectedIndex = prevIdx.coerceIn(0, categoryCombo.itemCount - 1)
+        } finally {
+          syncingCategories = false
+        }
+
+        tableModel.setColumnIdentifiers(glossaryColumnsFor(nextLang))
+        table.columnModel.getColumn(0).preferredWidth = 85
+        table.columnModel.getColumn(1).preferredWidth = 135
+        table.columnModel.getColumn(2).preferredWidth = 175
+        table.columnModel.getColumn(3).preferredWidth = 460
+        reloadGlossary()
+      }
       DesktopThemeHelper.applyThemeTree(dialog.contentPane, nextState.palette)
       table.repaint()
     }
@@ -2577,14 +2812,14 @@ object DesktopDialogs {
     dialog.contentPane.add(JScrollPane(table), BorderLayout.CENTER)
     dialog.contentPane.add(
       JPanel(FlowLayout(FlowLayout.RIGHT)).apply {
-        add(JButton(if (en) "Reset Filter" else "Сбросить фильтр").apply {
+        add(resetFilterBtn.apply {
           addActionListener {
             searchField.text = ""
             categoryCombo.selectedIndex = 0
             reloadGlossary()
           }
         })
-        add(JButton(if (en) "Close" else "Закрыть").apply { addActionListener { dialog.dispose() } })
+        add(closeBtn.apply { addActionListener { dialog.dispose() } })
       },
       BorderLayout.SOUTH,
     )
@@ -2592,7 +2827,7 @@ object DesktopDialogs {
     dialog.isVisible = true
   }
 
-  private fun buildTableRows(
+  internal fun buildTableRows(
     station: AirportStation,
     weather: DecodedWeather,
     windUnit: WindSpeedUnit,
@@ -2600,24 +2835,26 @@ object DesktopDialogs {
     cloudAltitudeUnit: CloudAltitudeUnit = CloudAltitudeUnit.METERS,
     visibilityUnit: VisibilityUnit = VisibilityUnit.METERS,
     isEnglish: Boolean = false,
+    language: AppLanguage = if (isEnglish) AppLanguage.EN else AppLanguage.RU,
   ): List<Array<String>> {
     val w = weather.wind
-    val wLabel = windLabel(windUnit, isEnglish)
+    val wLabel = windLabel(windUnit, language)
     val dirStr = when {
-      w.isCalm -> if (isEnglish) "Calm" else "Штиль"
-      w.isVariable -> if (isEnglish) "Variable (VRB)" else "Переменный (VRB)"
+      w.isCalm -> tr(language, "Штиль", "Calm", "Asuda")
+      w.isVariable -> tr(language, "Переменный (VRB)", "Variable (VRB)", "Üýtgeýän (VRB)")
       w.directionDeg != null -> String.format(Locale.US, "%03d°", w.directionDeg)
       else -> "--"
     }
     val spd = UnitConverter.formatWindSpeedValue(w.speedKt, windUnit)
+    val gustWord = tr(language, "порывы", "gusts", "güýçl.")
     val gust = w.gustKt?.let {
-      " ${if (isEnglish) "gusts" else "порывы"} ${UnitConverter.formatWindSpeedValue(it, windUnit)} $wLabel"
+      " $gustWord ${UnitConverter.formatWindSpeedValue(it, windUnit)} $wLabel"
     }.orEmpty()
     val (visVal, visUnit) = UnitConverter.formatVisibility(weather.visibilityMeters, weather.isCavok, visibilityUnit)
-    val visUnitDisp = if (isEnglish && visUnit == "м") "m" else visUnit
+    val visUnitDisp = if (language != AppLanguage.RU && visUnit == "м") "m" else visUnit
     val visText = if (weather.isCavok) {
       if (visibilityUnit == VisibilityUnit.METERS) {
-        if (isEnglish) "CAVOK (> 10 km)" else "CAVOK (> 10 км)"
+        tr(language, "CAVOK (> 10 км)", "CAVOK (> 10 km)", "CAVOK (> 10 km)")
       } else {
         "CAVOK (≥ 6 SM)"
       }
@@ -2626,12 +2863,13 @@ object DesktopDialogs {
     } else {
       "$visVal $visUnitDisp"
     }
+    val mWord = if (language == AppLanguage.RU) "м" else "m"
     val cloudText = if (weather.clouds.isEmpty()) {
-      if (weather.isCavok) (if (isEnglish) "None sig." else "Нет значимой") else "--"
+      if (weather.isCavok) tr(language, "Нет значимой", "None sig.", "Ähmiýetli ýok") else "--"
     } else {
       weather.clouds.joinToString(", ") { c ->
         if (cloudAltitudeUnit == CloudAltitudeUnit.METERS) {
-          "${c.cover} ${UnitConverter.feetToMeters(c.baseFeet)} ${if (isEnglish) "m" else "м"}"
+          "${c.cover} ${UnitConverter.feetToMeters(c.baseFeet)} $mWord"
         } else {
           "${c.cover} ${c.baseFeet} ft"
         }
@@ -2643,24 +2881,41 @@ object DesktopDialogs {
       weather.isCavok,
       cloudAltitudeUnit,
     )
-    val ceilUnitDisp = if (isEnglish && ceilUnit == "м") "m" else ceilUnit
+    val ceilUnitDisp = if (language != AppLanguage.RU && ceilUnit == "м") "m" else ceilUnit
     val elevText = UnitConverter.formatElevation(station.elevationMeters, cloudAltitudeUnit).let {
-      if (isEnglish) it.replace(" м", " m") else it
+      if (language != AppLanguage.RU) it.replace(" м", " m") else it
     }
     val qnhPrimary = when (pressureUnit) {
-      PressureUnit.HPA -> weather.qnhHpa?.let { "$it ${if (isEnglish) "hPa" else "гПа"}" } ?: "--"
+      PressureUnit.HPA -> weather.qnhHpa?.let { "$it ${if (language == AppLanguage.RU) "гПа" else "hPa"}" } ?: "--"
       PressureUnit.INHG -> weather.qnhInHg?.let {
-        if (isEnglish) String.format(Locale.US, "%.2f inHg", it) else String.format(Locale.forLanguageTag("ru-RU"), "%.2f дм", it)
+        when (language) {
+          AppLanguage.RU -> String.format(Locale.forLanguageTag("ru-RU"), "%.2f дм", it)
+          AppLanguage.EN -> String.format(Locale.US, "%.2f inHg", it)
+          AppLanguage.TK -> String.format(Locale.US, "%.2f inHg", it)
+        }
       } ?: "--"
     }
     val qfeText = weather.qfeMmHg?.let {
-      if (isEnglish) "$it mmHg (${weather.qfeHpa ?: "--"} hPa)" else "$it мм рт.ст. (${weather.qfeHpa ?: "--"} гПа)"
+      when (language) {
+        AppLanguage.RU -> "$it мм рт.ст. (${weather.qfeHpa ?: "--"} гПа)"
+        AppLanguage.EN -> "$it mmHg (${weather.qfeHpa ?: "--"} hPa)"
+        AppLanguage.TK -> "$it mm.s.s. (${weather.qfeHpa ?: "--"} hPa)"
+      }
     } ?: "--"
     val tempText = weather.temperatureC?.let { "$it°C" } ?: "--"
     val dewText = weather.dewPointC?.let { "$it°C" } ?: "--"
 
-    return if (isEnglish) {
-      listOf(
+    return when (language) {
+      AppLanguage.RU -> listOf(
+        arrayOf("Время (UTC / Мест.)", "${weather.observationTimeUtc} / ${weather.localObsTime}", station.timezoneLabel, station.icao),
+        arrayOf("Ветер", "$dirStr, $spd $wLabel$gust", if (w.variableFromDeg != null) "${w.variableFromDeg}°..${w.variableToDeg}°" else "", ""),
+        arrayOf("Видимость", visText, weather.weatherPhenomena, ""),
+        arrayOf("Облачность / ВНГО", cloudText, "ВНГО: $ceilVal $ceilUnitDisp", weather.ceilingCode ?: ""),
+        arrayOf("Температура / Роса", "$tempText / $dewText", "Превышение: $elevText", ""),
+        arrayOf("QNH / QFE", qnhPrimary, "QFE: $qfeText", weather.qnhHpa?.let { "Q$it" } ?: ""),
+        arrayOf("Солнце (Восх. / Зак.)", "${weather.sunriseLocal} / ${weather.sunsetLocal}", weather.specialConditions, weather.sourceLabel),
+      )
+      AppLanguage.EN -> listOf(
         arrayOf("Time (UTC / Local)", "${weather.observationTimeUtc} / ${weather.localObsTime}", station.timezoneLabel, station.icao),
         arrayOf("Wind", "$dirStr, $spd $wLabel$gust", if (w.variableFromDeg != null) "${w.variableFromDeg}°..${w.variableToDeg}°" else "", ""),
         arrayOf("Visibility", visText, weather.weatherPhenomena, ""),
@@ -2669,15 +2924,14 @@ object DesktopDialogs {
         arrayOf("QNH / QFE", qnhPrimary, "QFE: $qfeText", weather.qnhHpa?.let { "Q$it" } ?: ""),
         arrayOf("Sun (Rise / Set)", "${weather.sunriseLocal} / ${weather.sunsetLocal}", weather.specialConditions, weather.sourceLabel),
       )
-    } else {
-      listOf(
-        arrayOf("Время (UTC / Мест.)", "${weather.observationTimeUtc} / ${weather.localObsTime}", station.timezoneLabel, station.icao),
-        arrayOf("Ветер", "$dirStr, $spd $wLabel$gust", if (w.variableFromDeg != null) "${w.variableFromDeg}°..${w.variableToDeg}°" else "", ""),
-        arrayOf("Видимость", visText, weather.weatherPhenomena, ""),
-        arrayOf("Облачность / ВНГО", cloudText, "ВНГО: $ceilVal $ceilUnitDisp", weather.ceilingCode ?: ""),
-        arrayOf("Температура / Роса", "$tempText / $dewText", "Превышение: $elevText", ""),
+      AppLanguage.TK -> listOf(
+        arrayOf("Wagt (UTC / Ýerli)", "${weather.observationTimeUtc} / ${weather.localObsTime}", station.timezoneLabel, station.icao),
+        arrayOf("Şemal", "$dirStr, $spd $wLabel$gust", if (w.variableFromDeg != null) "${w.variableFromDeg}°..${w.variableToDeg}°" else "", ""),
+        arrayOf("Görüş", visText, weather.weatherPhenomena, ""),
+        arrayOf("Bulut / Aşaky araçäk", cloudText, "Araçäk: $ceilVal $ceilUnitDisp", weather.ceilingCode ?: ""),
+        arrayOf("Temp. / Çyglylyk", "$tempText / $dewText", "Belentlik: $elevText", ""),
         arrayOf("QNH / QFE", qnhPrimary, "QFE: $qfeText", weather.qnhHpa?.let { "Q$it" } ?: ""),
-        arrayOf("Солнце (Восх. / Зак.)", "${weather.sunriseLocal} / ${weather.sunsetLocal}", weather.specialConditions, weather.sourceLabel),
+        arrayOf("Gün (Dog. / Ýaş.)", "${weather.sunriseLocal} / ${weather.sunsetLocal}", weather.specialConditions, weather.sourceLabel),
       )
     }
   }

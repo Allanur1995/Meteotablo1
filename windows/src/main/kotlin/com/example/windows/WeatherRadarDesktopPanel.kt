@@ -341,11 +341,12 @@ class WeatherRadarDesktopPanel(
     refreshUi()
     val targetSource = sourceMode
     val targetKey = owmApiKey
+    val targetLang = activeLang()
     val targetStations = currentState?.let { listOf(it.station) + it.mapStations }?.distinctBy { it.icao }.orEmpty()
     val cam = canvas.currentCamera()
     bgExecutor.submit {
       val (res, gridRes) = kotlinx.coroutines.runBlocking {
-        val tRes = radarRepo.fetchLatestTimeline(preferredSource = targetSource, owmApiKey = targetKey)
+        val tRes = radarRepo.fetchLatestTimeline(preferredSource = targetSource, owmApiKey = targetKey, language = targetLang)
         val gRes = radarRepo.fetchRegionalPhenomenaGrid(
           stations = targetStations,
           centerLat = currentState?.station?.latitude ?: cam.centerLat,

@@ -406,6 +406,19 @@ class CustomMeteoServerClient {
     } catch (e: Exception) {
       val msg = sanitizeIpFromMessage(e.message ?: e::class.simpleName ?: "Ошибка загрузки истории")
       logs.add("История 24ч ошибка: $msg")
+      if (com.example.network.NetworkProxyHelper.isProxyOrConnectFailure(e) && config.username.isNotBlank()) {
+        val wdrHist = wdrClient.fetchHistory24h(cleanIcao, config, maxBulletins)
+        logs.addAll(wdrHist.logs)
+        if (wdrHist.metars.isNotEmpty()) {
+          val latestTaf = wdrHist.tafs.firstOrNull()
+          return CustomHistoryOutcome(
+            observations = wdrHist.metars.map { HistoricalReportPair(rawMetar = it, rawTaf = latestTaf) },
+            tafs = wdrHist.tafs,
+            sourceHost = wdrHist.hostLabel,
+            logs = logs,
+          )
+        }
+      }
       CustomHistoryOutcome(
         observations = emptyList(),
         tafs = emptyList(),
@@ -781,6 +794,19 @@ class CustomMeteoServerClient {
     } catch (e: Exception) {
       val msg = sanitizeIpFromMessage(e.message ?: e::class.simpleName ?: "Ошибка соединения")
       logs.add("Ошибка сервера ($hostLabel): $msg")
+      if (com.example.network.NetworkProxyHelper.isProxyOrConnectFailure(e) && config.username.isNotBlank()) {
+        logs.add("Переключение на резервный канал WDR + HttpURLConnection…")
+        val wdrResult = wdrClient.fetchStation(cleanIcao, config)
+        logs.addAll(wdrResult.logs)
+        if (!wdrResult.rawMetar.isNullOrBlank()) {
+          return CustomFetchOutcome(
+            rawMetar = wdrResult.rawMetar,
+            rawTaf = wdrResult.rawTaf,
+            sourceHost = wdrResult.hostLabel,
+            logs = logs,
+          )
+        }
+      }
       CustomFetchOutcome(
         rawMetar = null,
         rawTaf = null,

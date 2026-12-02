@@ -63,6 +63,7 @@ import com.example.domain.DecodedTokenSeverity
 import com.example.domain.MetarTafDecoder
 import com.example.model.AirportStation
 import com.example.model.DecodedWeather
+import com.example.ui.theme.LocalAppLanguage
 import com.example.ui.theme.LocalMeteoPalette
 import com.example.ui.theme.tr
 

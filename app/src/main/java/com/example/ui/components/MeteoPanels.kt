@@ -298,6 +298,7 @@ fun MeteoTopToolbar(
         )
 
         // Direct Source Selector Chip (IP→Инет ▼) matching classic top bar layout
+        val lang = LocalAppLanguage.current
         Box {
           Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -311,7 +312,6 @@ fun MeteoTopToolbar(
               .clickable { sourceMenuExpanded = true }
               .padding(start = 8.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
           ) {
-            val lang = LocalAppLanguage.current
             Text(
               text = activeMode.localizedShortLabel(lang),
               color = palette.textPrimary,
@@ -736,7 +736,6 @@ fun MeteoTopToolbar(
           onClick = onOpenExportDialog,
         )
 
-        val lang = LocalAppLanguage.current
         val autoIntervalLabel = AutoRefreshInterval.fromMinutes(autoRefreshIntervalMinutes).localizedShortLabel(lang)
         Text(
           text = if (autoRefreshEnabled) tr("АВТО $autoIntervalLabel", "AUTO $autoIntervalLabel") else tr("РУЧН.", "MANUAL"),

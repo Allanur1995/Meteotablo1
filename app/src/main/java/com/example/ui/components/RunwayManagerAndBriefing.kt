@@ -534,6 +534,7 @@ fun SigmetAlertsDialog(
   onDismiss: () -> Unit,
 ) {
   val palette = LocalMeteoPalette.current
+  val appLanguage = LocalAppLanguage.current
 
   AlertDialog(
     onDismissRequest = onDismiss,
@@ -603,75 +604,77 @@ fun SigmetAlertsDialog(
               contentDescription = null,
               tint = palette.headwindPositive,
             )
-            Text(
-              text = if (isLoading) {
-                tr(
-                  "Загрузка активных SIGMET/AIRMET для района ${station.icao}…",
-                  "Loading active SIGMET/AIRMET advisories near ${station.icao}…",
-                )
-              } else {
-                tr(
-                  "Активных штормовых предупреждений SIGMET/AIRMET в радиусе 1400 км от ${station.icao} не обнаружено.",
-                  "No active SIGMET/AIRMET advisories found within 1400 km of ${station.icao}.",
-                )
-              },
-              color = palette.textSecondary,
-              fontSize = 12.sp,
-            )
-          }
-        } else {
-          sigmets.forEachIndexed { idx, s ->
-            val accent = if (s.hazard.isSevere) palette.tailwindNegative else palette.metarAmber
-            Column(
-              verticalArrangement = Arrangement.spacedBy(4.dp),
-              modifier = Modifier
-                .fillMaxWidth()
-                .testTag("sigmet_item_$idx")
-                .background(palette.fieldBackground, RoundedCornerShape(4.dp))
-                .border(1.dp, accent, RoundedCornerShape(4.dp))
-                .padding(10.dp),
-            ) {
-              Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-                modifier = Modifier.fillMaxWidth(),
-              ) {
-                Text(
-                  text = "${if (s.isAirmet) "AIRMET" else "SIGMET"} · ${s.hazard.label}",
-                  color = accent,
-                  fontSize = 12.sp,
-                  fontWeight = FontWeight.Bold,
-                )
-                s.distanceKm?.let { d ->
-                  Text(
-                    text = "~$d ${tr("км", "km")}",
-                    color = palette.textSecondary,
-                    fontSize = 11.sp,
-                    fontFamily = FontFamily.Monospace,
+              Text(
+                text = if (isLoading) {
+                  tr(
+                    "Загрузка активных SIGMET/AIRMET для района ${station.icao}…",
+                    "Loading active SIGMET/AIRMET advisories near ${station.icao}…",
+                    "${station.icao} sebiti üçin işjeň SIGMET/AIRMET maglumaty ýüklenýär…",
                   )
-                }
-              }
-              Text(
-                text = "FIR: ${s.firName.ifBlank { s.icaoId }} · ${tr("Высоты", "Altitudes")}: ${s.altitudeRangeLabel(pressureUnit)}",
+                } else {
+                  tr(
+                    "Активных штормовых предупреждений SIGMET/AIRMET в радиусе 1400 км от ${station.icao} не обнаружено.",
+                    "No active SIGMET/AIRMET advisories found within 1400 km of ${station.icao}.",
+                    "${station.icao} aerodromyndan 1400 km radiusda işjeň SIGMET/AIRMET howp duýduryşy tapylmady.",
+                  )
+                },
                 color = palette.textSecondary,
-                fontSize = 11.sp,
-              )
-              Text(
-                text = "${tr("Действует (UTC)", "Valid (UTC)")}: ${s.validFromUtc} – ${s.validToUtc}",
-                color = palette.textSecondary,
-                fontSize = 11.sp,
-                fontFamily = FontFamily.Monospace,
-              )
-              Spacer(modifier = Modifier.height(2.dp))
-              Text(
-                text = s.rawText,
-                color = palette.textPrimary,
-                fontSize = 11.5.sp,
-                fontFamily = FontFamily.Monospace,
+                fontSize = 12.sp,
               )
             }
+          } else {
+            sigmets.forEachIndexed { idx, s ->
+              val accent = if (s.hazard.isSevere) palette.tailwindNegative else palette.metarAmber
+              Column(
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .testTag("sigmet_item_$idx")
+                  .background(palette.fieldBackground, RoundedCornerShape(4.dp))
+                  .border(1.dp, accent, RoundedCornerShape(4.dp))
+                  .padding(10.dp),
+              ) {
+                Row(
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.SpaceBetween,
+                  modifier = Modifier.fillMaxWidth(),
+                ) {
+                  Text(
+                    text = "${if (s.isAirmet) "AIRMET" else "SIGMET"} · ${s.hazard.localizedLabel(appLanguage)}",
+                    color = accent,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                  )
+                  s.distanceKm?.let { d ->
+                    Text(
+                      text = "~$d ${tr("км", "km", "km")}",
+                      color = palette.textSecondary,
+                      fontSize = 11.sp,
+                      fontFamily = FontFamily.Monospace,
+                    )
+                  }
+                }
+                Text(
+                  text = "FIR: ${s.firName.ifBlank { s.icaoId }} · ${tr("Высоты", "Altitudes", "Beýiklik")}: ${s.altitudeRangeLabel(pressureUnit, appLanguage)}",
+                  color = palette.textSecondary,
+                  fontSize = 11.sp,
+                )
+                Text(
+                  text = "${tr("Действует (UTC)", "Valid (UTC)", "Güýçde (UTC)")}: ${s.validFromUtc} – ${s.validToUtc}",
+                  color = palette.textSecondary,
+                  fontSize = 11.sp,
+                  fontFamily = FontFamily.Monospace,
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                  text = s.rawText,
+                  color = palette.textPrimary,
+                  fontSize = 11.5.sp,
+                  fontFamily = FontFamily.Monospace,
+                )
+              }
+            }
           }
-        }
       }
     },
     confirmButton = {
@@ -681,7 +684,7 @@ fun SigmetAlertsDialog(
           .heightIn(min = 48.dp)
           .testTag("sigmet_close_button"),
       ) {
-        Text(tr("Закрыть", "Close"), color = palette.metarAmber, fontWeight = FontWeight.Bold)
+        Text(tr("Закрыть", "Close", "Ýapmak"), color = palette.metarAmber, fontWeight = FontWeight.Bold)
       }
     },
   )

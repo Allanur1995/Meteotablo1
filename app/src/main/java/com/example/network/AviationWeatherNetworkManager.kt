@@ -284,8 +284,9 @@ class AviationWeatherNetworkManager(
     useNoaaTgftp: Boolean,
     useVatsimMetar: Boolean,
     logs: MutableList<String>,
+    overrideConfig: com.example.data.ServerConfig = NetworkProxyHelper.activeConfig,
   ): PublicWeatherResponse? {
-    val cfg = NetworkProxyHelper.activeConfig
+    val cfg = overrideConfig
     var rawMetar: String? = null
     var rawTaf: String? = null
     var sourceSite = "интернет"
@@ -536,6 +537,24 @@ class AviationWeatherNetworkManager(
           logs = logs,
         )
       }
+    }
+    logs.add("Проверка системного канала HttpURLConnection / SSPI…")
+    val urlConnRes = fetchUsingUrlConnectionFallback(
+      cleanIcao = cleanIcao,
+      useAviationWeatherGov = probeConfig.useAviationWeatherGov,
+      useNoaaTgftp = probeConfig.useNoaaTgftp,
+      useVatsimMetar = probeConfig.useVatsimMetar,
+      logs = logs,
+      overrideConfig = probeConfig,
+    )
+    if (urlConnRes != null) {
+      return InternetTestReport(
+        reachable = true,
+        metarFound = true,
+        summary = "Интернет OK (HttpURLConnection / Windows SSPI): ${urlConnRes.rawMetar}",
+        routeUsed = "HttpURLConnection",
+        logs = logs,
+      )
     }
     return InternetTestReport(
       reachable = false,

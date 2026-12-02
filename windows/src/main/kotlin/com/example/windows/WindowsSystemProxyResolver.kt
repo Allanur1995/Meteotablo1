@@ -128,14 +128,18 @@ object WindowsSystemProxyResolver {
   }
 
   private fun probeWindowsSettings(now: Long): WindowsProxySnapshot {
-    val regOutput = runQuietCommand(
-      listOf(
-        "reg",
-        "query",
-        "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings",
-      ),
+    val registryKeys = listOf(
+      "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings",
+      "HKCU\\Software\\Policies\\Microsoft\\Windows\\CurrentVersion\\Internet Settings",
+      "HKLM\\Software\\Policies\\Microsoft\\Windows\\CurrentVersion\\Internet Settings",
+      "HKLM\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings",
     )
-    if (!regOutput.isNullOrBlank()) {
+    var firstPacCandidate: WindowsProxySnapshot? = null
+    var autoDetectEnabled = false
+
+    for (regKey in registryKeys) {
+      val regOutput = runQuietCommand(listOf("reg", "query", regKey)) ?: continue
+      if (regOutput.isBlank()) continue
       val parsed = parseRegistryOutput(regOutput, now)
       if (parsed.proxyEnabled &&
         (!parsed.httpProxyHost.isNullOrBlank() ||
@@ -152,6 +156,10 @@ object WindowsSystemProxyResolver {
             pacProxies = pacProxies,
           )
         }
+        if (firstPacCandidate == null) firstPacCandidate = parsed
+      }
+      if (regOutput.contains(Regex("""\bAutoDetect\s+REG_DWORD\s+(0x1|1)\b""", RegexOption.IGNORE_CASE))) {
+        autoDetectEnabled = true
       }
     }
 
@@ -159,6 +167,23 @@ object WindowsSystemProxyResolver {
     if (!winHttpOutput.isNullOrBlank()) {
       val winHttpSnap = parseWinHttpOutput(winHttpOutput, now)
       if (winHttpSnap != null) return winHttpSnap
+    }
+
+    if (autoDetectEnabled) {
+      val wpadProxies = fetchAndParsePacProxies("http://wpad/wpad.dat")
+      if (wpadProxies.isNotEmpty()) {
+        return WindowsProxySnapshot(
+          detectedAtMillis = now,
+          sourceDescription = "Windows WPAD AutoDetect",
+          proxyEnabled = true,
+          pacUrl = "http://wpad/wpad.dat",
+          pacProxies = wpadProxies,
+        )
+      }
+    }
+
+    if (firstPacCandidate != null) {
+      return firstPacCandidate
     }
 
     return WindowsProxySnapshot(
@@ -199,11 +224,11 @@ object WindowsSystemProxyResolver {
     val rawServer = proxyServer?.trim().orEmpty()
     if (rawServer.isNotEmpty()) {
       if (rawServer.contains("=")) {
-        rawServer.split(';').map { it.trim() }.filter { it.isNotEmpty() }.forEach { entry ->
+        rawServer.split(';', ' ', '\t').map { it.trim() }.filter { it.isNotEmpty() }.forEach { entry ->
           val eqIdx = entry.indexOf('=')
           if (eqIdx > 0) {
             val proto = entry.substring(0, eqIdx).trim().lowercase(Locale.US)
-            val hp = parseHostPort(entry.substring(eqIdx + 1), defaultPort = if (proto == "socks") 1080 else 8080)
+            val hp = parseHostPort(entry.substring(eqIdx + 1), defaultPort = if (proto == "socks" || proto == "socks5") 1080 else 8080)
             if (hp != null) {
               when (proto) {
                 "http" -> { httpHost = hp.first; httpPort = hp.second }
@@ -214,7 +239,7 @@ object WindowsSystemProxyResolver {
           }
         }
       } else {
-        val hp = parseHostPort(rawServer, defaultPort = 8080)
+        val hp = parseHostPort(rawServer.substringBefore(';'), defaultPort = 8080)
         if (hp != null) {
           httpHost = hp.first
           httpPort = hp.second
@@ -257,7 +282,9 @@ object WindowsSystemProxyResolver {
       }
     }
     val rawServer = serverLine?.takeIf { it.isNotBlank() } ?: return null
-    val hp = parseHostPort(rawServer.substringBefore(';'), defaultPort = 8080) ?: return null
+    val token = rawServer.substringBefore(';').trim()
+    val cleanedServer = if (token.contains('=')) token.substringAfter('=').trim() else token
+    val hp = parseHostPort(cleanedServer, defaultPort = 8080) ?: return null
     return WindowsProxySnapshot(
       detectedAtMillis = now,
       sourceDescription = "Windows WinHTTP",
@@ -287,7 +314,14 @@ object WindowsSystemProxyResolver {
 
   private fun fetchAndParsePacProxies(pacUrl: String): List<Proxy> {
     return runCatching {
-      val conn = URL(pacUrl).openConnection(Proxy.NO_PROXY)
+      val cleanUrl = pacUrl.trim()
+      if (cleanUrl.startsWith("file:", ignoreCase = true)) {
+        val file = java.io.File(URI(cleanUrl))
+        if (file.isFile) {
+          return@runCatching parsePacScriptProxies(file.readText(Charsets.UTF_8))
+        }
+      }
+      val conn = URI(cleanUrl).toURL().openConnection(Proxy.NO_PROXY)
       conn.connectTimeout = 3000
       conn.readTimeout = 3000
       conn.getInputStream().bufferedReader(Charsets.UTF_8).use { reader ->
@@ -327,6 +361,21 @@ object WindowsSystemProxyResolver {
     }
   }
 
+  internal fun decodeConsoleOutput(bytes: ByteArray): String {
+    if (bytes.isEmpty()) return ""
+    val utf8 = runCatching {
+      Charsets.UTF_8.newDecoder()
+        .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+        .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
+        .decode(java.nio.ByteBuffer.wrap(bytes))
+        .toString()
+    }.getOrNull()
+    if (utf8 != null) return utf8
+    return runCatching { String(bytes, java.nio.charset.Charset.forName("IBM866")) }
+      .recoverCatching { String(bytes, java.nio.charset.Charset.forName("windows-1251")) }
+      .getOrElse { String(bytes, Charsets.UTF_8) }
+  }
+
   private fun runQuietCommand(cmd: List<String>): String? {
     return runCatching {
       val proc = ProcessBuilder(cmd)
@@ -337,7 +386,8 @@ object WindowsSystemProxyResolver {
         proc.destroyForcibly()
         return@runCatching null
       }
-      BufferedReader(InputStreamReader(proc.inputStream)).use { it.readText() }
+      val bytes = proc.inputStream.use { it.readBytes() }
+      decodeConsoleOutput(bytes)
     }.getOrNull()
   }
 

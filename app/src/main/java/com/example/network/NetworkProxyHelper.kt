@@ -171,6 +171,34 @@ object NetworkProxyHelper {
     timeoutMs: Int = 12_000,
     logs: MutableList<String>? = null,
   ): Pair<Int, String>? {
+    val res = executeBinaryUrlConnection(
+      urlString = urlString,
+      config = config,
+      method = method,
+      formParams = formParams,
+      headers = headers,
+      bypassCustomServer = bypassCustomServer,
+      bypassLocalIp = bypassLocalIp,
+      timeoutMs = timeoutMs,
+      logs = logs,
+    ) ?: return null
+    val code = res.first
+    val bytes = res.second
+    val contentType = res.third
+    return code to decodeSmartCharset(bytes, contentType)
+  }
+
+  fun executeBinaryUrlConnection(
+    urlString: String,
+    config: ServerConfig = activeConfig,
+    method: String = "GET",
+    formParams: Map<String, String>? = null,
+    headers: Map<String, String> = emptyMap(),
+    bypassCustomServer: Boolean = config.proxyBypassCustomServer,
+    bypassLocalIp: Boolean = config.proxyBypassLocalIp,
+    timeoutMs: Int = 12_000,
+    logs: MutableList<String>? = null,
+  ): Triple<Int, ByteArray, String?>? {
     val uri = runCatching { URI(urlString) }.getOrNull() ?: return null
     val url = runCatching { uri.toURL() }.getOrNull() ?: return null
     val effectiveCfg = config.copy(
@@ -201,42 +229,46 @@ object NetworkProxyHelper {
     }
 
     for (proxy in candidates) {
-      try {
-        val conn = (url.openConnection(proxy) as? java.net.HttpURLConnection) ?: continue
-        if (conn is javax.net.ssl.HttpsURLConnection && sslPair != null) {
-          conn.sslSocketFactory = sslPair.first
-        }
-        conn.requestMethod = method
-        conn.instanceFollowRedirects = true
-        conn.connectTimeout = timeoutMs
-        conn.readTimeout = timeoutMs
-        conn.useCaches = false
-        conn.setRequestProperty("User-Agent", "Mozilla/5.0 (compatible; Meteotablo/1.0)")
-        headers.forEach { (k, v) -> conn.setRequestProperty(k, v) }
-        if (creds != null && proxy != Proxy.NO_PROXY) {
-          conn.setRequestProperty("Proxy-Authorization", Credentials.basic(creds.first, creds.second))
-        }
-        if (method.equals("POST", ignoreCase = true) && formParams != null) {
-          conn.doOutput = true
-          conn.setRequestProperty("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8")
-          val encoded = formParams.entries.joinToString("&") { (k, v) ->
-            "${java.net.URLEncoder.encode(k, "UTF-8")}=${java.net.URLEncoder.encode(v, "UTF-8")}"
+      val authAttempts = if (creds != null && proxy != Proxy.NO_PROXY) listOf(true, false) else listOf(false)
+      for (sendBasicHeader in authAttempts) {
+        try {
+          val conn = (url.openConnection(proxy) as? java.net.HttpURLConnection) ?: break
+          if (conn is javax.net.ssl.HttpsURLConnection && sslPair != null) {
+            conn.sslSocketFactory = sslPair.first
           }
-          conn.outputStream.use { out -> out.write(encoded.toByteArray(Charsets.UTF_8)) }
+          conn.requestMethod = method
+          conn.instanceFollowRedirects = true
+          conn.connectTimeout = timeoutMs
+          conn.readTimeout = timeoutMs
+          conn.useCaches = false
+          conn.setRequestProperty("User-Agent", "Mozilla/5.0 (compatible; Meteotablo/1.0)")
+          headers.forEach { (k, v) -> conn.setRequestProperty(k, v) }
+          if (sendBasicHeader && creds != null) {
+            conn.setRequestProperty("Proxy-Authorization", Credentials.basic(creds.first, creds.second))
+          }
+          if (method.equals("POST", ignoreCase = true) && formParams != null) {
+            conn.doOutput = true
+            conn.setRequestProperty("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8")
+            val encoded = formParams.entries.joinToString("&") { (k, v) ->
+              "${java.net.URLEncoder.encode(k, "UTF-8")}=${java.net.URLEncoder.encode(v, "UTF-8")}"
+            }
+            conn.outputStream.use { out -> out.write(encoded.toByteArray(Charsets.UTF_8)) }
+          }
+          val code = conn.responseCode
+          val contentType = conn.contentType
+          val stream = if (code in 200..399) conn.inputStream else conn.errorStream
+          val bytes = stream?.use { it.readBytes() } ?: ByteArray(0)
+          conn.disconnect()
+          if (code == 407) {
+            logs?.add("UrlConn proxy $proxy HTTP 407 (basic=$sendBasicHeader)")
+            continue
+          }
+          logs?.add("UrlConn [$proxy] HTTP $code (${bytes.size}B)")
+          return Triple(code, bytes, contentType)
+        } catch (e: Throwable) {
+          logs?.add("UrlConn [$proxy] ошибка: ${e.message ?: e::class.simpleName}")
+          break
         }
-        val code = conn.responseCode
-        val stream = if (code in 200..399) conn.inputStream else conn.errorStream
-        val bytes = stream?.use { it.readBytes() } ?: ByteArray(0)
-        val bodyText = decodeSmartCharset(bytes, conn.contentType)
-        conn.disconnect()
-        if (code == 407) {
-          logs?.add("UrlConn proxy $proxy HTTP 407")
-          continue
-        }
-        logs?.add("UrlConn [$proxy] HTTP $code (${bytes.size}B)")
-        return code to bodyText
-      } catch (e: Throwable) {
-        logs?.add("UrlConn [$proxy] ошибка: ${e.message ?: e::class.simpleName}")
       }
     }
     return null
@@ -344,12 +376,12 @@ object NetworkProxyHelper {
         if (targetUri != null && config.proxyBypassLocalIp && isLocalOrInternalHost(host)) {
           Proxy.NO_PROXY
         } else if (targetUri != null || !config.proxyBypassLocalIp) {
-          val cleanProxyHost = sanitizeProxyHost(config.proxyHost)
+          val (cleanProxyHost, resolvedPort) = extractHostAndPort(config.proxyHost, config.proxyPort)
           if (cleanProxyHost.isBlank()) {
             null
           } else {
             val type = if (config.proxyMode == ProxyMode.SOCKS) Proxy.Type.SOCKS else Proxy.Type.HTTP
-            Proxy(type, InetSocketAddress.createUnresolved(cleanProxyHost, config.proxyPort.coerceIn(1, 65535)))
+            Proxy(type, InetSocketAddress.createUnresolved(cleanProxyHost, resolvedPort))
           }
         } else {
           null
@@ -465,13 +497,12 @@ object NetworkProxyHelper {
   }
 
   private fun buildManualProxyList(type: Proxy.Type, rawHost: String, rawPort: Int): List<Proxy> {
-    val cleanHost = sanitizeProxyHost(rawHost)
+    val (cleanHost, resolvedPort) = extractHostAndPort(rawHost, rawPort)
     if (cleanHost.isBlank()) return listOf(Proxy.NO_PROXY)
-    val port = rawPort.coerceIn(1, 65535)
-    return listOf(Proxy(type, InetSocketAddress.createUnresolved(cleanHost, port)))
+    return listOf(Proxy(type, InetSocketAddress.createUnresolved(cleanHost, resolvedPort)))
   }
 
-  private fun sanitizeProxyHost(raw: String): String {
+  private fun extractHostAndPort(raw: String, fallbackPort: Int): Pair<String, Int> {
     var host = raw.trim()
     val schemeIdx = host.indexOf("://")
     if (schemeIdx >= 0) {
@@ -481,13 +512,22 @@ object NetworkProxyHelper {
     if (host.contains('@')) {
       host = host.substringAfterLast('@')
     }
+    var extractedPort: Int? = null
     if (host.startsWith("[") && host.contains("]")) {
-      host = host.substring(1, host.indexOf(']'))
+      val endIdx = host.indexOf(']')
+      val after = host.substring(endIdx + 1).trim()
+      if (after.startsWith(":")) {
+        extractedPort = after.substring(1).toIntOrNull()?.takeIf { it in 1..65535 }
+      }
+      host = host.substring(1, endIdx)
     } else if (host.count { it == ':' } == 1) {
+      extractedPort = host.substringAfter(':').trim().toIntOrNull()?.takeIf { it in 1..65535 }
       host = host.substringBefore(':')
     }
-    return host.trim()
+    return host.trim() to (extractedPort ?: fallbackPort).coerceIn(1, 65535)
   }
+
+  private fun sanitizeProxyHost(raw: String): String = extractHostAndPort(raw, 8080).first
 
   private fun resolveSystemProxies(
     uri: URI?,

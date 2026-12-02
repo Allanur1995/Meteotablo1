@@ -271,20 +271,28 @@ class WeatherRadarRepository(
   suspend fun fetchLatestTimeline(
     preferredSource: RadarSourceMode = RadarSourceMode.AUTO,
     owmApiKey: String = "",
+    language: com.example.model.AppLanguage = com.example.model.AppLanguage.RU,
   ): Result<RadarTimelineSnapshot> = withContext(Dispatchers.IO) {
     runCatching {
       when (preferredSource) {
-        RadarSourceMode.NASA_GIBS -> buildNasaGibsSnapshot()
+        RadarSourceMode.NASA_GIBS -> buildNasaGibsSnapshot(language = language)
         RadarSourceMode.OPENWEATHER -> {
           val cleanKey = owmApiKey.trim()
           if (cleanKey.isBlank()) {
-            error("Укажите API-ключ OpenWeatherMap в окне «API» или выберите бесплатный источник (Авто / LibreWXR / NASA GIBS)")
+            error(
+              com.example.domain.LocalizationManager.pick(
+                language,
+                "Укажите API-ключ OpenWeatherMap в окне «API» или выберите бесплатный источник (Авто / LibreWXR / NASA GIBS)",
+                "Enter an OpenWeatherMap API key in «API» settings or pick a free source (Auto / LibreWXR / NASA GIBS)",
+                "«API» penjiresinde OpenWeatherMap açaryny giriziň ýa-da mugt çeşme saýlaň (Awto / LibreWXR / NASA GIBS)",
+              ),
+            )
           }
-          buildOpenWeatherSnapshot(cleanKey)
+          buildOpenWeatherSnapshot(cleanKey, language = language)
         }
-        RadarSourceMode.LIBREWXR -> fetchLibreWxrSnapshot()
-        RadarSourceMode.RAINVIEWER -> fetchRainViewerSnapshot()
-        RadarSourceMode.AUTO -> fetchWithAutomaticFallback()
+        RadarSourceMode.LIBREWXR -> fetchLibreWxrSnapshot(language)
+        RadarSourceMode.RAINVIEWER -> fetchRainViewerSnapshot(language)
+        RadarSourceMode.AUTO -> fetchWithAutomaticFallback(language)
       }
     }
   }
@@ -342,60 +350,114 @@ class WeatherRadarRepository(
     }
   }
 
-  private fun fetchWithAutomaticFallback(): RadarTimelineSnapshot {
-    val rvAttempt = runCatching { fetchRainViewerSnapshot() }
+  private fun fetchWithAutomaticFallback(
+    language: com.example.model.AppLanguage = com.example.model.AppLanguage.RU,
+  ): RadarTimelineSnapshot {
+    val rvAttempt = runCatching { fetchRainViewerSnapshot(language) }
     val rvSnap = rvAttempt.getOrNull()
     if (rvSnap != null && rvSnap.frames.isNotEmpty()) {
       return rvSnap
     }
 
-    val lwAttempt = runCatching { fetchLibreWxrSnapshot() }
+    val lwAttempt = runCatching { fetchLibreWxrSnapshot(language) }
     val lwSnap = lwAttempt.getOrNull()
     if (lwSnap != null && lwSnap.frames.isNotEmpty()) {
       val reason = rvAttempt.exceptionOrNull()?.message?.take(60)
       return lwSnap.copy(
         fallbackNotice = if (reason != null) {
-          "RainViewer недоступен ($reason) → LibreWXR + Open-Meteo (без ключа)"
+          com.example.domain.LocalizationManager.pick(
+            language,
+            "RainViewer недоступен ($reason) → LibreWXR + Open-Meteo (без ключа)",
+            "RainViewer unavailable ($reason) → LibreWXR + Open-Meteo (no key)",
+            "RainViewer elýeter däl ($reason) → LibreWXR + Open-Meteo (açarsyz)",
+          )
         } else {
-          "LibreWXR + Open-Meteo: радар, облака, ветер, грозы (без ключа)"
+          com.example.domain.LocalizationManager.pick(
+            language,
+            "LibreWXR + Open-Meteo: радар, облака, ветер, грозы (без ключа)",
+            "LibreWXR + Open-Meteo: radar, clouds, wind, storms (no key)",
+            "LibreWXR + Open-Meteo: radar, bulut, şemal, ýyldyrym (açarsyz)",
+          )
         },
       )
     }
 
     val reason = lwAttempt.exceptionOrNull()?.message ?: rvAttempt.exceptionOrNull()?.message
     return buildNasaGibsSnapshot(
+      language = language,
       fallbackNotice = if (!reason.isNullOrBlank()) {
-        "Живой радар ($reason) → NASA GIBS + Open-Meteo явления (без ключа)"
+        com.example.domain.LocalizationManager.pick(
+          language,
+          "Живой радар ($reason) → NASA GIBS + Open-Meteo явления (без ключа)",
+          "Live radar ($reason) → NASA GIBS + Open-Meteo phenomena (no key)",
+          "Janly radar ($reason) → NASA GIBS + Open-Meteo hadysalary (açarsyz)",
+        )
       } else {
-        "NASA GIBS + Open-Meteo (осадки, облака, ветер, грозы, давление)"
+        com.example.domain.LocalizationManager.pick(
+          language,
+          "NASA GIBS + Open-Meteo (осадки, облака, ветер, грозы, давление)",
+          "NASA GIBS + Open-Meteo (precip, clouds, wind, storms, pressure)",
+          "NASA GIBS + Open-Meteo (ygal, bulut, şemal, ýyldyrym, basyş)",
+        )
       },
     )
   }
 
-  private fun fetchRainViewerSnapshot(): RadarTimelineSnapshot {
+  private fun fetchRainViewerSnapshot(
+    language: com.example.model.AppLanguage = com.example.model.AppLanguage.RU,
+  ): RadarTimelineSnapshot {
     val body = executeJsonGet(RAINVIEWER_MAPS_URL, "RainViewer")
     val snap = runCatching {
-      parseRainViewerJson(body, sourceMode = RadarSourceMode.RAINVIEWER)
+      parseRainViewerJson(body, sourceMode = RadarSourceMode.RAINVIEWER, language = language)
     }.getOrNull()
     if (snap == null || snap.frames.isEmpty()) {
       if (body.contains("api key", ignoreCase = true) || body.contains("required", ignoreCase = true)) {
-        error("RainViewer запросил API-ключ")
+        error(
+          com.example.domain.LocalizationManager.pick(
+            language,
+            "RainViewer запросил API-ключ",
+            "RainViewer requested an API key",
+            "RainViewer API açaryny talap etdi",
+          ),
+        )
       }
-      error("RainViewer не вернул активных кадров")
+      error(
+        com.example.domain.LocalizationManager.pick(
+          language,
+          "RainViewer не вернул активных кадров",
+          "RainViewer returned no active frames",
+          "RainViewer işjeň kadr gaýtarmady",
+        ),
+      )
     }
     return snap
   }
 
-  private fun fetchLibreWxrSnapshot(): RadarTimelineSnapshot {
+  private fun fetchLibreWxrSnapshot(
+    language: com.example.model.AppLanguage = com.example.model.AppLanguage.RU,
+  ): RadarTimelineSnapshot {
     val body = executeJsonGet(LIBREWXR_MAPS_URL, "LibreWXR")
     val snap = parseRainViewerJson(
       jsonBody = body,
       sourceMode = RadarSourceMode.LIBREWXR,
       defaultHost = LIBREWXR_HOST,
-      sourceLabel = "LibreWXR Global Radar (без ключа)",
+      sourceLabel = com.example.domain.LocalizationManager.pick(
+        language,
+        "LibreWXR Global Radar (без ключа)",
+        "LibreWXR Global Radar (no key)",
+        "LibreWXR Global Radar (açarsyz)",
+      ),
+      language = language,
     )
     if (snap.frames.isEmpty()) {
-      error("LibreWXR не вернул кадров")
+      error(
+        com.example.domain.LocalizationManager.pick(
+          language,
+          "LibreWXR не вернул кадров",
+          "LibreWXR returned no frames",
+          "LibreWXR kadr gaýtarmady",
+        ),
+      )
     }
     return snap
   }
@@ -409,11 +471,21 @@ class WeatherRadarRepository(
     val primaryAttempt = runCatching { executeWithClient(activeClient(), req, label) }
     primaryAttempt.getOrNull()?.let { return it }
     val err = primaryAttempt.exceptionOrNull()!!
-    if (customClient == null &&
-      com.example.network.NetworkProxyHelper.activeConfig.proxyMode != ProxyMode.DIRECT &&
-      com.example.network.NetworkProxyHelper.isProxyOrConnectFailure(err)
-    ) {
-      runCatching { executeWithClient(directFallbackClient, req, label) }.getOrNull()?.let { return it }
+    if (customClient == null) {
+      if (com.example.network.NetworkProxyHelper.activeConfig.proxyMode != ProxyMode.DIRECT &&
+        com.example.network.NetworkProxyHelper.isProxyOrConnectFailure(err)
+      ) {
+        runCatching { executeWithClient(directFallbackClient, req, label) }.getOrNull()?.let { return it }
+      }
+      val urlRes = com.example.network.NetworkProxyHelper.executeHttpUrlConnection(
+        urlString = url,
+        bypassCustomServer = false,
+        bypassLocalIp = false,
+        timeoutMs = 12_000,
+      )
+      if (urlRes != null && urlRes.first in 200..299 && urlRes.second.isNotBlank()) {
+        return urlRes.second
+      }
     }
     throw err
   }
@@ -446,6 +518,7 @@ class WeatherRadarRepository(
     fun buildNasaGibsSnapshot(
       nowMillis: Long = System.currentTimeMillis(),
       fallbackNotice: String? = null,
+      language: com.example.model.AppLanguage = com.example.model.AppLanguage.RU,
     ): RadarTimelineSnapshot {
       val utcFmt = SimpleDateFormat("HH:mm'Z'", Locale.US).apply {
         timeZone = TimeZone.getTimeZone("UTC")
@@ -465,7 +538,12 @@ class WeatherRadarRepository(
           ),
         ),
         generatedAtMillis = nowMillis,
-        sourceLabel = "NASA GIBS · IMERG Precipitation (без ключа)",
+        sourceLabel = com.example.domain.LocalizationManager.pick(
+          language,
+          "NASA GIBS · IMERG Precipitation (без ключа)",
+          "NASA GIBS · IMERG Precipitation (no key)",
+          "NASA GIBS · IMERG Ygal (açarsyz)",
+        ),
         activeSourceMode = RadarSourceMode.NASA_GIBS,
         fallbackNotice = fallbackNotice,
       )
@@ -474,6 +552,7 @@ class WeatherRadarRepository(
     fun buildOpenWeatherSnapshot(
       owmApiKey: String,
       nowMillis: Long = System.currentTimeMillis(),
+      language: com.example.model.AppLanguage = com.example.model.AppLanguage.RU,
     ): RadarTimelineSnapshot {
       val utcFmt = SimpleDateFormat("HH:mm'Z'", Locale.US).apply {
         timeZone = TimeZone.getTimeZone("UTC")
@@ -505,7 +584,12 @@ class WeatherRadarRepository(
           ),
         ),
         generatedAtMillis = nowMillis,
-        sourceLabel = "OpenWeatherMap Multi-Layer (API-ключ)",
+        sourceLabel = com.example.domain.LocalizationManager.pick(
+          language,
+          "OpenWeatherMap Multi-Layer (API-ключ)",
+          "OpenWeatherMap Multi-Layer (API Key)",
+          "OpenWeatherMap Multi-Layer (API açar)",
+        ),
         activeSourceMode = RadarSourceMode.OPENWEATHER,
       )
     }
@@ -515,10 +599,21 @@ class WeatherRadarRepository(
       nowMillis: Long = System.currentTimeMillis(),
       sourceMode: RadarSourceMode = RadarSourceMode.RAINVIEWER,
       defaultHost: String = "https://tilecache.rainviewer.com",
+      language: com.example.model.AppLanguage = com.example.model.AppLanguage.RU,
       sourceLabel: String = if (sourceMode == RadarSourceMode.LIBREWXR) {
-        "LibreWXR Global Radar (без ключа)"
+        com.example.domain.LocalizationManager.pick(
+          language,
+          "LibreWXR Global Radar (без ключа)",
+          "LibreWXR Global Radar (no key)",
+          "LibreWXR Global Radar (açarsyz)",
+        )
       } else {
-        "RainViewer Weather Radar (до Z7, без ключа)"
+        com.example.domain.LocalizationManager.pick(
+          language,
+          "RainViewer Weather Radar (до Z7, без ключа)",
+          "RainViewer Weather Radar (to Z7, no key)",
+          "RainViewer Howa Radary (Z7 çenli, açarsyz)",
+        )
       },
     ): RadarTimelineSnapshot {
       val root = JSONObject(jsonBody)
@@ -561,6 +656,7 @@ class WeatherRadarRepository(
 
       // RainViewer free tier discontinued nowcast on Jan 2026; keep nowcast for LibreWXR
       if (nowcastArr != null && sourceMode != RadarSourceMode.RAINVIEWER) {
+        val fcstSuffix = com.example.domain.LocalizationManager.pick(language, "прогн.", "fcst", "çak.")
         for (i in 0 until minOf(nowcastArr.length(), 4)) {
           val obj = nowcastArr.optJSONObject(i) ?: continue
           val ts = obj.optLong("time", 0L)
@@ -570,7 +666,7 @@ class WeatherRadarRepository(
               RadarFrame(
                 timestampEpochSec = ts,
                 path = path,
-                timeUtcLabel = "${utcFmt.format(Date(ts * 1000L))} (прогн.)",
+                timeUtcLabel = "${utcFmt.format(Date(ts * 1000L))} ($fcstSuffix)",
                 isNowcast = true,
                 maxTileZoom = maxZoom,
                 sourceMode = sourceMode,

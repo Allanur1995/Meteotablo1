@@ -64,14 +64,27 @@ object DesktopMapTileCache {
       }
     }.getOrNull()
     if (primary != null) return primary
-    if (com.example.network.NetworkProxyHelper.activeConfig.proxyMode == com.example.data.ProxyMode.DIRECT) {
-      return null
+    val direct = if (com.example.network.NetworkProxyHelper.activeConfig.proxyMode != com.example.data.ProxyMode.DIRECT) {
+      runCatching {
+        directClient.newCall(req).execute().use { resp ->
+          if (!resp.isSuccessful) null else resp.body?.bytes()?.takeIf { it.size >= minBytes }
+        }
+      }.getOrNull()
+    } else {
+      null
     }
-    return runCatching {
-      directClient.newCall(req).execute().use { resp ->
-        if (!resp.isSuccessful) null else resp.body?.bytes()?.takeIf { it.size >= minBytes }
-      }
-    }.getOrNull()
+    if (direct != null) return direct
+    val urlRes = com.example.network.NetworkProxyHelper.executeBinaryUrlConnection(
+      urlString = req.url.toString(),
+      bypassCustomServer = false,
+      bypassLocalIp = false,
+      timeoutMs = 10_000,
+    )
+    return if (urlRes != null && urlRes.first in 200..299 && urlRes.second.size >= minBytes) {
+      urlRes.second
+    } else {
+      null
+    }
   }
 
   private val memoryCache: MutableMap<String, BufferedImage> = Collections.synchronizedMap(

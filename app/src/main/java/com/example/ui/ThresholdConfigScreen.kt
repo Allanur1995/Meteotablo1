@@ -66,6 +66,7 @@ import com.example.model.AirportStation
 import com.example.model.DecodedWeather
 import com.example.model.WeatherAlertConfig
 import com.example.model.WindSpeedUnit
+import com.example.ui.theme.LocalAppLanguage
 import com.example.ui.theme.LocalMeteoPalette
 import com.example.ui.theme.tr
 import kotlin.math.roundToInt

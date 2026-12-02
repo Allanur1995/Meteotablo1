@@ -183,6 +183,7 @@ fun WeatherRadarScreen(
         radarRepo.fetchLatestTimeline(
           preferredSource = targetSource,
           owmApiKey = targetKey,
+          language = appLanguage,
         )
       }
       val gridDeferred = async {
@@ -302,6 +303,7 @@ fun WeatherRadarScreen(
           val activeLabel = timeline?.sourceLabel ?: tr(
             "Без ключа: RainViewer / LibreWXR / NASA GIBS + Open-Meteo",
             "No key: RainViewer / LibreWXR / NASA GIBS + Open-Meteo",
+            "Açarsyz: RainViewer / LibreWXR / NASA GIBS + Open-Meteo",
           )
           Text(
             text = activeFrame?.let {
@@ -436,7 +438,7 @@ fun WeatherRadarScreen(
           modifier = Modifier.weight(1f),
         )
         Text(
-          text = tr("Источник", "Source"),
+          text = tr("Источник", "Source", "Çeşme"),
           color = palette.metarAmber,
           fontSize = 12.sp,
           fontWeight = FontWeight.Bold,
@@ -445,7 +447,7 @@ fun WeatherRadarScreen(
             .padding(horizontal = 8.dp, vertical = 4.dp),
         )
         Text(
-          text = tr("Повтор", "Retry"),
+          text = tr("Повтор", "Retry", "Gaýtadan"),
           color = palette.metarAmber,
           fontSize = 12.sp,
           fontWeight = FontWeight.Bold,
@@ -849,6 +851,7 @@ fun WeatherRadarScreen(
           text = tr(
             "🌧 Осадки · ☁ ИК облака · ↗ Ветер · ⚡ Грозы/CAPE · ⚠ SIGMET",
             "🌧 Precip · ☁ IR Clouds · ↗ Wind · ⚡ Storms/CAPE · ⚠ SIGMET",
+            "🌧 Ygal · ☁ IK bulut · ↗ Şemal · ⚡ Ýyldyrym/CAPE · ⚠ SIGMET",
           ),
           color = palette.textSecondary,
           fontSize = 10.sp,
@@ -934,7 +937,7 @@ fun WeatherRadarScreen(
       textContentColor = palette.textPrimary,
       title = {
         Text(
-          text = tr("Источник метеорадара и API", "Weather Radar Source & API"),
+          text = tr("Источник метеорадара и API", "Weather Radar Source & API", "Howa radarynyň çeşmesi we API"),
           fontSize = 16.sp,
           fontWeight = FontWeight.Bold,
         )
@@ -950,6 +953,7 @@ fun WeatherRadarScreen(
             text = tr(
               "Режимы «Авто», «RainViewer (до Z7)», «LibreWXR» и «NASA GIBS» + явления Open-Meteo (ветер, грозы, облачность, давление) работают бесплатно БЕЗ API-ключа.",
               "Auto, RainViewer (to Z7), LibreWXR & NASA GIBS + Open-Meteo phenomena (wind, storms, clouds, pressure) work for free with NO API key.",
+              "Awto, RainViewer (Z7 çenli), LibreWXR we NASA GIBS + Open-Meteo hadysalary (şemal, ýyldyrym, bulut, basyş) API açarsyz mugt işleýär.",
             ),
             color = palette.textSecondary,
             fontSize = 11.5.sp,
@@ -980,6 +984,7 @@ fun WeatherRadarScreen(
               text = tr(
                 "Бесплатный ключ OpenWeatherMap можно получить после регистрации на openweathermap.org/api (раздел «My API keys»).",
                 "A free OpenWeatherMap API key can be created at openweathermap.org/api («My API keys»).",
+                "Mugt OpenWeatherMap açaryny openweathermap.org/api sahypasynda («My API keys» bölümi) alyp bilersiňiz.",
               ),
               color = palette.textSecondary,
               fontSize = 11.sp,
@@ -987,7 +992,7 @@ fun WeatherRadarScreen(
             OutlinedTextField(
               value = draftKey,
               onValueChange = { draftKey = it.trim() },
-              label = { Text(tr("OpenWeatherMap API Key (необязательно)", "OpenWeatherMap API Key (optional)"), fontSize = 11.sp) },
+              label = { Text(tr("OpenWeatherMap API Key (необязательно)", "OpenWeatherMap API Key (optional)", "OpenWeatherMap API açary (hökmany däl)"), fontSize = 11.sp) },
               singleLine = true,
               modifier = Modifier.fillMaxWidth(),
             )
@@ -1007,12 +1012,12 @@ fun WeatherRadarScreen(
             loadTimeline(sourceMode, owmApiKey)
           },
         ) {
-          Text(tr("Применить", "Apply"))
+          Text(tr("Применить", "Apply", "Ulan"))
         }
       },
       dismissButton = {
         TextButton(onClick = { showApiSettingsDialog = false }) {
-          Text(tr("Закрыть", "Close"))
+          Text(tr("Закрыть", "Close", "Ýapmak"))
         }
       },
     )

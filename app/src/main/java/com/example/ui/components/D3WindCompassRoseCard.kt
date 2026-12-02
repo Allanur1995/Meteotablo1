@@ -52,9 +52,9 @@ import com.example.domain.UnitConverter
 import com.example.model.AirportStation
 import com.example.model.AppLanguage
 import com.example.model.CockpitThemeMode
-import com.example.model.DecodedWind
 import com.example.model.RunwayCalculation
 import com.example.model.WeatherAlertConfig
+import com.example.model.WindData
 import com.example.model.WindSpeedUnit
 import com.example.ui.theme.LocalAppLanguage
 import com.example.ui.theme.LocalMeteoPalette
@@ -79,7 +79,7 @@ fun D3WindCompassRoseCard(
   station: AirportStation,
   primaryCalc: RunwayCalculation,
   reciprocalCalc: RunwayCalculation,
-  wind: DecodedWind,
+  wind: WindData,
   windUnit: WindSpeedUnit,
   alertConfig: WeatherAlertConfig,
   themeMode: CockpitThemeMode,
@@ -89,28 +89,43 @@ fun D3WindCompassRoseCard(
   val palette = LocalMeteoPalette.current
   val lang = LocalAppLanguage.current
 
-  val components = remember(primaryCalc.headingDeg, wind) {
-    AviationWeatherParser.computeRunwayWindComponents(
+  val components = remember(primaryCalc.designator, primaryCalc.headingDeg, wind) {
+    AviationWeatherParser.calculateRunwayComponents(
+      designator = primaryCalc.designator,
       runwayHeadingDeg = primaryCalc.headingDeg,
       wind = wind,
+      frictionCoeff = primaryCalc.frictionCoeff,
+      rvrMeters = primaryCalc.rvrMeters,
     )
   }
+  val signedHeadwindKt = components.headwindKt
+  val isTailwind = signedHeadwindKt < -0.049
+  val gustCrosswindKt = if (wind.gustKt != null && wind.speedKt > 0) {
+    components.crosswindKt * (wind.gustKt.toDouble() / wind.speedKt.toDouble())
+  } else {
+    null
+  }
+  val signedCrosswindKt = if (!wind.isCalm && !wind.isVariable && wind.directionDeg != null) {
+    wind.speedKt * sin((wind.directionDeg - primaryCalc.headingDeg) * PI / 180.0)
+  } else {
+    0.0
+  }
   val limitKt = if (alertConfig.crosswindWarningEnabled) alertConfig.maxCrosswindKt else null
-  val activeCrossKt = components.gustCrosswindKt ?: components.crosswindKt
+  val activeCrossKt = gustCrosswindKt ?: components.crosswindKt
   val crosswindExceeded = limitKt != null && activeCrossKt > limitKt + 0.05
 
   val speedDisp = UnitConverter.formatWindSpeedValue(wind.speedKt, windUnit)
   val gustDisp = wind.gustKt?.let { UnitConverter.formatWindSpeedValue(it, windUnit) }
   val unitLabel = windUnit.localizedLabel(lang)
-  val headDisp = UnitConverter.convertWindFromKnots(abs(components.signedHeadwindKt), windUnit)
+  val headDisp = UnitConverter.convertWindFromKnots(abs(signedHeadwindKt), windUnit)
   val crossDisp = UnitConverter.convertWindFromKnots(components.crosswindKt, windUnit)
   val limitDisp = limitKt?.let { UnitConverter.convertWindFromKnots(it.toDouble(), windUnit) }
 
   val sideText = when {
     wind.isCalm -> ""
     wind.isVariable -> "(VRB)"
-    components.signedCrosswindKt > 0.35 -> tr("справа", "right", "sagdan")
-    components.signedCrosswindKt < -0.35 -> tr("слева", "left", "çepden")
+    signedCrosswindKt > 0.35 -> tr("справа", "right", "sagdan")
+    signedCrosswindKt < -0.35 -> tr("слева", "left", "çepden")
     else -> tr("по оси", "axis", "ok boýunça")
   }
 
@@ -141,7 +156,7 @@ fun D3WindCompassRoseCard(
       if (gustDisp != null) put("gustDisplay", gustDisp) else put("gustDisplay", JSONObject.NULL)
       put("unitLabel", unitLabel)
       put("headwindDisplay", String.format(Locale.US, "%.1f", headDisp))
-      put("isTailwind", components.isTailwind)
+      put("isTailwind", isTailwind)
       put("crosswindDisplay", String.format(Locale.US, "%.1f", crossDisp))
       put("crosswindSide", sideText)
       put("crosswindExceeded", crosswindExceeded)
@@ -301,7 +316,7 @@ fun D3WindCompassRoseCard(
       horizontalArrangement = Arrangement.spacedBy(6.dp),
       modifier = Modifier.fillMaxWidth(),
     ) {
-      val longColor = if (components.isTailwind) palette.tailwindNegative else palette.headwindPositive
+      val longColor = if (isTailwind) palette.tailwindNegative else palette.headwindPositive
       Column(
         modifier = Modifier
           .weight(1f)
@@ -312,7 +327,7 @@ fun D3WindCompassRoseCard(
           .padding(horizontal = 8.dp, vertical = 6.dp),
       ) {
         Text(
-          text = if (components.isTailwind) tr("Попутный", "Tailwind", "Arka şemal") else tr("Встречный", "Headwind", "Öň şemal"),
+          text = if (isTailwind) tr("Попутный", "Tailwind", "Arka şemal") else tr("Встречный", "Headwind", "Öň şemal"),
           color = palette.textSecondary,
           fontSize = 10.sp,
           fontWeight = FontWeight.SemiBold,
@@ -378,7 +393,7 @@ fun D3WindCompassRoseCard(
 @Composable
 private fun NativeWindRoseFallbackCanvas(
   runwayHeadingDeg: Int,
-  wind: DecodedWind,
+  wind: WindData,
   maxCrosswindKt: Int?,
   crosswindExceeded: Boolean,
   modifier: Modifier = Modifier,

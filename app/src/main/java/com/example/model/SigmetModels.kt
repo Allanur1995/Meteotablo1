@@ -15,6 +15,29 @@ enum class SigmetHazardType(
   MTW("MTW", "Горная волна", false),
   OTHER("SIGMET", "Опасное явление", false);
 
+  fun localizedLabel(isEnglish: Boolean): String =
+    localizedLabel(if (isEnglish) AppLanguage.EN else AppLanguage.RU)
+
+  fun localizedLabel(language: AppLanguage): String = when (language) {
+    AppLanguage.RU -> label
+    AppLanguage.EN -> when (this) {
+      TS -> "Thunderstorm / Convection"
+      TURB -> "Turbulence"
+      ICE -> "Icing"
+      VA -> "Volcanic Ash"
+      MTW -> "Mountain Wave"
+      OTHER -> "Significant Weather"
+    }
+    AppLanguage.TK -> when (this) {
+      TS -> "Ýyldyrym / Konweksiýa"
+      TURB -> "Turbulentlik"
+      ICE -> "Buzlama"
+      VA -> "Wulkan küli"
+      MTW -> "Dag tolkuny"
+      OTHER -> "Howply hadysa"
+    }
+  }
+
   companion object {
     fun fromRaw(rawHazard: String?): SigmetHazardType {
       val up = rawHazard.orEmpty().trim().uppercase()
@@ -44,13 +67,20 @@ data class SigmetAlert(
   val distanceKm: Int?,
   val isAirmet: Boolean = false,
 ) {
-  fun altitudeRangeLabel(pressureUnit: PressureUnit): String {
+  fun altitudeRangeLabel(pressureUnit: PressureUnit, language: AppLanguage = AppLanguage.RU): String {
     val lo = minAltitudeFt
     val hi = maxAltitudeFt
-    if (lo == null && hi == null) return "SFC / без огранич."
+    if (lo == null && hi == null) {
+      return when (language) {
+        AppLanguage.RU -> "SFC / без огранич."
+        AppLanguage.EN -> "SFC / unlimited"
+        AppLanguage.TK -> "SFC / çäksiz"
+      }
+    }
     return if (pressureUnit == PressureUnit.HPA) {
-      val loM = lo?.let { "${UnitConverter.feetToMeters(it)} м" } ?: "SFC"
-      val hiM = hi?.let { "${UnitConverter.feetToMeters(it)} м" } ?: "UNL"
+      val meterUnit = if (language == AppLanguage.RU) "м" else "m"
+      val loM = lo?.let { "${UnitConverter.feetToMeters(it)} $meterUnit" } ?: "SFC"
+      val hiM = hi?.let { "${UnitConverter.feetToMeters(it)} $meterUnit" } ?: "UNL"
       "$loM – $hiM"
     } else {
       val loFt = lo?.let { if (it >= 10000) "FL${(it / 100.0).roundToInt()}" else "$it ft" } ?: "SFC"
