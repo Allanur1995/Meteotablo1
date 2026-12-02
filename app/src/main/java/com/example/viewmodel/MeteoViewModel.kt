@@ -33,6 +33,7 @@ import com.example.data.WeatherPresetStorage
 import com.example.data.WindHistoryStorage
 import com.example.diagnostics.CrashReporter
 import com.example.domain.AviationWeatherParser
+import com.example.domain.LocalizationManager
 import com.example.domain.UnitConverter
 import com.example.domain.WeatherChangeDetector
 import com.example.domain.WeatherHistoryAnalyzer
@@ -173,15 +174,6 @@ class MeteoViewModel(
   val uiState: StateFlow<MeteoUiState>
 
   init {
-    val defaultStation = withCustomRunways(AirportCatalog.findOrDefault("UTAM"))
-    resolvedStationsByIcao[defaultStation.icao] = defaultStation
-    val initialWeather = repository.createEmptyWeather(
-      station = defaultStation,
-      sourceLabel = if (autoFetch) "загрузка с сервера..." else "ожидание обновления",
-    )
-    val pair = defaultStation.runways.first()
-    val (primaryCalc, reciprocalCalc) = computeRunwayCalcs(pair, initialWeather)
-
     val initialFavorites = favoriteStorage.loadFavorites()
     val initialRecentSearches = RecentSearchSerializer.normalizeIcaos(recentSearchesStorage.loadRecentSearches())
     val initialPresets = presetStorage.loadPresets()
@@ -190,6 +182,22 @@ class MeteoViewModel(
     val initialAlertConfig = alertStorage.loadConfig()
     val initialAlerts = alertStorage.loadAlerts()
     val initialUnitPrefs = unitPreferencesStorage.loadPreferences()
+    val initialLang = initialUnitPrefs.appLanguage
+
+    val defaultStation = withCustomRunways(AirportCatalog.findOrDefault("UTAM"))
+    resolvedStationsByIcao[defaultStation.icao] = defaultStation
+    val initialWeather = repository.createEmptyWeather(
+      station = defaultStation,
+      sourceLabel = if (autoFetch) {
+        LocalizationManager.pick(initialLang, "загрузка с сервера...", "fetching from server...", "serwerden ýüklenýär...")
+      } else {
+        LocalizationManager.pick(initialLang, "ожидание обновления", "awaiting update", "täzelenmä garaşylýar")
+      },
+      language = initialLang,
+    )
+    val pair = defaultStation.runways.first()
+    val (primaryCalc, reciprocalCalc) = computeRunwayCalcs(pair, initialWeather)
+
     val initialTrend = currentTrendFor(defaultStation.icao)
     val initialHistory24h = currentHistory24hFor(defaultStation.icao)
     val initialHistorySnapshot = snapshotAllHistory24h()
@@ -257,10 +265,11 @@ class MeteoViewModel(
     viewModelScope.launch {
       val cachedAll = runCatching { weatherCacheRepository.getAllCachedWeather() }.getOrDefault(emptyMap())
       if (cachedAll.isEmpty()) return@launch
+      val lang = _uiState.value.appLanguage
       val decodedMap = LinkedHashMap<String, DecodedWeather>()
       cachedAll.forEach { (icao, rec) ->
         resolvedStationsByIcao.putIfAbsent(icao, rec.station)
-        decodedMap[icao] = rec.toDecodedWeather(isOfflineFallback = false)
+        decodedMap[icao] = rec.toDecodedWeather(isOfflineFallback = false, language = lang)
       }
       _uiState.update { state ->
         val mergedMap = decodedMap + state.mapWeatherByIcao
@@ -269,7 +278,7 @@ class MeteoViewModel(
         if (shouldApplyActive && activeRec != null) {
           val resolvedActiveStation = withCustomRunways(activeRec.station)
           resolvedStationsByIcao[resolvedActiveStation.icao] = resolvedActiveStation
-          val activeDecoded = activeRec.toDecodedWeather(isOfflineFallback = false)
+          val activeDecoded = activeRec.toDecodedWeather(isOfflineFallback = false, language = state.appLanguage)
           val pair = resolvedActiveStation.runways.getOrElse(state.selectedRunwayPairIndex) {
             resolvedActiveStation.runways.first()
           }
@@ -412,16 +421,57 @@ class MeteoViewModel(
         preferredNightTheme = state.preferredNightTheme,
         appLanguage = language,
       )
+      val curWx = state.weather
+      val isPlaceholder = curWx.observationTimeUtc == "--:--Z" ||
+        curWx.rawMetar.contains("--:--Z") ||
+        curWx.rawMetar.isBlank()
+      val reparsedWx = if (isPlaceholder) {
+        repository.createEmptyWeather(
+          station = state.station,
+          sourceLabel = if (autoFetch) {
+            LocalizationManager.pick(language, "загрузка с сервера...", "fetching from server...", "serwerden ýüklenýär...")
+          } else {
+            LocalizationManager.pick(language, "ожидание обновления", "awaiting update", "täzelenmä garaşylýar")
+          },
+          language = language,
+        )
+      } else {
+        AviationWeatherParser.parse(
+          rawMetarInput = curWx.rawMetar,
+          rawTafInput = curWx.rawTaf,
+          station = state.station,
+          sourceLabel = curWx.sourceLabel,
+          language = language,
+        )
+      }
+      val reparsedMap = state.mapWeatherByIcao.mapValues { (icao, wx) ->
+        if (wx.observationTimeUtc == "--:--Z" || wx.rawMetar.isBlank()) {
+          wx
+        } else {
+          val st = resolvedStationsByIcao[icao] ?: AirportCatalog.findOrDefault(icao)
+          AviationWeatherParser.parse(
+            rawMetarInput = wx.rawMetar,
+            rawTafInput = wx.rawTaf,
+            station = st,
+            sourceLabel = wx.sourceLabel,
+            language = language,
+          )
+        }
+      }
+      val (pCalc, rCalc) = computeRunwayCalcs(state.activeRunwayPair, reparsedWx)
       state.copy(
         appLanguage = language,
-        logs = appendLog(state.logs, "UI", "Язык интерфейса / Language: ${language.label}"),
+        weather = reparsedWx,
+        primaryRunwayCalc = pCalc,
+        reciprocalRunwayCalc = rCalc,
+        mapWeatherByIcao = reparsedMap,
+        logs = appendLog(state.logs, "UI", "Язык / Language / Dil: ${language.label}"),
       )
     }
   }
 
   fun toggleAppLanguage() {
-    val next = if (_uiState.value.appLanguage == AppLanguage.RU) AppLanguage.EN else AppLanguage.RU
-    setAppLanguage(next)
+    setAppLanguage(_uiState.value.appLanguage.next())
   }
 
   fun toggleFullscreen() {
@@ -779,9 +829,15 @@ class MeteoViewModel(
     val baseWeather = if (sameStation) {
       current.weather
     } else {
+      val lang = current.appLanguage
       repository.createEmptyWeather(
         station = station,
-        sourceLabel = if (autoFetch) "загрузка с сервера..." else "ожидание обновления",
+        sourceLabel = if (autoFetch) {
+          LocalizationManager.pick(lang, "загрузка с сервера...", "fetching from server...", "serwerden ýüklenýär...")
+        } else {
+          LocalizationManager.pick(lang, "ожидание обновления", "awaiting update", "täzelenmä garaşylýar")
+        },
+        language = lang,
       )
     }
     val pair = station.runways[safeRunwayIdx]
@@ -994,9 +1050,15 @@ class MeteoViewModel(
     val station = withCustomRunways(resolvedStationsByIcao[clean] ?: AirportCatalog.findOrDefault(clean))
     resolvedStationsByIcao[clean] = station
     val cachedWeather = _uiState.value.mapWeatherByIcao[clean]
+    val curLang = _uiState.value.appLanguage
     val initialStationWeather = cachedWeather ?: repository.createEmptyWeather(
       station = station,
-      sourceLabel = if (autoFetch) "загрузка с сервера..." else "ожидание обновления",
+      sourceLabel = if (autoFetch) {
+        LocalizationManager.pick(curLang, "загрузка с сервера...", "fetching from server...", "serwerden ýüklenýär...")
+      } else {
+        LocalizationManager.pick(curLang, "ожидание обновления", "awaiting update", "täzelenmä garaşylýar")
+      },
+      language = curLang,
     )
     val pair = station.runways.first()
     val (pCalc, rCalc) = computeRunwayCalcs(pair, initialStationWeather)
@@ -1031,7 +1093,7 @@ class MeteoViewModel(
         if (cachedRec != null) {
           resolvedStationsByIcao[clean] = cachedRec.station
           _uiState.update { cur ->
-            val decoded = cachedRec.toDecodedWeather(isOfflineFallback = !autoFetch)
+            val decoded = cachedRec.toDecodedWeather(isOfflineFallback = !autoFetch, language = cur.appLanguage)
             val updatedMap = cur.mapWeatherByIcao + (clean to decoded)
             if (cur.station.icao == clean && cur.weather.observationTimeUtc == "--:--Z") {
               val resolvedStation = withCustomRunways(cachedRec.station)
@@ -1105,6 +1167,7 @@ class MeteoViewModel(
         longitude = longitude,
         locationLabel = locationLabel,
         serverConfig = _uiState.value.serverConfig,
+        language = _uiState.value.appLanguage,
       )
       result.onSuccess { fetched ->
         val resolved = withCustomRunways(fetched.resolvedStation)
@@ -1155,12 +1218,17 @@ class MeteoViewModel(
         evaluateFavoriteObservation(resolved, fetched.weather)
         refreshSigmets(targetStation = resolved, force = false)
       }.onFailure { err ->
-        val msg = err.message ?: "Ошибка загрузки погоды по координатам"
+        val msg = err.message ?: LocalizationManager.pick(
+          _uiState.value.appLanguage,
+          "Ошибка загрузки погоды по координатам",
+          "Failed to load weather by coordinates",
+          "Koordinatalar boýunça howa maglumatyny ýükläp bolmady",
+        )
         val currentIcao = _uiState.value.station.icao
         val cachedFallback = runCatching { weatherCacheRepository.getCachedWeather(currentIcao) }.getOrNull()
         _uiState.update { state ->
           if (cachedFallback != null) {
-            val cachedDecoded = cachedFallback.toDecodedWeather(isOfflineFallback = true)
+            val cachedDecoded = cachedFallback.toDecodedWeather(isOfflineFallback = true, language = state.appLanguage)
             val pair = cachedFallback.station.runways.getOrElse(state.selectedRunwayPairIndex) {
               cachedFallback.station.runways.first()
             }
@@ -1173,7 +1241,12 @@ class MeteoViewModel(
               isLoading = false,
               isOfflineCachedWeather = true,
               isDetectingLocation = false,
-              statusBanner = "Нет связи — показан сохранённый кэш (${cachedFallback.observationTimeUtc})",
+              statusBanner = LocalizationManager.pick(
+                state.appLanguage,
+                "Нет связи — показан сохранённый кэш (${cachedFallback.observationTimeUtc})",
+                "Offline — showing saved cache (${cachedFallback.observationTimeUtc})",
+                "Aragatnaşyk ýok — saklanan keş görkezilýär (${cachedFallback.observationTimeUtc})",
+              ),
               logs = appendLog(state.logs, "WARN", "Оффлайн-кэш для $currentIcao: $msg"),
             )
           } else {
@@ -1243,7 +1316,13 @@ class MeteoViewModel(
       rawMetarInput = rawMetar,
       rawTafInput = rawTaf.ifBlank { current.weather.rawTaf },
       station = current.station,
-      sourceLabel = "ручной ввод METAR",
+      sourceLabel = LocalizationManager.pick(
+        current.appLanguage,
+        "ручной ввод METAR",
+        "manual METAR",
+        "elden girizilen METAR",
+      ),
+      language = current.appLanguage,
     )
     val pair = current.activeRunwayPair
     val (pCalc, rCalc) = computeRunwayCalcs(pair, parsed)
@@ -1383,7 +1462,7 @@ class MeteoViewModel(
       var alertsTriggered = 0
       targets.forEach { icao ->
         val station = AirportCatalog.findOrDefault(icao)
-        repository.fetchLiveWeather(station, _uiState.value.serverConfig).onSuccess { fetched ->
+        repository.fetchLiveWeather(station, _uiState.value.serverConfig, _uiState.value.appLanguage).onSuccess { fetched ->
           resolvedStationsByIcao[fetched.resolvedStation.icao] = fetched.resolvedStation
           runCatching { weatherCacheRepository.saveWeather(fetched.resolvedStation, fetched.weather) }
           val favTrend = recordWindObservation(fetched.resolvedStation.icao, fetched.weather)
@@ -1523,7 +1602,7 @@ class MeteoViewModel(
     activeFetchJob?.cancel()
     activeFetchJob = viewModelScope.launch {
       _uiState.update { it.copy(isLoading = true, statusBanner = null) }
-      val result = repository.fetchLiveWeather(station, _uiState.value.serverConfig)
+      val result = repository.fetchLiveWeather(station, _uiState.value.serverConfig, _uiState.value.appLanguage)
       result.onSuccess { fetched ->
         val resolved = withCustomRunways(fetched.resolvedStation)
         resolvedStationsByIcao[resolved.icao] = resolved
@@ -1560,7 +1639,12 @@ class MeteoViewModel(
         evaluateFavoriteObservation(resolved, fetched.weather)
         refreshSigmets(targetStation = resolved, force = false)
       }.onFailure { err ->
-        val msg = err.message ?: "Ошибка загрузки METAR"
+        val msg = err.message ?: LocalizationManager.pick(
+          _uiState.value.appLanguage,
+          "Ошибка загрузки METAR",
+          "METAR load error",
+          "METAR ýükleme ýalňyşlygy",
+        )
         CrashReporter.recordNonFatal(
           tag = "metar_fetch",
           throwable = err,
@@ -1573,7 +1657,7 @@ class MeteoViewModel(
         _uiState.update { state ->
           if (cachedFallback != null && state.station.icao.equals(station.icao, ignoreCase = true)) {
             val resolvedFallback = withCustomRunways(cachedFallback.station)
-            val cachedDecoded = cachedFallback.toDecodedWeather(isOfflineFallback = true)
+            val cachedDecoded = cachedFallback.toDecodedWeather(isOfflineFallback = true, language = state.appLanguage)
             val pair = resolvedFallback.runways.getOrElse(state.selectedRunwayPairIndex) {
               resolvedFallback.runways.first()
             }
@@ -1586,7 +1670,12 @@ class MeteoViewModel(
               isLoading = false,
               isOfflineCachedWeather = true,
               mapWeatherByIcao = state.mapWeatherByIcao + (resolvedFallback.icao to cachedDecoded),
-              statusBanner = "Нет интернета/ответа сервера — показан кэш Room от ${cachedFallback.observationTimeUtc}",
+              statusBanner = LocalizationManager.pick(
+                state.appLanguage,
+                "Нет интернета/ответа сервера — показан кэш Room от ${cachedFallback.observationTimeUtc}",
+                "No internet/server response — showing cached METAR from ${cachedFallback.observationTimeUtc}",
+                "Internet/serwer jogap bermeýär — ${cachedFallback.observationTimeUtc} keşi görkezilýär",
+              ),
               logs = appendLog(state.logs, "WARN", "Оффлайн-кэш Room (${station.icao}): $msg"),
             )
           } else {
@@ -1866,7 +1955,7 @@ class MeteoViewModel(
     val target = resolvedStationsByIcao[clean] ?: AirportCatalog.findOrDefault(clean)
     viewModelScope.launch {
       _uiState.update { it.copy(loadingMapIcao = clean) }
-      repository.fetchLiveWeather(target, _uiState.value.serverConfig).onSuccess { fetched ->
+      repository.fetchLiveWeather(target, _uiState.value.serverConfig, _uiState.value.appLanguage).onSuccess { fetched ->
         val resolved = fetched.resolvedStation
         resolvedStationsByIcao[resolved.icao] = resolved
         runCatching { weatherCacheRepository.saveWeather(resolved, fetched.weather) }
@@ -1911,10 +2000,11 @@ class MeteoViewModel(
     viewModelScope.launch {
       _uiState.update { it.copy(isRefreshingMap = true) }
       val serverCfg = _uiState.value.serverConfig
+      val lang = _uiState.value.appLanguage
       val results = coroutineScope {
         stations.map { st ->
           async {
-            st.icao to repository.fetchLiveWeather(st, serverCfg)
+            st.icao to repository.fetchLiveWeather(st, serverCfg, lang)
           }
         }.awaitAll()
       }

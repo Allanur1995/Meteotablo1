@@ -71,15 +71,15 @@ fun AirportMapSummaryCard(
   modifier: Modifier = Modifier,
 ) {
   val palette = LocalMeteoPalette.current
-  val isEn = LocalAppLanguage.current == AppLanguage.EN
+  val lang = LocalAppLanguage.current
   val category = AirportMapProjection.evaluateFlightCategory(weather)
   val categoryColor = flightCategoryColor(category)
 
-  val windText = formatSummaryWind(weather, windUnit, isEn)
-  val visibilityText = formatSummaryVisibility(weather, isEn)
+  val windText = formatSummaryWind(weather, windUnit, lang)
+  val visibilityText = formatSummaryVisibility(weather, lang)
   val tempText = formatSummaryTemperature(weather)
   val pressureText = formatSummaryPressure(weather, pressureUnit)
-  val coordsText = formatCoordinates(station, isEn)
+  val coordsText = formatCoordinates(station, lang)
 
   Column(
     verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -117,7 +117,7 @@ fun AirportMapSummaryCard(
               .padding(horizontal = 7.dp, vertical = 2.dp),
           ) {
             Text(
-              text = category.localizedCode(isEn),
+              text = category.localizedCode(lang),
               color = categoryColor,
               fontSize = 11.sp,
               fontWeight = FontWeight.Bold,
@@ -142,7 +142,7 @@ fun AirportMapSummaryCard(
           }
         }
         Text(
-          text = "${station.city} · ${station.name}",
+          text = "${station.localizedCity(lang)} · ${station.name}",
           color = palette.textPrimary,
           fontSize = 13.sp,
           fontWeight = FontWeight.SemiBold,
@@ -360,10 +360,10 @@ fun flightCategoryColor(category: FlightCategory): Color {
   }
 }
 
-private fun formatSummaryWind(weather: DecodedWeather?, unit: WindSpeedUnit, isEnglish: Boolean): String {
+private fun formatSummaryWind(weather: DecodedWeather?, unit: WindSpeedUnit, language: AppLanguage): String {
   if (weather == null || weather.observationTimeUtc == "--:--Z") return "—"
   val wind = weather.wind
-  if (wind.isCalm) return if (isEnglish) "Calm" else "Штиль"
+  if (wind.isCalm) return com.example.domain.LocalizationManager.pick(language, "Штиль", "Calm", "Asuda")
   val dir = when {
     wind.isVariable -> "VRB"
     wind.directionDeg != null -> String.format(Locale.US, "%03d°", wind.directionDeg)
@@ -372,16 +372,18 @@ private fun formatSummaryWind(weather: DecodedWeather?, unit: WindSpeedUnit, isE
   val speedVal = UnitConverter.formatWindSpeedValue(wind.speedKt, unit)
   val gustVal = wind.gustKt?.let { UnitConverter.formatWindSpeedValue(it, unit) }
   val gustPart = if (gustVal != null && gustVal > speedVal) "G$gustVal" else ""
-  return "$dir $speedVal$gustPart ${unit.label}"
+  return "$dir $speedVal$gustPart ${unit.localizedLabel(language)}"
 }
 
-private fun formatSummaryVisibility(weather: DecodedWeather?, isEnglish: Boolean): String {
+private fun formatSummaryVisibility(weather: DecodedWeather?, language: AppLanguage): String {
   if (weather == null || weather.observationTimeUtc == "--:--Z") return "—"
-  if (weather.isCavok) return if (isEnglish) "CAVOK (>10 km)" else "CAVOK (>10 км)"
+  val mU = if (language == AppLanguage.RU) "м" else "m"
+  val kmU = if (language == AppLanguage.RU) "км" else "km"
+  if (weather.isCavok) return "CAVOK (>10 $kmU)"
   val visStr = when (val m = weather.visibilityMeters) {
     null -> "—"
-    in 0..999 -> "$m ${if (isEnglish) "m" else "м"}"
-    else -> "${m / 1000} ${if (isEnglish) "km" else "км"}"
+    in 0..999 -> "$m $mU"
+    else -> "${m / 1000} $kmU"
   }
   val cloudStr = weather.clouds.firstOrNull()?.let { "${it.cover} ${it.baseFeet} ft" } ?: weather.ceilingCode
   return if (cloudStr != null) "$visStr · $cloudStr" else visStr
@@ -404,12 +406,13 @@ private fun formatSummaryPressure(weather: DecodedWeather?, unit: PressureUnit):
   return "$primary $label"
 }
 
-private fun formatCoordinates(station: AirportStation, isEnglish: Boolean): String {
+private fun formatCoordinates(station: AirportStation, language: AppLanguage): String {
   val latDir = if (station.latitude >= 0) "N" else "S"
   val lonDir = if (station.longitude >= 0) "E" else "W"
+  val mU = if (language == AppLanguage.RU) "м" else "m"
   return String.format(
     Locale.US,
-    "%.2f°%s · %.2f°%s · %d ${if (isEnglish) "m" else "м"}",
+    "%.2f°%s · %.2f°%s · %d $mU",
     abs(station.latitude),
     latDir,
     abs(station.longitude),

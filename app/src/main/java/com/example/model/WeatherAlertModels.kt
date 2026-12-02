@@ -5,12 +5,21 @@ enum class WeatherAlertSeverity(val label: String) {
   WARNING("Внимание"),
   CRITICAL("Критично");
 
-  fun localizedLabel(isEnglish: Boolean): String = if (!isEnglish) {
-    label
-  } else when (this) {
-    INFO -> "Info"
-    WARNING -> "Warning"
-    CRITICAL -> "Critical"
+  fun localizedLabel(isEnglish: Boolean): String =
+    localizedLabel(if (isEnglish) AppLanguage.EN else AppLanguage.RU)
+
+  fun localizedLabel(language: AppLanguage): String = when (language) {
+    AppLanguage.RU -> label
+    AppLanguage.EN -> when (this) {
+      INFO -> "Info"
+      WARNING -> "Warning"
+      CRITICAL -> "Critical"
+    }
+    AppLanguage.TK -> when (this) {
+      INFO -> "Maglumat"
+      WARNING -> "Üns beriň"
+      CRITICAL -> "Howply"
+    }
   }
 }
 
@@ -31,13 +40,23 @@ enum class AircraftTypePreset(
   B777_WIDE("B777_WIDE", "B777 / A330", 40),
   CUSTOM("CUSTOM", "Свой тип ВС", 20);
 
-  fun localizedDisplayName(isEnglish: Boolean): String = if (!isEnglish) {
-    displayName
-  } else when (this) {
-    AN_2 -> "An-2"
-    ATR_72 -> "ATR 72 / An-24"
-    CUSTOM -> "Custom Aircraft"
-    else -> displayName
+  fun localizedDisplayName(isEnglish: Boolean): String =
+    localizedDisplayName(if (isEnglish) AppLanguage.EN else AppLanguage.RU)
+
+  fun localizedDisplayName(language: AppLanguage): String = when (language) {
+    AppLanguage.RU -> displayName
+    AppLanguage.EN -> when (this) {
+      AN_2 -> "An-2"
+      ATR_72 -> "ATR 72 / An-24"
+      CUSTOM -> "Custom Aircraft"
+      else -> displayName
+    }
+    AppLanguage.TK -> when (this) {
+      AN_2 -> "An-2"
+      ATR_72 -> "ATR 72 / An-24"
+      CUSTOM -> "Öz uçar görnüşim"
+      else -> displayName
+    }
   }
 
   companion object {
@@ -74,11 +93,18 @@ data class WeatherAlertConfig(
       .distinct()
   }
 
-  fun resolvedAircraftName(): String {
+  fun resolvedAircraftName(): String = resolvedAircraftName(AppLanguage.RU)
+
+  fun resolvedAircraftName(language: AppLanguage): String {
     return if (aircraftTypeId == AircraftTypePreset.CUSTOM.id) {
-      customAircraftName.trim().ifBlank { AircraftTypePreset.CUSTOM.displayName }
+      val fallback = when (language) {
+        AppLanguage.RU -> AircraftTypePreset.CUSTOM.displayName
+        AppLanguage.EN -> "Custom Aircraft"
+        AppLanguage.TK -> "Öz uçar görnüşim"
+      }
+      customAircraftName.trim().ifBlank { fallback }
     } else {
-      AircraftTypePreset.fromId(aircraftTypeId).displayName
+      AircraftTypePreset.fromId(aircraftTypeId).localizedDisplayName(language)
     }
   }
 

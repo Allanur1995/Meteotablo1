@@ -49,7 +49,7 @@ fun WindTrendIndicator(
   modifier: Modifier = Modifier,
 ) {
   val palette = LocalMeteoPalette.current
-  val isEn = LocalAppLanguage.current == AppLanguage.EN
+  val lang = LocalAppLanguage.current
   val accentColor = when (trend.direction) {
     WindTrendDirection.INCREASING -> palette.tailwindNegative
     WindTrendDirection.DECREASING -> palette.headwindPositive
@@ -57,14 +57,7 @@ fun WindTrendIndicator(
     WindTrendDirection.INSUFFICIENT -> palette.textMuted
   }
 
-  val dirLabel = if (!isEn) {
-    trend.direction.label
-  } else when (trend.direction) {
-    WindTrendDirection.INCREASING -> "Rising"
-    WindTrendDirection.DECREASING -> "Easing"
-    WindTrendDirection.STEADY -> "Steady"
-    WindTrendDirection.INSUFFICIENT -> "No trend"
-  }
+  val dirLabel = trend.direction.localizedLabel(lang)
 
   val deltaPrefix = when {
     trend.deltaKt > 0 -> "+"

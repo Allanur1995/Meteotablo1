@@ -87,8 +87,9 @@ fun DispatcherBriefingCard(
   modifier: Modifier = Modifier,
 ) {
   val palette = LocalMeteoPalette.current
-  val briefing = remember(station, weather, alertConfig) {
-    DispatcherBriefingHelper.evaluate(station, weather, alertConfig)
+  val lang = LocalAppLanguage.current
+  val briefing = remember(station, weather, alertConfig, lang) {
+    DispatcherBriefingHelper.evaluate(station, weather, alertConfig, language = lang)
   }
 
   val catColor = when (briefing.flightCategory) {
@@ -305,7 +306,7 @@ fun RunwayManagerDialog(
   onDismiss: () -> Unit,
 ) {
   val palette = LocalMeteoPalette.current
-  val isEn = LocalAppLanguage.current == AppLanguage.EN
+  val lang = LocalAppLanguage.current
   var designatorInput by remember(station.icao) { mutableStateOf("") }
   var headingInput by remember(station.icao) { mutableStateOf("") }
   var errorText by remember { mutableStateOf<String?>(null) }
@@ -475,11 +476,12 @@ fun RunwayManagerDialog(
             onClick = {
               val hdg = headingInput.trim().toIntOrNull()
               if (hdg == null || hdg !in 1..360) {
-                errorText = if (isEn) {
-                  "Enter magnetic heading from 1 to 360°"
-                } else {
-                  "Введите магнитный курс от 1 до 360°"
-                }
+                errorText = com.example.domain.LocalizationManager.pick(
+                  lang,
+                  "Введите магнитный курс от 1 до 360°",
+                  "Enter magnetic heading from 1 to 360°",
+                  "1°-dan 360°-a çenli magnit ugruny giriziň",
+                )
               } else {
                 onAddRunwayPair(designatorInput, hdg)
                 designatorInput = ""

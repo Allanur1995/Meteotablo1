@@ -131,7 +131,7 @@ fun PressureConversionUtilityPanel(
   modifier: Modifier = Modifier,
 ) {
   val palette = LocalMeteoPalette.current
-  val isEn = LocalAppLanguage.current == AppLanguage.EN
+  val lang = LocalAppLanguage.current
   var activeUnit by remember(boardPressureUnit) { mutableStateOf(boardPressureUnit) }
   var direction by remember { mutableStateOf(PressureCalcDirection.QNH_TO_QFE) }
   var autoSyncMetar by remember { mutableStateOf(true) }
@@ -522,7 +522,7 @@ fun PressureConversionUtilityPanel(
         Text(
           text = deltaHpa?.let { dHpa ->
             val dIn = UnitConverter.convertHpaToInHg(dHpa)
-            String.format(Locale.US, "+%.1f %s / +%.2f inHg", dHpa, if (isEn) "hPa" else "гПа", dIn)
+            String.format(Locale.US, "+%.1f %s / +%.2f inHg", dHpa, PressureUnit.HPA.localizedLabel(lang), dIn)
           } ?: "---",
           color = palette.metarAmber,
           fontSize = 11.5.sp,
@@ -619,5 +619,383 @@ private fun PressureResultCard(
       fontFamily = FontFamily.Monospace,
       lineHeight = 13.5.sp,
     )
+  }
+}
+
+/**
+ * Compact embeddable QNH <-> QFE Altimeter Converter card rendered directly on the main cockpit screen.
+ * Allows pilots/dispatchers to enter airfield elevation and atmospheric pressure for instant QNH/QFE conversion.
+ */
+@Composable
+fun InlineQnhQfeConverterCard(
+  station: AirportStation,
+  weather: DecodedWeather,
+  boardPressureUnit: PressureUnit,
+  onOpenFullCalculator: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val palette = LocalMeteoPalette.current
+  val lang = LocalAppLanguage.current
+
+  var activeUnit by remember(boardPressureUnit) { mutableStateOf(boardPressureUnit) }
+  var direction by remember { mutableStateOf(PressureCalcDirection.QNH_TO_QFE) }
+  var manualOverride by remember(station.icao) { mutableStateOf(false) }
+  var elevationInput by remember(station.icao) { mutableStateOf(station.elevationMeters.toString()) }
+  var pressureInput by remember(station.icao) {
+    val initialHpa = (weather.qnhHpa ?: 1013).toDouble()
+    mutableStateOf(
+      if (boardPressureUnit == PressureUnit.HPA) {
+        initialHpa.roundToInt().toString()
+      } else {
+        String.format(Locale.US, "%.2f", UnitConverter.convertHpaToInHg(initialHpa))
+      },
+    )
+  }
+
+  LaunchedEffect(station.icao, weather.rawMetar, weather.qnhHpa, weather.qfeHpa, manualOverride, direction, activeUnit) {
+    if (!manualOverride) {
+      elevationInput = station.elevationMeters.toString()
+      val eMeters = station.elevationMeters
+      val sourceHpa = when (direction) {
+        PressureCalcDirection.QNH_TO_QFE -> (weather.qnhHpa ?: 1013).toDouble()
+        PressureCalcDirection.QFE_TO_QNH -> {
+          (weather.qfeHpa?.toDouble()) ?: UnitConverter.computeQfeFromQnhHpa((weather.qnhHpa ?: 1013).toDouble(), eMeters)
+        }
+      }
+      pressureInput = if (activeUnit == PressureUnit.HPA) {
+        sourceHpa.roundToInt().toString()
+      } else {
+        String.format(Locale.US, "%.2f", UnitConverter.convertHpaToInHg(sourceHpa))
+      }
+    }
+  }
+
+  val switchUnit: () -> Unit = {
+    val targetUnit = if (activeUnit == PressureUnit.HPA) PressureUnit.INHG else PressureUnit.HPA
+    val parsed = pressureInput.replace(',', '.').toDoubleOrNull()
+    if (parsed != null) {
+      pressureInput = if (targetUnit == PressureUnit.INHG) {
+        String.format(Locale.US, "%.2f", UnitConverter.convertHpaToInHg(parsed))
+      } else {
+        UnitConverter.convertInHgToHpa(parsed).roundToInt().toString()
+      }
+    }
+    activeUnit = targetUnit
+  }
+
+  val elevMeters = elevationInput.toIntOrNull()?.coerceIn(-500, 6000) ?: station.elevationMeters
+  val elevFeet = (elevMeters * 3.28084).roundToInt()
+  val rawEntered = pressureInput.replace(',', '.').toDoubleOrNull()
+  val conversion = rawEntered?.let { value ->
+    UnitConverter.convertQnhQfe(
+      pressureValue = value,
+      unit = activeUnit,
+      elevationMeters = elevMeters,
+      fromQnhToQfe = direction == PressureCalcDirection.QNH_TO_QFE,
+    )
+  }
+
+  val hpaLabel = PressureUnit.HPA.localizedLabel(lang)
+  val mLabel = if (lang == AppLanguage.RU) "м" else "m"
+  val mmLabel = tr("мм", "mmHg", "mm sim.")
+
+  Column(
+    verticalArrangement = Arrangement.spacedBy(8.dp),
+    modifier = modifier
+      .fillMaxWidth()
+      .testTag("main_qnh_qfe_card")
+      .background(palette.panelSurface, RoundedCornerShape(4.dp))
+      .border(1.dp, palette.border, RoundedCornerShape(4.dp))
+      .padding(10.dp),
+  ) {
+    // Header row
+    Row(
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.SpaceBetween,
+      modifier = Modifier.fillMaxWidth(),
+    ) {
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        modifier = Modifier.weight(1f),
+      ) {
+        Icon(
+          imageVector = Icons.Filled.Compress,
+          contentDescription = tr("Конвертер QNH/QFE", "QNH/QFE converter", "QNH/QFE konwerter"),
+          tint = palette.metarAmber,
+          modifier = Modifier.size(16.dp),
+        )
+        Column {
+          Text(
+            text = tr(
+              "КОНВЕРТЕР ДАВЛЕНИЯ QNH ↔ QFE",
+              "QNH ↔ QFE ALTIMETER CONVERTER",
+              "QNH ↔ QFE BASYŞ KONWERTERI",
+            ),
+            color = palette.textPrimary,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.ExtraBold,
+          )
+          Text(
+            text = "${station.icao} · ${tr("Превышение", "Elev", "Beýiklik")} ${station.elevationMeters} $mLabel (${(station.elevationMeters * 3.28084).roundToInt()} ft)",
+            color = palette.textSecondary,
+            fontSize = 10.5.sp,
+            fontFamily = FontFamily.Monospace,
+          )
+        }
+      }
+
+      Row(
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Box(
+          contentAlignment = Alignment.Center,
+          modifier = Modifier
+            .heightIn(min = 36.dp)
+            .testTag("main_qnh_qfe_unit_toggle")
+            .clip(RoundedCornerShape(4.dp))
+            .background(palette.buttonBackground)
+            .border(1.dp, palette.border, RoundedCornerShape(4.dp))
+            .clickable(onClick = switchUnit)
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        ) {
+          Text(
+            text = activeUnit.localizedLabel(lang),
+            color = palette.metarAmber,
+            fontSize = 11.sp,
+            fontFamily = FontFamily.Monospace,
+            fontWeight = FontWeight.Bold,
+          )
+        }
+
+        Box(
+          contentAlignment = Alignment.Center,
+          modifier = Modifier
+            .heightIn(min = 36.dp)
+            .testTag("main_qnh_qfe_open_full_button")
+            .clip(RoundedCornerShape(4.dp))
+            .background(palette.buttonActiveBackground)
+            .border(1.dp, palette.borderStrong, RoundedCornerShape(4.dp))
+            .clickable(onClick = onOpenFullCalculator)
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        ) {
+          Text(
+            text = tr("Подробнее", "Full", "Giňişleýin"),
+            color = palette.textPrimary,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+          )
+        }
+      }
+    }
+
+    // Input row: Elevation + Pressure + Direction toggle + Reset/STD
+    Row(
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      modifier = Modifier.fillMaxWidth(),
+    ) {
+      OutlinedTextField(
+        value = elevationInput,
+        onValueChange = { raw ->
+          manualOverride = true
+          elevationInput = raw.filterIndexed { idx, c -> c.isDigit() || (idx == 0 && c == '-') }.take(5)
+        },
+        label = {
+          Text(
+            text = tr("Превыш. (м · ${elevFeet}ft)", "Elev (m · ${elevFeet}ft)", "Beýik. (m · ${elevFeet}ft)"),
+            fontSize = 10.sp,
+          )
+        },
+        singleLine = true,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+        modifier = Modifier
+          .weight(0.9f)
+          .testTag("main_qnh_qfe_elevation_input"),
+      )
+
+      OutlinedTextField(
+        value = pressureInput,
+        onValueChange = { raw ->
+          manualOverride = true
+          if (raw.length <= 8) pressureInput = raw
+        },
+        label = {
+          Text(
+            text = "${if (direction == PressureCalcDirection.QNH_TO_QFE) "QNH" else "QFE"} (${activeUnit.localizedLabel(lang)})",
+            fontSize = 10.sp,
+          )
+        },
+        singleLine = true,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+        modifier = Modifier
+          .weight(1.0f)
+          .testTag("main_qnh_qfe_pressure_input"),
+      )
+    }
+
+    // Quick controls: Direction flip, Auto METAR, STD 1013
+    Row(
+      horizontalArrangement = Arrangement.spacedBy(6.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      modifier = Modifier.fillMaxWidth(),
+    ) {
+      Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+          .weight(1.2f)
+          .heightIn(min = 42.dp)
+          .testTag("main_qnh_qfe_direction_toggle")
+          .clip(RoundedCornerShape(4.dp))
+          .background(palette.buttonActiveBackground)
+          .border(1.dp, palette.metarAmber, RoundedCornerShape(4.dp))
+          .clickable {
+            manualOverride = true
+            direction = if (direction == PressureCalcDirection.QNH_TO_QFE) {
+              PressureCalcDirection.QFE_TO_QNH
+            } else {
+              PressureCalcDirection.QNH_TO_QFE
+            }
+          }
+          .padding(horizontal = 8.dp, vertical = 6.dp),
+      ) {
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+          Icon(
+            imageVector = Icons.Filled.SwapHoriz,
+            contentDescription = tr("Переключить направление", "Swap conversion direction", "Ugry çalyş"),
+            tint = palette.metarAmber,
+            modifier = Modifier.size(14.dp),
+          )
+          Text(
+            text = direction.label,
+            color = palette.textPrimary,
+            fontSize = 11.5.sp,
+            fontFamily = FontFamily.Monospace,
+            fontWeight = FontWeight.Bold,
+          )
+        }
+      }
+
+      Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+          .weight(1f)
+          .heightIn(min = 42.dp)
+          .testTag("main_qnh_qfe_metar_sync_button")
+          .clip(RoundedCornerShape(4.dp))
+          .background(palette.secondaryFieldBackground)
+          .border(1.dp, if (!manualOverride) palette.headwindPositive else palette.border, RoundedCornerShape(4.dp))
+          .clickable {
+            manualOverride = false
+            direction = PressureCalcDirection.QNH_TO_QFE
+            elevationInput = station.elevationMeters.toString()
+            val qnh = (weather.qnhHpa ?: 1013).toDouble()
+            pressureInput = if (activeUnit == PressureUnit.HPA) {
+              qnh.roundToInt().toString()
+            } else {
+              String.format(Locale.US, "%.2f", UnitConverter.convertHpaToInHg(qnh))
+            }
+          }
+          .padding(horizontal = 6.dp, vertical = 6.dp),
+      ) {
+        Text(
+          text = "METAR ${station.icao}",
+          color = if (!manualOverride) palette.headwindPositive else palette.textPrimary,
+          fontSize = 11.sp,
+          fontFamily = FontFamily.Monospace,
+          fontWeight = FontWeight.SemiBold,
+          maxLines = 1,
+        )
+      }
+
+      Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+          .heightIn(min = 42.dp)
+          .testTag("main_qnh_qfe_std_button")
+          .clip(RoundedCornerShape(4.dp))
+          .background(palette.secondaryFieldBackground)
+          .border(1.dp, palette.border, RoundedCornerShape(4.dp))
+          .clickable {
+            manualOverride = true
+            pressureInput = if (activeUnit == PressureUnit.HPA) "1013" else "29.92"
+          }
+          .padding(horizontal = 10.dp, vertical = 6.dp),
+      ) {
+        Text(
+          text = if (activeUnit == PressureUnit.HPA) "STD 1013" else "29.92",
+          color = palette.textPrimary,
+          fontSize = 11.sp,
+          fontFamily = FontFamily.Monospace,
+          fontWeight = FontWeight.SemiBold,
+        )
+      }
+    }
+
+    // Result cards: QNH | QFE | PA & Delta
+    Row(
+      horizontalArrangement = Arrangement.spacedBy(6.dp),
+      modifier = Modifier
+        .fillMaxWidth()
+        .testTag("main_qnh_qfe_results"),
+    ) {
+      PressureResultCard(
+        title = "QNH (${tr("море", "MSL", "deňiz")})",
+        primaryText = conversion?.let {
+          if (activeUnit == PressureUnit.HPA) "${it.qnhHpa.roundToInt()} $hpaLabel"
+          else "${String.format(Locale.US, "%.2f", it.qnhInHg)} inHg"
+        } ?: "---",
+        secondaryText = conversion?.let {
+          "${it.qnhMmHg} $mmLabel · ${String.format(Locale.US, "%.2f", it.qnhInHg)} inHg"
+        } ?: "--",
+        isHighlighted = direction == PressureCalcDirection.QFE_TO_QNH,
+        testTag = "main_qnh_result_box",
+        modifier = Modifier.weight(1f),
+      )
+
+      PressureResultCard(
+        title = "QFE (${tr("порог", "Field", "zolak")})",
+        primaryText = conversion?.let {
+          if (activeUnit == PressureUnit.HPA) "${it.qfeHpa.roundToInt()} $hpaLabel"
+          else "${String.format(Locale.US, "%.2f", it.qfeInHg)} inHg"
+        } ?: "---",
+        secondaryText = conversion?.let {
+          "${it.qfeMmHg} $mmLabel · ${String.format(Locale.US, "%.2f", it.qfeInHg)} inHg"
+        } ?: "--",
+        isHighlighted = direction == PressureCalcDirection.QNH_TO_QFE,
+        testTag = "main_qfe_result_box",
+        modifier = Modifier.weight(1f),
+      )
+    }
+
+    if (conversion != null) {
+      Row(
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+          .fillMaxWidth()
+          .background(palette.secondaryFieldBackground, RoundedCornerShape(3.dp))
+          .border(0.8.dp, palette.border, RoundedCornerShape(3.dp))
+          .padding(horizontal = 8.dp, vertical = 4.dp),
+      ) {
+        Text(
+          text = "PA: ${conversion.pressureAltitudeFeet} ft (${(conversion.pressureAltitudeFeet / 3.28084).roundToInt()} $mLabel)",
+          color = palette.textSecondary,
+          fontSize = 10.5.sp,
+          fontFamily = FontFamily.Monospace,
+        )
+        Text(
+          text = String.format(Locale.US, "ΔQNH−QFE: +%.1f %s", conversion.baricOffsetHpa, hpaLabel),
+          color = palette.metarAmber,
+          fontSize = 10.5.sp,
+          fontFamily = FontFamily.Monospace,
+          fontWeight = FontWeight.Bold,
+        )
+      }
+    }
   }
 }

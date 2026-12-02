@@ -7,6 +7,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import com.example.domain.LocalizationManager
 import com.example.model.AppLanguage
 import com.example.model.CockpitThemeMode
 
@@ -14,7 +15,11 @@ val LocalAppLanguage = staticCompositionLocalOf { AppLanguage.RU }
 
 @Composable
 fun tr(ru: String, en: String): String =
-  if (LocalAppLanguage.current == AppLanguage.EN) en else ru
+  LocalizationManager.translateFallback(LocalAppLanguage.current, ru, en)
+
+@Composable
+fun tr(ru: String, en: String, tk: String): String =
+  LocalizationManager.pick(LocalAppLanguage.current, ru, en, tk)
 
 private val MeteoDayColorScheme =
   lightColorScheme(

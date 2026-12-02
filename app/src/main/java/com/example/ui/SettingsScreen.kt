@@ -147,7 +147,7 @@ fun SettingsScreen(
 
   val resolvedLang = if (appLanguage != AppLanguage.RU) appLanguage else LocalAppLanguage.current
   CompositionLocalProvider(LocalAppLanguage provides resolvedLang) {
-  val isEn = LocalAppLanguage.current == AppLanguage.EN
+  val lang = LocalAppLanguage.current
   val palette = LocalMeteoPalette.current
   val context = LocalContext.current
   val activeSystem = UnitConverter.resolveUnitSystem(
@@ -211,11 +211,11 @@ fun SettingsScreen(
     abs(primaryRunwayCalc.headwindKt),
     windUnit,
   ).roundToInt()
-  val previewRunwayText = if (isEn) {
-    "RWY ${primaryRunwayCalc.designator}: crosswind $crosswindConverted ${windUnit.label} · head/tail $headwindConverted ${windUnit.label}"
-  } else {
-    "ВПП ${primaryRunwayCalc.designator}: боковой $crosswindConverted ${windUnit.label} · встр./попутн. $headwindConverted ${windUnit.label}"
-  }
+  val previewRunwayText = tr(
+    "ВПП ${primaryRunwayCalc.designator}: боковой $crosswindConverted ${windUnit.label} · встр./попутн. $headwindConverted ${windUnit.label}",
+    "RWY ${primaryRunwayCalc.designator}: crosswind $crosswindConverted ${windUnit.label} · head/tail $headwindConverted ${windUnit.label}",
+    "UGZ ${primaryRunwayCalc.designator}: gapdal $crosswindConverted ${windUnit.label} · öň/arka $headwindConverted ${windUnit.label}",
+  )
 
   Box(
     modifier = modifier
@@ -449,7 +449,7 @@ fun SettingsScreen(
           .padding(12.dp),
       ) {
         Text(
-          text = tr("ПРЕДПРОСМОТР ТАБЛО", "BOARD PREVIEW") + " · ${station.icao} (${station.localizedCity(isEn)})",
+          text = tr("ПРЕДПРОСМОТР ТАБЛО", "BOARD PREVIEW") + " · ${station.icao} (${station.localizedCity(lang)})",
           color = palette.textSecondary,
           fontSize = 11.sp,
           fontWeight = FontWeight.Bold,
@@ -895,9 +895,9 @@ fun SettingsScreen(
             ) {
               Text(
                 text = if (preset == AircraftTypePreset.CUSTOM) {
-                  preset.localizedDisplayName(isEn)
+                  preset.localizedDisplayName(lang)
                 } else {
-                  "${preset.localizedDisplayName(isEn)} (${presetDisp} ${windUnit.label})"
+                  "${preset.localizedDisplayName(lang)} (${presetDisp} ${windUnit.label})"
                 },
                 color = if (selected) palette.metarAmber else palette.textPrimary,
                 fontSize = 11.5.sp,
@@ -1009,28 +1009,32 @@ fun SettingsScreen(
             text = if (crossExceeded) {
               String.format(
                 Locale.US,
-                if (isEn) {
-                  "EXCEEDED on RWY %s: crosswind %.1f %s > limit %.0f %s (%s)"
-                } else {
-                  "ПРЕВЫШЕНИЕ на ВПП %s: боковой %.1f %s > лимита %.0f %s (%s)"
-                },
+                tr(
+                  "ПРЕВЫШЕНИЕ на ВПП %s: боковой %.1f %s > лимита %.0f %s (%s)",
+                  "EXCEEDED on RWY %s: crosswind %.1f %s > limit %.0f %s (%s)",
+                  "UGZ %s boýunça ÇÄKDEN GEÇDI: gapdal %.1f %s > çäk %.0f %s (%s)",
+                ),
                 primaryRunwayCalc.designator,
                 currentCrossDisp,
                 windUnit.label,
                 limitDisp,
                 windUnit.label,
-                alertConfig.resolvedAircraftName(),
+                alertConfig.resolvedAircraftName(lang),
               )
             } else if (!alertConfig.crosswindWarningEnabled) {
-              tr("Контроль ограничения бокового ветра отключён", "Crosswind limit monitoring is disabled")
+              tr(
+                "Контроль ограничения бокового ветра отключён",
+                "Crosswind limit monitoring is disabled",
+                "Gapdal şemal çäk gözegçiligi öçürilen",
+              )
             } else {
               String.format(
                 Locale.US,
-                if (isEn) {
-                  "Within limits on RWY %s: crosswind %.1f %s ≤ limit %.0f %s"
-                } else {
-                  "В норме на ВПП %s: боковой %.1f %s ≤ лимита %.0f %s"
-                },
+                tr(
+                  "В норме на ВПП %s: боковой %.1f %s ≤ лимита %.0f %s",
+                  "Within limits on RWY %s: crosswind %.1f %s ≤ limit %.0f %s",
+                  "UGZ %s kadaly: gapdal %.1f %s ≤ çäk %.0f %s",
+                ),
                 primaryRunwayCalc.designator,
                 currentCrossDisp,
                 windUnit.label,
@@ -1050,7 +1054,7 @@ fun SettingsScreen(
           wind = weather.wind,
           windUnit = windUnit,
           maxCrosswindKt = if (alertConfig.crosswindWarningEnabled) alertConfig.maxCrosswindKt else null,
-          aircraftLabel = alertConfig.resolvedAircraftName(),
+          aircraftLabel = alertConfig.resolvedAircraftName(lang),
           onToggleUnit = {
             val nextUnit = when (windUnit) {
               WindSpeedUnit.KT -> WindSpeedUnit.MPS
@@ -1097,10 +1101,11 @@ fun SettingsScreen(
               )
               Text(
                 text = if (autoRefreshEnabled) {
-                  val desc = AutoRefreshInterval.fromMinutes(autoRefreshIntervalMinutes).localizedDescriptionLabel(isEn)
+                  val desc = AutoRefreshInterval.fromMinutes(autoRefreshIntervalMinutes).localizedDescriptionLabel(lang)
                   tr(
                     "Активно: загрузка METAR/TAF каждые $desc",
                     "Active: fetch METAR/TAF every $desc",
+                    "Işjeň: METAR/TAF her $desc ýüklenýär",
                   )
                 } else {
                   tr(
@@ -1161,7 +1166,7 @@ fun SettingsScreen(
                 .padding(horizontal = 8.dp, vertical = 10.dp),
             ) {
               Text(
-                text = interval.localizedLabel(isEn),
+                text = interval.localizedLabel(lang),
                 color = when {
                   selected && autoRefreshEnabled -> palette.metarAmber
                   selected -> palette.textPrimary
@@ -1335,7 +1340,7 @@ fun SettingsScreen(
         }
       }
 
-      // Section 4.5: Interface Language (Русский / English)
+      // Section 4.5: Interface Language (Русский / English / Türkmençe)
       val currentLang = if (appLanguage != AppLanguage.RU) appLanguage else LocalAppLanguage.current
       Column(
         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -1353,36 +1358,44 @@ fun SettingsScreen(
         ) {
           Icon(
             imageVector = Icons.Filled.Language,
-            contentDescription = tr("Язык интерфейса", "Interface Language"),
+            contentDescription = tr("Язык интерфейса", "Interface Language", "Interfeýs dili"),
             tint = palette.metarAmber,
             modifier = Modifier.size(20.dp),
           )
           Column {
             Text(
-              text = tr("Язык интерфейса / Interface Language", "Interface Language / Язык интерфейса"),
+              text = tr(
+                "Язык интерфейса / Language / Dil",
+                "Interface Language / Dil",
+                "Interfeýs dili / Language",
+              ),
               color = palette.textPrimary,
               fontSize = 14.sp,
               fontWeight = FontWeight.Bold,
             )
             Text(
-              text = tr("Русский (по умолчанию) или English", "Russian (default) or English"),
+              text = tr(
+                "Русский (по умолчанию), English или Türkmençe",
+                "Russian (default), English or Türkmençe",
+                "Rusça (deslapky), Iňlisçe ýa-da Türkmençe",
+              ),
               color = palette.textSecondary,
               fontSize = 11.5.sp,
             )
           }
         }
         Row(
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
           modifier = Modifier.fillMaxWidth(),
         ) {
-          AppLanguage.entries.forEach { lang ->
-            val selected = currentLang == lang
+          AppLanguage.entries.forEach { langOption ->
+            val selected = currentLang == langOption
             Box(
               contentAlignment = Alignment.Center,
               modifier = Modifier
                 .weight(1f)
                 .heightIn(min = 48.dp)
-                .testTag("settings_language_${lang.name}")
+                .testTag("settings_language_${langOption.name}")
                 .clip(RoundedCornerShape(4.dp))
                 .background(if (selected) palette.buttonActiveBackground else palette.secondaryFieldBackground)
                 .border(
@@ -1390,14 +1403,19 @@ fun SettingsScreen(
                   color = if (selected) palette.metarAmber else palette.border,
                   shape = RoundedCornerShape(4.dp),
                 )
-                .clickable { onSelectAppLanguage(lang) }
-                .padding(horizontal = 10.dp, vertical = 10.dp),
+                .clickable { onSelectAppLanguage(langOption) }
+                .padding(horizontal = 6.dp, vertical = 8.dp),
             ) {
               Text(
-                text = if (lang == AppLanguage.RU) "Русский (RU)" else "English (EN)",
+                text = when (langOption) {
+                  AppLanguage.RU -> "Русский (RU)"
+                  AppLanguage.EN -> "English (EN)"
+                  AppLanguage.TK -> "Türkmençe (TK)"
+                },
                 color = if (selected) palette.metarAmber else palette.textPrimary,
-                fontSize = 13.sp,
+                fontSize = 11.5.sp,
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                textAlign = TextAlign.Center,
               )
             }
           }

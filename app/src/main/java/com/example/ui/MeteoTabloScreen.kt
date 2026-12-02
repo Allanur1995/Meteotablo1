@@ -57,9 +57,11 @@ import com.example.model.WindSpeedUnit
 import com.example.ui.components.AirportSearchBar
 import com.example.ui.components.CenterWeatherPanel
 import com.example.ui.components.CrosswindCalculatorDialog
+import com.example.ui.components.D3WindCompassRoseCard
 import com.example.ui.components.DispatcherBriefingCard
 import com.example.ui.components.DualRunwayWindRosePanel
 import com.example.ui.components.ExportWeatherDialog
+import com.example.ui.components.InlineQnhQfeConverterCard
 import com.example.ui.components.LogViewerDialog
 import com.example.ui.components.MetarTafFooter
 import com.example.ui.components.MeteoTopToolbar
@@ -234,12 +236,13 @@ fun MeteoTabloContent(
       qnhTrend24h = uiState.qnhTrend24h,
       weatherHistory24h = uiState.weatherHistory24h,
     )
-    val summaryText = WeatherReportFormatter.buildTextSummary(payload)
-    val shareTitle = if (uiState.appLanguage == AppLanguage.EN) {
-      "Share weather report ${uiState.station.icao}"
-    } else {
-      "Поделиться сводкой ${uiState.station.icao}"
-    }
+    val summaryText = WeatherReportFormatter.buildTextSummary(payload, language = uiState.appLanguage)
+    val shareTitle = com.example.domain.LocalizationManager.pick(
+      uiState.appLanguage,
+      "Поделиться сводкой ${uiState.station.icao}",
+      "Share weather report ${uiState.station.icao}",
+      "${uiState.station.icao} howa hasabatyny paýlaş",
+    )
     runCatching {
       val shareIntent = Intent(Intent.ACTION_SEND).apply {
         type = "text/plain"
@@ -785,14 +788,15 @@ fun MeteoTabloContent(
                 tr(
                   "ПРЕВЫШЕНИЕ БОКОВОГО ВЕТРА (%s · ВПП %s): %.1f%s %s > лимита %.0f %s",
                   "CROSSWIND LIMIT EXCEEDED (%s · RWY %s): %.1f%s %s > limit %.0f %s",
+                  "GAPDAL ŞEMAL ÇÄKDEN GEÇDI (%s · UGZ %s): %.1f%s %s > çäk %.0f %s",
                 ),
-                uiState.alertConfig.resolvedAircraftName(),
+                uiState.alertConfig.resolvedAircraftName(uiState.appLanguage),
                 uiState.primaryRunwayCalc.designator,
                 crossVal,
                 gustNote,
-                uiState.windUnit.label,
+                uiState.windUnit.localizedLabel(uiState.appLanguage),
                 limitVal,
-                uiState.windUnit.label,
+                uiState.windUnit.localizedLabel(uiState.appLanguage),
               ),
               color = palette.tailwindNegative,
               fontSize = 11.5.sp,
@@ -990,6 +994,50 @@ fun MeteoTabloContent(
             onOpenManageRunways = { showRunwayManagerDialog = true },
             onSelectRunwayPair = onSelectRunwayPair,
           )
+
+          if (isWideLayout) {
+            Row(
+              horizontalArrangement = Arrangement.spacedBy(10.dp),
+              verticalAlignment = Alignment.Top,
+              modifier = Modifier.fillMaxWidth(),
+            ) {
+              D3WindCompassRoseCard(
+                station = uiState.station,
+                primaryCalc = uiState.primaryRunwayCalc,
+                reciprocalCalc = uiState.reciprocalRunwayCalc,
+                wind = uiState.weather.wind,
+                windUnit = uiState.windUnit,
+                alertConfig = uiState.alertConfig,
+                themeMode = uiState.themeMode,
+                onToggleWindUnit = onToggleWindUnit,
+                modifier = Modifier.weight(1f),
+              )
+              InlineQnhQfeConverterCard(
+                station = uiState.station,
+                weather = uiState.weather,
+                boardPressureUnit = uiState.pressureUnit,
+                onOpenFullCalculator = { showPressureUtility = true },
+                modifier = Modifier.weight(1f),
+              )
+            }
+          } else {
+            D3WindCompassRoseCard(
+              station = uiState.station,
+              primaryCalc = uiState.primaryRunwayCalc,
+              reciprocalCalc = uiState.reciprocalRunwayCalc,
+              wind = uiState.weather.wind,
+              windUnit = uiState.windUnit,
+              alertConfig = uiState.alertConfig,
+              themeMode = uiState.themeMode,
+              onToggleWindUnit = onToggleWindUnit,
+            )
+            InlineQnhQfeConverterCard(
+              station = uiState.station,
+              weather = uiState.weather,
+              boardPressureUnit = uiState.pressureUnit,
+              onOpenFullCalculator = { showPressureUtility = true },
+            )
+          }
         }
       }
     }
@@ -1095,7 +1143,7 @@ fun MeteoTabloContent(
       windUnit = uiState.windUnit,
       onToggleUnit = onToggleWindUnit,
       maxCrosswindKt = activeLimit,
-      aircraftLabel = uiState.alertConfig.resolvedAircraftName(),
+      aircraftLabel = uiState.alertConfig.resolvedAircraftName(uiState.appLanguage),
       onDismiss = { showCrosswindCalculator = false },
     )
   }

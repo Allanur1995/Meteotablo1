@@ -1,6 +1,7 @@
 package com.example.domain
 
 import com.example.model.AirportStation
+import com.example.model.AppLanguage
 import com.example.model.DecodedWeather
 import kotlin.math.exp
 import kotlin.math.roundToInt
@@ -17,13 +18,43 @@ data class AviationPerformanceMetrics(
   val fogRiskWarning: Boolean,
   val icingRiskWarning: Boolean,
 ) {
-  fun advisorySummary(): String {
+  fun advisorySummary(language: AppLanguage = AppLanguage.RU): String {
     val tags = buildList {
-      if (highDensityAltitudeWarning) add("Выс. DA (+${(densityAltitudeFeet ?: 0) - elevationFeet} ft)")
-      if (fogRiskWarning) add("Риск тумана (ΔT=${dewPointSpreadC}°)")
-      if (icingRiskWarning) add("Усл. обледенения")
+      if (highDensityAltitudeWarning) {
+        val delta = (densityAltitudeFeet ?: 0) - elevationFeet
+        add(
+          when (language) {
+            AppLanguage.RU -> "Выс. DA (+$delta ft)"
+            AppLanguage.EN -> "High DA (+$delta ft)"
+            AppLanguage.TK -> "Ýokary DA (+$delta ft)"
+          },
+        )
+      }
+      if (fogRiskWarning) {
+        add(
+          when (language) {
+            AppLanguage.RU -> "Риск тумана (ΔT=${dewPointSpreadC}°)"
+            AppLanguage.EN -> "Fog risk (ΔT=${dewPointSpreadC}°)"
+            AppLanguage.TK -> "Duman howpy (ΔT=${dewPointSpreadC}°)"
+          },
+        )
+      }
+      if (icingRiskWarning) {
+        add(
+          when (language) {
+            AppLanguage.RU -> "Усл. обледенения"
+            AppLanguage.EN -> "Icing risk"
+            AppLanguage.TK -> "Buzlama howpy"
+          },
+        )
+      }
     }
-    return if (tags.isEmpty()) "Норма МСА" else tags.joinToString(" · ")
+    val okText = when (language) {
+      AppLanguage.RU -> "Норма МСА"
+      AppLanguage.EN -> "ISA Normal"
+      AppLanguage.TK -> "ISA Kadaly"
+    }
+    return if (tags.isEmpty()) okText else tags.joinToString(" · ")
   }
 }
 
@@ -73,7 +104,17 @@ object AviationPerformanceCalculator {
           p.contains("снег", ignoreCase = true) ||
           p.contains("морось", ignoreCase = true) ||
           p.contains("туман", ignoreCase = true) ||
-          p.contains("голол", ignoreCase = true)
+          p.contains("голол", ignoreCase = true) ||
+          p.contains("rain", ignoreCase = true) ||
+          p.contains("snow", ignoreCase = true) ||
+          p.contains("drizzle", ignoreCase = true) ||
+          p.contains("fog", ignoreCase = true) ||
+          p.contains("freezing", ignoreCase = true) ||
+          p.contains("ýagyş", ignoreCase = true) ||
+          p.contains("gar", ignoreCase = true) ||
+          p.contains("çisňi", ignoreCase = true) ||
+          p.contains("duman", ignoreCase = true) ||
+          p.contains("doňýan", ignoreCase = true)
       }
     val icingRisk = temp != null && temp in -15..2 && (hasMoisture || (spread != null && spread <= 3))
 

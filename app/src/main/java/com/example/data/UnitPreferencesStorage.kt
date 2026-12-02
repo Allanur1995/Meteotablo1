@@ -22,22 +22,31 @@ enum class AutoRefreshInterval(
   val descriptionLabel: String
     get() = if (minutes == 1) "60 сек" else "$minutes мин"
 
-  fun localizedLabel(isEnglish: Boolean): String = if (isEnglish) {
-    if (minutes == 1) "60 sec" else "$minutes min"
-  } else {
-    label
+  fun localizedLabel(isEnglish: Boolean): String =
+    localizedLabel(if (isEnglish) AppLanguage.EN else AppLanguage.RU)
+
+  fun localizedLabel(language: AppLanguage): String = when (language) {
+    AppLanguage.RU -> label
+    AppLanguage.EN -> if (minutes == 1) "60 sec" else "$minutes min"
+    AppLanguage.TK -> if (minutes == 1) "60 sek" else "$minutes min"
   }
 
-  fun localizedShortLabel(isEnglish: Boolean): String = if (isEnglish) {
-    if (minutes == 1) "60s" else "${minutes}m"
-  } else {
-    shortLabel
+  fun localizedShortLabel(isEnglish: Boolean): String =
+    localizedShortLabel(if (isEnglish) AppLanguage.EN else AppLanguage.RU)
+
+  fun localizedShortLabel(language: AppLanguage): String = when (language) {
+    AppLanguage.RU -> shortLabel
+    AppLanguage.EN -> if (minutes == 1) "60s" else "${minutes}m"
+    AppLanguage.TK -> if (minutes == 1) "60s" else "${minutes}m"
   }
 
-  fun localizedDescriptionLabel(isEnglish: Boolean): String = if (isEnglish) {
-    if (minutes == 1) "60 sec" else "$minutes min"
-  } else {
-    descriptionLabel
+  fun localizedDescriptionLabel(isEnglish: Boolean): String =
+    localizedDescriptionLabel(if (isEnglish) AppLanguage.EN else AppLanguage.RU)
+
+  fun localizedDescriptionLabel(language: AppLanguage): String = when (language) {
+    AppLanguage.RU -> descriptionLabel
+    AppLanguage.EN -> if (minutes == 1) "60 sec" else "$minutes min"
+    AppLanguage.TK -> if (minutes == 1) "60 sek" else "$minutes min"
   }
 
   companion object {

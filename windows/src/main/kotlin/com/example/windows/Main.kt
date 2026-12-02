@@ -4,10 +4,14 @@ import javax.swing.SwingUtilities
 import javax.swing.UIManager
 
 fun main() {
+  System.setProperty("java.net.preferIPv4Stack", "true")
   System.setProperty("java.net.useSystemProxies", "true")
+  System.setProperty("jdk.http.auth.tunneling.disabledSchemes", "")
+  System.setProperty("jdk.http.auth.proxying.disabledSchemes", "")
   System.setProperty("awt.useSystemAAFontSettings", "on")
   System.setProperty("swing.aatext", "true")
   System.setProperty("file.encoding", "UTF-8")
+  WindowsSystemProxyResolver.installHooks()
 
   SwingUtilities.invokeLater {
     runCatching {

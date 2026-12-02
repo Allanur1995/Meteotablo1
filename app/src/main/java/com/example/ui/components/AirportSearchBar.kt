@@ -78,7 +78,7 @@ fun AirportSearchBar(
   modifier: Modifier = Modifier,
 ) {
   val palette = LocalMeteoPalette.current
-  val isEn = LocalAppLanguage.current == AppLanguage.EN
+  val lang = LocalAppLanguage.current
   val context = LocalContext.current
   val focusManager = LocalFocusManager.current
   val keyboardController = LocalSoftwareKeyboardController.current
@@ -152,11 +152,12 @@ fun AirportSearchBar(
     val parsedLat = latInput.trim().replace(',', '.').toDoubleOrNull()
     val parsedLon = lonInput.trim().replace(',', '.').toDoubleOrNull()
     if (parsedLat == null || parsedLon == null || parsedLat !in -90.0..90.0 || parsedLon !in -180.0..180.0) {
-      coordError = if (isEn) {
-        "Enter valid coordinates: latitude -90..90, longitude -180..180"
-      } else {
-        "Введите корректные координаты: широта -90..90, долгота -180..180"
-      }
+      coordError = com.example.domain.LocalizationManager.pick(
+        lang,
+        "Введите корректные координаты: широта -90..90, долгота -180..180",
+        "Enter valid coordinates: latitude -90..90, longitude -180..180",
+        "Dogry koordinatalary giriziň: giňlik -90..90, uzaklyk -180..180",
+      )
       return
     }
     coordError = null
@@ -591,7 +592,7 @@ fun AirportSearchBar(
               fontWeight = FontWeight.ExtraBold,
             )
             Text(
-              text = station.city,
+              text = station.localizedCity(lang),
               color = palette.textPrimary,
               fontSize = 11.5.sp,
             )

@@ -62,12 +62,12 @@ fun ExportWeatherDialog(
   onDismiss: () -> Unit,
 ) {
   val palette = LocalMeteoPalette.current
-  val isEn = LocalAppLanguage.current == AppLanguage.EN
+  val lang = LocalAppLanguage.current
   val context = LocalContext.current
   val clipboardManager = LocalClipboardManager.current
 
-  val summaryText = remember(payload) {
-    WeatherReportFormatter.buildTextSummary(payload)
+  val summaryText = remember(payload, lang) {
+    WeatherReportFormatter.buildTextSummary(payload, language = lang)
   }
   val baseFileName = remember(payload) {
     WeatherReportFormatter.suggestedFileBaseName(payload.station, payload.weather)
@@ -82,16 +82,22 @@ fun ExportWeatherDialog(
     if (uri != null) {
       val result = AndroidWeatherReportExporter.exportPdfToUri(context, uri, payload)
       result.onSuccess {
-        val msg = if (isEn) "PDF summary ${payload.station.icao} saved" else "PDF-сводка ${payload.station.icao} сохранена"
+        val msg = com.example.domain.LocalizationManager.pick(
+          lang,
+          "PDF-сводка ${payload.station.icao} сохранена",
+          "PDF summary ${payload.station.icao} saved",
+          "${payload.station.icao} PDF hasabaty ýatda saklandy",
+        )
         statusMessage = msg
         isErrorStatus = false
         onExportLogged(msg)
       }.onFailure { err ->
-        val msg = if (isEn) {
-          "PDF save error: ${err.message ?: "unknown error"}"
-        } else {
-          "Ошибка сохранения PDF: ${err.message ?: "неизвестная ошибка"}"
-        }
+        val msg = com.example.domain.LocalizationManager.pick(
+          lang,
+          "Ошибка сохранения PDF: ${err.message ?: "неизвестная ошибка"}",
+          "PDF save error: ${err.message ?: "unknown error"}",
+          "PDF ýatda saklama ýalňyşlygy: ${err.message ?: "näbelli ýalňyşlyk"}",
+        )
         statusMessage = msg
         isErrorStatus = true
         onExportLogged(msg)
@@ -105,16 +111,22 @@ fun ExportWeatherDialog(
     if (uri != null) {
       val result = AndroidWeatherReportExporter.exportTextToUri(context, uri, payload)
       result.onSuccess {
-        val msg = if (isEn) "Text summary ${payload.station.icao} saved" else "Текстовая сводка ${payload.station.icao} сохранена"
+        val msg = com.example.domain.LocalizationManager.pick(
+          lang,
+          "Текстовая сводка ${payload.station.icao} сохранена",
+          "Text summary ${payload.station.icao} saved",
+          "${payload.station.icao} tekst hasabaty ýatda saklandy",
+        )
         statusMessage = msg
         isErrorStatus = false
         onExportLogged(msg)
       }.onFailure { err ->
-        val msg = if (isEn) {
-          "TXT save error: ${err.message ?: "unknown error"}"
-        } else {
-          "Ошибка сохранения TXT: ${err.message ?: "неизвестная ошибка"}"
-        }
+        val msg = com.example.domain.LocalizationManager.pick(
+          lang,
+          "Ошибка сохранения TXT: ${err.message ?: "неизвестная ошибка"}",
+          "TXT save error: ${err.message ?: "unknown error"}",
+          "TXT ýatda saklama ýalňyşlygy: ${err.message ?: "näbelli ýalňyşlyk"}",
+        )
         statusMessage = msg
         isErrorStatus = true
         onExportLogged(msg)
@@ -230,11 +242,12 @@ fun ExportWeatherDialog(
           OutlinedButton(
             onClick = {
               clipboardManager.setText(AnnotatedString(summaryText))
-              statusMessage = if (isEn) {
-                "Text summary ${payload.station.icao} copied to clipboard"
-              } else {
-                "Текстовая сводка ${payload.station.icao} скопирована в буфер"
-              }
+              statusMessage = com.example.domain.LocalizationManager.pick(
+                lang,
+                "Текстовая сводка ${payload.station.icao} скопирована в буфер",
+                "Text summary ${payload.station.icao} copied to clipboard",
+                "${payload.station.icao} tekst hasabaty göçürildi",
+              )
               isErrorStatus = false
             },
             shape = RoundedCornerShape(4.dp),
@@ -263,15 +276,21 @@ fun ExportWeatherDialog(
                 context.startActivity(
                   Intent.createChooser(
                     shareIntent,
-                    if (isEn) "Share summary ${payload.station.icao}" else "Поделиться сводкой ${payload.station.icao}",
+                    com.example.domain.LocalizationManager.pick(
+                      lang,
+                      "Поделиться сводкой ${payload.station.icao}",
+                      "Share summary ${payload.station.icao}",
+                      "${payload.station.icao} hasabatyny paýlaş",
+                    ),
                   ),
                 )
               }.onFailure { err ->
-                statusMessage = if (isEn) {
-                  "Unable to open share sheet: ${err.message ?: ""}"
-                } else {
-                  "Не удалось открыть меню отправки: ${err.message ?: ""}"
-                }
+                statusMessage = com.example.domain.LocalizationManager.pick(
+                  lang,
+                  "Не удалось открыть меню отправки: ${err.message ?: ""}",
+                  "Unable to open share sheet: ${err.message ?: ""}",
+                  "Paýlaşmak menýusyny açyp bolmady: ${err.message ?: ""}",
+                )
                 isErrorStatus = true
               }
             },

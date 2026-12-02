@@ -89,7 +89,7 @@ fun MyAirportsBar(
   modifier: Modifier = Modifier,
 ) {
   val palette = LocalMeteoPalette.current
-  val isEn = LocalAppLanguage.current == AppLanguage.EN
+  val lang = LocalAppLanguage.current
   val focusManager = LocalFocusManager.current
   val keyboardController = LocalSoftwareKeyboardController.current
 
@@ -414,7 +414,7 @@ fun MyAirportsBar(
                     fontWeight = FontWeight.ExtraBold,
                   )
                   Text(
-                    text = station.localizedCity(isEn),
+                    text = station.localizedCity(lang),
                     color = palette.textPrimary,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold,
@@ -544,7 +544,7 @@ fun MyAirportsBar(
                 )
                 if (catalogInfo != null && catalogInfo.city.isNotBlank()) {
                   Text(
-                    text = catalogInfo.localizedCity(isEn),
+                    text = catalogInfo.localizedCity(lang),
                     color = palette.textSecondary,
                     fontSize = 11.sp,
                     maxLines = 1,
@@ -659,7 +659,7 @@ fun MyAirportsBar(
                     .padding(horizontal = 8.dp, vertical = 6.dp),
                 ) {
                   Text(
-                    text = "${preset.icao} · ${preset.localizedCity(isEn)}",
+                    text = "${preset.icao} · ${preset.localizedCity(lang)}",
                     color = palette.textPrimary,
                     fontSize = 11.sp,
                     fontFamily = FontFamily.Monospace,

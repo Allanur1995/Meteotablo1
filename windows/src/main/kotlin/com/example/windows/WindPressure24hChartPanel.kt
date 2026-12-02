@@ -4,6 +4,7 @@ import com.example.data.AirportCatalog
 import com.example.domain.D3TrendChartPoint
 import com.example.domain.D3TrendsChartDataBuilder
 import com.example.domain.D3TrendsDashboardModel
+import com.example.domain.LocalizationManager
 import com.example.domain.UnitConverter
 import com.example.model.AppLanguage
 import com.example.model.PressureUnit
@@ -96,7 +97,7 @@ class WindPressure24hChartPanel(
   private var currentUnitSystem: UnitSystem = UnitSystem.IMPERIAL
   private var lastState: DesktopUiState? = null
   private var showVisibilityMode: Boolean = true
-  private var lastTableEnglish: Boolean? = null
+  private var lastTableLanguage: AppLanguage? = null
 
   init {
     border = BorderFactory.createEmptyBorder(8, 8, 8, 8)
@@ -204,47 +205,55 @@ class WindPressure24hChartPanel(
       pressureUnit = state.pressureUnit,
     )
 
-    val en = state.appLanguage == AppLanguage.EN
-    titleLabel.text = if (en) {
-      "24h METAR History & Trends · ${model.icao} (${model.city})"
-    } else {
-      "24ч История METAR и Тренды · ${model.icao} (${model.city})"
-    }
+    val lang = state.appLanguage
+    val cityDisp = targetStation.localizedCity(lang)
+    val windU = state.windUnit.localizedLabel(lang)
+    val pressU = state.pressureUnit.localizedLabel(lang)
+    val ptsLabel = LocalizationManager.pick(lang, "точек", "pts", "nokat")
+
+    titleLabel.text = LocalizationManager.pick(
+      lang,
+      "24ч История METAR и Тренды · ${model.icao} ($cityDisp)",
+      "24h METAR History & Trends · ${model.icao} ($cityDisp)",
+      "24 sag METAR Taryhy we Trendler · ${model.icao} ($cityDisp)",
+    )
     titleLabel.foreground = pal.textPrimary
     subtitleLabel.text = if (showVisibilityMode) {
-      if (en) {
-        "Left Axis: Wind/Gusts (${state.windUnit.label}) · Right Axis: Visibility (km) · ${model.points.size} pts"
-      } else {
-        "Ось слева: Ветер/Порывы (${state.windUnit.label}) · Ось справа: Видимость (км) · ${model.points.size} точек"
-      }
+      LocalizationManager.pick(
+        lang,
+        "Ось слева: Ветер/Порывы ($windU) · Ось справа: Видимость (км) · ${model.points.size} $ptsLabel",
+        "Left Axis: Wind/Gusts ($windU) · Right Axis: Visibility (km) · ${model.points.size} $ptsLabel",
+        "Çep ok: Şemal/Güýçlenme ($windU) · Sag ok: Görüş (km) · ${model.points.size} $ptsLabel",
+      )
     } else {
-      if (en) {
-        "Left Axis: Wind/Gusts (${state.windUnit.label}) · Right Axis: QNH (${state.pressureUnit.label}) · ${model.points.size} pts"
-      } else {
-        "Ось слева: Ветер/Порывы (${state.windUnit.label}) · Ось справа: QNH (${state.pressureUnit.label}) · ${model.points.size} точек"
-      }
+      LocalizationManager.pick(
+        lang,
+        "Ось слева: Ветер/Порывы ($windU) · Ось справа: QNH ($pressU) · ${model.points.size} $ptsLabel",
+        "Left Axis: Wind/Gusts ($windU) · Right Axis: QNH ($pressU) · ${model.points.size} $ptsLabel",
+        "Çep ok: Şemal/Güýçlenme ($windU) · Sag ok: QNH ($pressU) · ${model.points.size} $ptsLabel",
+      )
     }
     subtitleLabel.foreground = pal.textSecondary
 
     val isLoadingTarget = state.loadingHistoryIcao?.equals(activeIcao, ignoreCase = true) == true || state.isLoadingHistory
     refreshBtn.isEnabled = !isLoadingTarget
     refreshBtn.text = if (isLoadingTarget) {
-      if (en) "Loading..." else "Загрузка..."
+      LocalizationManager.pick(lang, "Загрузка...", "Loading...", "Ýüklenýär...")
     } else {
-      if (en) "Refresh 24h" else "Обновить 24ч"
+      LocalizationManager.pick(lang, "Обновить 24ч", "Refresh 24h", "24 sag täzele")
     }
     modeToggleBtn.text = if (showVisibilityMode) {
-      if (en) "Trend: Wind + Visibility" else "Тренд: Ветер + Видимость"
+      LocalizationManager.pick(lang, "Тренд: Ветер + Видимость", "Trend: Wind + Visibility", "Trend: Şemal + Görüş")
     } else {
-      if (en) "Trend: Wind + QNH" else "Тренд: Ветер + QNH"
+      LocalizationManager.pick(lang, "Тренд: Ветер + QNH", "Trend: Wind + QNH", "Trend: Şemal + QNH")
     }
     unitToggleBtn.text = if (currentUnitSystem == UnitSystem.METRIC) {
-      if (en) "Metric (hPa, m/s)" else "Metric (hPa, м/с)"
+      LocalizationManager.pick(lang, "Metric (гПа, м/с)", "Metric (hPa, m/s)", "Metrik (gPa, m/s)")
     } else {
       "Imperial (inHg, kt)"
     }
-    exportBtn.text = if (en) "Export TXT / HTML" else "Экспорт TXT / HTML"
-    backBtn.text = if (en) "← Board" else "← На табло"
+    exportBtn.text = LocalizationManager.pick(lang, "Экспорт TXT / HTML", "Export TXT / HTML", "Eksport TXT / HTML")
+    backBtn.text = LocalizationManager.pick(lang, "← На табло", "← Board", "← Tablo")
 
     DesktopThemeHelper.applyThemeTree(this, pal, skipComponents = setOf(chartCanvas))
     background = pal.bezelSurface
@@ -290,10 +299,10 @@ class WindPressure24hChartPanel(
     airportChipsPanel.revalidate()
     airportChipsPanel.repaint()
 
-    windKpiTitle.text = if (en) "24h Wind" else "Ветер за 24ч"
-    visKpiTitle.text = if (en) "Visibility" else "Видимость"
-    qnhKpiTitle.text = if (en) "QNH Pressure" else "Давление QNH"
-    countKpiTitle.text = if (en) "24h Observations" else "Наблюдений 24ч"
+    windKpiTitle.text = LocalizationManager.pick(lang, "Ветер за 24ч", "24h Wind", "24 sag şemal")
+    visKpiTitle.text = LocalizationManager.pick(lang, "Видимость", "Visibility", "Görüş")
+    qnhKpiTitle.text = LocalizationManager.pick(lang, "Давление QNH", "QNH Pressure", "QNH basyşy")
+    countKpiTitle.text = LocalizationManager.pick(lang, "Наблюдений 24ч", "24h Observations", "24 sag syn")
     listOf(windKpiCard, visKpiCard, qnhKpiCard, countKpiCard).forEach { card ->
       card.background = pal.fieldBackground
       card.border = BorderFactory.createCompoundBorder(
@@ -308,18 +317,23 @@ class WindPressure24hChartPanel(
     visKpiValue.foreground = pal.headwindPositive
     qnhKpiValue.text = "${model.formattedPressureRange()} · Δ ${model.formattedPressureDelta()}"
     qnhKpiValue.foreground = pal.accentCyan
-    countKpiValue.text = if (en) "${entries.size} reports (24h)" else "${entries.size} сводок (24ч)"
+    countKpiValue.text = LocalizationManager.pick(
+      lang,
+      "${entries.size} сводок (24ч)",
+      "${entries.size} reports (24h)",
+      "${entries.size} maglumat (24 sag)",
+    )
     countKpiValue.foreground = pal.textPrimary
 
-    chartCanvas.updateModel(model, pal, showVisibilityMode, en)
+    chartCanvas.updateModel(model, pal, showVisibilityMode, lang == AppLanguage.EN, lang)
 
-    if (lastTableEnglish != en) {
-      lastTableEnglish = en
+    if (lastTableLanguage != lang) {
+      lastTableLanguage = lang
       historyModel.setColumnIdentifiers(
-        if (en) {
-          arrayOf("UTC", "Wind", "Gusts", "Visibility", "Ceiling", "QNH", "T / DP", "METAR")
-        } else {
-          arrayOf("UTC", "Ветер", "Порывы", "Видимость", "ВНГО", "QNH", "T / DP", "METAR")
+        when (lang) {
+          AppLanguage.RU -> arrayOf("UTC", "Ветер", "Порывы", "Видимость", "ВНГО", "QNH", "T / DP", "METAR")
+          AppLanguage.EN -> arrayOf("UTC", "Wind", "Gusts", "Visibility", "Ceiling", "QNH", "T / DP", "METAR")
+          AppLanguage.TK -> arrayOf("UTC", "Şemal", "Güýçlenme", "Görüş", "Aşaky araçäk", "QNH", "T / Çygl.", "METAR")
         },
       )
     }
@@ -334,22 +348,24 @@ class WindPressure24hChartPanel(
     }
     (historyTable.parent as? javax.swing.JViewport)?.background = pal.panelSurface
     historyModel.rowCount = 0
+    val kmUnit = LocalizationManager.pick(lang, "км", "km", "km")
+    val mUnit = LocalizationManager.pick(lang, "м", "m", "m")
     entries.sortedByDescending { it.observedAtMillis }.forEach { entry ->
       val spd = UnitConverter.formatWindSpeedValue(entry.windSpeedKt, state.windUnit)
-      val gust = entry.gustKt?.let { "${UnitConverter.formatWindSpeedValue(it, state.windUnit)} ${state.windUnit.label}" } ?: "—"
+      val gust = entry.gustKt?.let { "${UnitConverter.formatWindSpeedValue(it, state.windUnit)} $windU" } ?: "—"
       val vis = entry.visibilityMeters?.let {
-        if (it >= 9999) (if (en) "≥10 km" else "≥10 км") else (if (en) "$it m" else "$it м")
+        if (it >= 9999) "≥10 $kmUnit" else "$it $mUnit"
       } ?: "—"
       val ceil = entry.ceilingFeet?.let { "$it ft" } ?: "—"
       val qnh = when (state.pressureUnit) {
-        PressureUnit.HPA -> entry.qnhHpa?.let { if (en) "$it hPa" else "$it гПа" } ?: "—"
-        PressureUnit.INHG -> entry.qnhInHg?.let { String.format(Locale.US, if (en) "%.2f inHg" else "%.2f дм", it) } ?: "—"
+        PressureUnit.HPA -> entry.qnhHpa?.let { "$it $pressU" } ?: "—"
+        PressureUnit.INHG -> entry.qnhInHg?.let { String.format(Locale.US, "%.2f $pressU", it) } ?: "—"
       }
       val tdp = "${entry.temperatureC ?: "--"}/${entry.dewPointC ?: "--"} °C"
       historyModel.addRow(
         arrayOf(
           entry.observationTimeUtc,
-          "$spd ${state.windUnit.label}",
+          "$spd $windU",
           gust,
           vis,
           ceil,
@@ -367,7 +383,7 @@ private class DualAxisChartCanvas : JPanel() {
   private var palette: DesktopPalette = DayDesktopPalette
   private var hoveredIndex: Int? = null
   private var visibilityMode: Boolean = true
-  private var isEnglish: Boolean = false
+  private var language: AppLanguage = AppLanguage.RU
 
   init {
     preferredSize = Dimension(880, 290)
@@ -385,11 +401,17 @@ private class DualAxisChartCanvas : JPanel() {
     })
   }
 
-  fun updateModel(newModel: D3TrendsDashboardModel, newPalette: DesktopPalette, showVisibility: Boolean, isEnglish: Boolean = false) {
+  fun updateModel(
+    newModel: D3TrendsDashboardModel,
+    newPalette: DesktopPalette,
+    showVisibility: Boolean,
+    isEnglish: Boolean = false,
+    language: AppLanguage = if (isEnglish) AppLanguage.EN else AppLanguage.RU,
+  ) {
     model = newModel
     palette = newPalette
     visibilityMode = showVisibility
-    this.isEnglish = isEnglish
+    this.language = language
     background = newPalette.fieldBackground
     border = BorderFactory.createLineBorder(newPalette.border, 1)
     repaint()
@@ -421,11 +443,12 @@ private class DualAxisChartCanvas : JPanel() {
       if (m == null || pts.isEmpty()) {
         g2.color = palette.textMuted
         g2.font = Font("Segoe UI", Font.PLAIN, 13)
-        val msg = if (isEnglish) {
-          "Click \"Refresh 24h\" to load archived wind, visibility and QNH reports"
-        } else {
-          "Нажмите «Обновить 24ч» для загрузки архивных сводок ветра, видимости и давления"
-        }
+        val msg = LocalizationManager.pick(
+          language,
+          "Нажмите «Обновить 24ч» для загрузки архивных сводок ветра, видимости и давления",
+          "Click \"Refresh 24h\" to load archived wind, visibility and QNH reports",
+          "24 sagat şemal, görüş we QNH taryhyny ýüklemek üçin «24 sag täzele» basyň",
+        )
         val fm = g2.fontMetrics
         g2.drawString(msg, ((width - fm.stringWidth(msg)) / 2).coerceAtLeast(16), height / 2)
         return
@@ -468,7 +491,7 @@ private class DualAxisChartCanvas : JPanel() {
         if (visibilityMode) {
           val visTick = (10.0 * ratio)
           g2.color = visColor
-          val unitKm = if (isEnglish) "km" else "км"
+          val unitKm = LocalizationManager.pick(language, "км", "km", "km")
           g2.drawString("${String.format(Locale.US, "%.1f", visTick)}$unitKm", (right + 6).toInt(), (y + 4).toInt())
         } else {
           val qTick = qMin + qSpan * ratio
@@ -600,17 +623,19 @@ private class DualAxisChartCanvas : JPanel() {
       }
 
       // Legend Header
+      val windU = m.windUnit.localizedLabel(language)
+      val pressU = m.pressureUnit.localizedLabel(language)
       g2.font = Font("Segoe UI", Font.BOLD, 11)
       g2.color = palette.metarAmber
-      g2.drawString(if (isEnglish) "— Wind (${m.windUnit.label})" else "— Ветер (${m.windUnit.label})", left.toInt(), 16)
+      g2.drawString(LocalizationManager.pick(language, "— Ветер ($windU)", "— Wind ($windU)", "— Şemal ($windU)"), left.toInt(), 16)
       g2.color = palette.tailwindNegative
-      g2.drawString(if (isEnglish) "-- Gusts" else "-- Порывы", (left + 120).toInt(), 16)
+      g2.drawString(LocalizationManager.pick(language, "-- Порывы", "-- Gusts", "-- Güýçl."), (left + 125).toInt(), 16)
       if (visibilityMode) {
         g2.color = visColor
-        g2.drawString(if (isEnglish) "— Visibility (km)" else "— Видимость (км)", (left + 210).toInt(), 16)
+        g2.drawString(LocalizationManager.pick(language, "— Видимость (км)", "— Visibility (km)", "— Görüş (km)"), (left + 215).toInt(), 16)
       } else {
         g2.color = palette.accentCyan
-        g2.drawString("— QNH (${m.pressureUnit.label})", (left + 210).toInt(), 16)
+        g2.drawString("— QNH ($pressU)", (left + 215).toInt(), 16)
       }
 
       // Hover Crosshair & Tooltip
@@ -624,15 +649,16 @@ private class DualAxisChartCanvas : JPanel() {
 
         val gStr = pt.gustDisplay?.let { " (G${it.roundToInt()})" }.orEmpty()
         val rightTip = if (visibilityMode) {
-          "${if (isEnglish) "Vis." else "Вид."} ${D3TrendsDashboardModel.formatVisibility(pt.visibilityMeters)}"
+          val visWord = LocalizationManager.pick(language, "Вид.", "Vis.", "Gör.")
+          "$visWord ${D3TrendsDashboardModel.formatVisibility(pt.visibilityMeters)}"
         } else {
           val qStr = pt.pressureDisplay?.let {
             if (isInHg) String.format(Locale.US, "%.2f", it) else "${it.roundToInt()}"
           } ?: "--"
-          "QNH $qStr ${m.pressureUnit.label}"
+          "QNH $qStr $pressU"
         }
-        val windLbl = if (isEnglish) "Wind" else "Ветер"
-        val tip = "${pt.observationTimeUtc} · $windLbl ${pt.windDisplay.roundToInt()} ${m.windUnit.label}$gStr · $rightTip"
+        val windLbl = LocalizationManager.pick(language, "Ветер", "Wind", "Şemal")
+        val tip = "${pt.observationTimeUtc} · $windLbl ${pt.windDisplay.roundToInt()} $windU$gStr · $rightTip"
         g2.font = Font("Consolas", Font.BOLD, 11)
         val fm = g2.fontMetrics
         val boxW = fm.stringWidth(tip) + 16

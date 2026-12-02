@@ -1,5 +1,7 @@
 package com.example.data
 
+import com.example.model.AppLanguage
+
 enum class DataSourceMode(
   val shortLabel: String,
   val displayName: String,
@@ -9,18 +11,42 @@ enum class DataSourceMode(
   IP_ONLY("Сервер", "Только метеосервер"),
   INTERNET_ONLY("Интернет", "Только Интернет");
 
-  fun localizedShortLabel(isEnglish: Boolean): String = if (!isEnglish) shortLabel else when (this) {
-    AUTO_IP_FIRST -> "Srv→Net"
-    AUTO_INTERNET_FIRST -> "Net→Srv"
-    IP_ONLY -> "Server"
-    INTERNET_ONLY -> "Internet"
+  fun localizedShortLabel(isEnglish: Boolean): String =
+    localizedShortLabel(if (isEnglish) AppLanguage.EN else AppLanguage.RU)
+
+  fun localizedShortLabel(language: AppLanguage): String = when (language) {
+    AppLanguage.RU -> shortLabel
+    AppLanguage.EN -> when (this) {
+      AUTO_IP_FIRST -> "Srv→Net"
+      AUTO_INTERNET_FIRST -> "Net→Srv"
+      IP_ONLY -> "Server"
+      INTERNET_ONLY -> "Internet"
+    }
+    AppLanguage.TK -> when (this) {
+      AUTO_IP_FIRST -> "Ser→Int"
+      AUTO_INTERNET_FIRST -> "Int→Ser"
+      IP_ONLY -> "Serwer"
+      INTERNET_ONLY -> "Internet"
+    }
   }
 
-  fun localizedDisplayName(isEnglish: Boolean): String = if (!isEnglish) displayName else when (this) {
-    AUTO_IP_FIRST -> "Auto: Server → Internet"
-    AUTO_INTERNET_FIRST -> "Auto: Internet → Server"
-    IP_ONLY -> "Weather Server Only"
-    INTERNET_ONLY -> "Internet Only"
+  fun localizedDisplayName(isEnglish: Boolean): String =
+    localizedDisplayName(if (isEnglish) AppLanguage.EN else AppLanguage.RU)
+
+  fun localizedDisplayName(language: AppLanguage): String = when (language) {
+    AppLanguage.RU -> displayName
+    AppLanguage.EN -> when (this) {
+      AUTO_IP_FIRST -> "Auto: Server → Internet"
+      AUTO_INTERNET_FIRST -> "Auto: Internet → Server"
+      IP_ONLY -> "Weather Server Only"
+      INTERNET_ONLY -> "Internet Only"
+    }
+    AppLanguage.TK -> when (this) {
+      AUTO_IP_FIRST -> "Awto: Serwer → Internet"
+      AUTO_INTERNET_FIRST -> "Awto: Internet → Serwer"
+      IP_ONLY -> "Diňe howa serweri"
+      INTERNET_ONLY -> "Diňe Internet"
+    }
   }
 }
 
@@ -28,13 +54,21 @@ enum class ProxyMode(
   val id: String,
   val labelRu: String,
   val labelEn: String,
+  val labelTk: String,
 ) {
-  SYSTEM("system", "Системный прокси (ОС)", "System Proxy (OS)"),
-  DIRECT("direct", "Без прокси (Напрямую)", "Direct (No Proxy)"),
-  HTTP("http", "HTTP / HTTPS прокси", "HTTP / HTTPS Proxy"),
-  SOCKS("socks", "SOCKS5 прокси", "SOCKS5 Proxy");
+  SYSTEM("system", "Системный прокси (ОС)", "System Proxy (OS)", "Ulgam proksisi (OS)"),
+  DIRECT("direct", "Без прокси (Напрямую)", "Direct (No Proxy)", "Proksisiz (Göni)"),
+  HTTP("http", "HTTP / HTTPS прокси", "HTTP / HTTPS Proxy", "HTTP / HTTPS proksi"),
+  SOCKS("socks", "SOCKS5 прокси", "SOCKS5 Proxy", "SOCKS5 proksi");
 
-  fun localizedLabel(isEnglish: Boolean): String = if (isEnglish) labelEn else labelRu
+  fun localizedLabel(isEnglish: Boolean): String =
+    localizedLabel(if (isEnglish) AppLanguage.EN else AppLanguage.RU)
+
+  fun localizedLabel(language: AppLanguage): String = when (language) {
+    AppLanguage.RU -> labelRu
+    AppLanguage.EN -> labelEn
+    AppLanguage.TK -> labelTk
+  }
 
   companion object {
     fun fromIdOrName(raw: String?): ProxyMode {
@@ -62,6 +96,7 @@ data class ServerConfig(
   val proxyUsername: String = "",
   val proxyPassword: String = "",
   val proxyBypassLocalIp: Boolean = true,
+  val proxyBypassCustomServer: Boolean = false,
 ) {
   fun resolvedMode(): DataSourceMode = when {
     !useCustomServer && fallbackToNoaa -> DataSourceMode.INTERNET_ONLY

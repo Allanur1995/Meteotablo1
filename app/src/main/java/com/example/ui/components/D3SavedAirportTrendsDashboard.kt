@@ -72,11 +72,18 @@ enum class D3TrendChartMode(
   val id: String,
   val label: String,
   val labelEn: String,
+  val labelTk: String,
 ) {
-  WIND_VIS("WIND_VIS", "Ветер + Видимость", "Wind + Visibility"),
-  WIND_QNH("WIND_QNH", "Ветер + QNH", "Wind + QNH");
+  WIND_VIS("WIND_VIS", "Ветер + Видимость", "Wind + Visibility", "Şemal + Görüş"),
+  WIND_QNH("WIND_QNH", "Ветер + QNH", "Wind + QNH", "Şemal + QNH");
 
   fun localizedLabel(isEnglish: Boolean): String = if (isEnglish) labelEn else label
+
+  fun localizedLabel(language: AppLanguage): String = when (language) {
+    AppLanguage.RU -> label
+    AppLanguage.EN -> labelEn
+    AppLanguage.TK -> labelTk
+  }
 }
 
 @Composable
@@ -97,7 +104,7 @@ fun D3SavedAirportTrendsDashboard(
   modifier: Modifier = Modifier,
 ) {
   val palette = LocalMeteoPalette.current
-  val isEn = LocalAppLanguage.current == AppLanguage.EN
+  val lang = LocalAppLanguage.current
   var isExpanded by remember { mutableStateOf(true) }
   var chartMode by remember { mutableStateOf(D3TrendChartMode.WIND_VIS) }
 
@@ -297,7 +304,7 @@ fun D3SavedAirportTrendsDashboard(
                 .padding(horizontal = 10.dp, vertical = 8.dp),
             ) {
               Text(
-                text = m.localizedLabel(isEn),
+                text = m.localizedLabel(lang),
                 color = if (selected) palette.metarAmber else palette.textPrimary,
                 fontSize = 12.sp,
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,

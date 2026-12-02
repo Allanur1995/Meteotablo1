@@ -186,8 +186,9 @@ fun MetarTableScreen(
               fontSize = 15.sp,
               fontWeight = FontWeight.Bold,
             )
+            val lang = LocalAppLanguage.current
             Text(
-              text = "${station.name} (${station.city}, ${UnitConverter.formatElevation(station.elevationMeters, cloudAltitudeUnit)})",
+              text = "${station.name} (${station.localizedCity(lang)}, ${UnitConverter.formatElevation(station.elevationMeters, cloudAltitudeUnit)})",
               color = palette.textSecondary,
               fontSize = 11.sp,
             )
@@ -639,10 +640,10 @@ fun MetarTableScreen(
           horizontalArrangement = Arrangement.spacedBy(6.dp),
           verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-          val isEnTokens = LocalAppLanguage.current == AppLanguage.EN
+          val lang = LocalAppLanguage.current
           tokens.forEach { token ->
-            val category = classifyMetarToken(token, isEnTokens)
-            val isKeyMetric = category in setOf("Ветер", "Wind", "Видимость", "Visibility", "QNH")
+            val category = classifyMetarToken(token, lang)
+            val isKeyMetric = category in setOf("Ветер", "Wind", "Şemal", "Видимость", "Visibility", "Görüş", "QNH")
             Column(
               modifier = Modifier
                 .background(
@@ -809,20 +810,24 @@ fun MetarTableScreen(
 }
 
 
-private fun classifyMetarToken(token: String, isEnglish: Boolean = false): String {
-  fun l(ru: String, en: String) = if (isEnglish) en else ru
+private fun classifyMetarToken(token: String, language: AppLanguage = AppLanguage.RU): String {
+  fun l(ru: String, en: String, tk: String): String = when (language) {
+    AppLanguage.RU -> ru
+    AppLanguage.EN -> en
+    AppLanguage.TK -> tk
+  }
   return when {
-    token == "METAR" || token == "SPECI" -> l("Тип", "Type")
+    token == "METAR" || token == "SPECI" -> l("Тип", "Type", "Görnüş")
     Regex("^[A-Z]{4}$").matches(token) && token !in setOf("CAVOK", "NOSIG", "TEMPO", "BECMG") -> "ICAO"
-    Regex("^\\d{6}Z$").matches(token) -> l("Время", "Time")
-    Regex("^(\\d{3}|VRB)\\d{2,3}(G\\d{2,3})?(KT|MPS)$").matches(token) -> l("Ветер", "Wind")
-    Regex("^\\d{3}V\\d{3}$").matches(token) -> l("Сектор", "Sector")
-    token == "CAVOK" || Regex("^(\\d{4}|\\d+SM)$").matches(token) -> l("Видимость", "Visibility")
-    Regex("^(FEW|SCT|BKN|OVC|VV)\\d{3}.*$").matches(token) -> l("Облака", "Clouds")
+    Regex("^\\d{6}Z$").matches(token) -> l("Время", "Time", "Wagt")
+    Regex("^(\\d{3}|VRB)\\d{2,3}(G\\d{2,3})?(KT|MPS)$").matches(token) -> l("Ветер", "Wind", "Şemal")
+    Regex("^\\d{3}V\\d{3}$").matches(token) -> l("Сектор", "Sector", "Sektor")
+    token == "CAVOK" || Regex("^(\\d{4}|\\d+SM)$").matches(token) -> l("Видимость", "Visibility", "Görüş")
+    Regex("^(FEW|SCT|BKN|OVC|VV)\\d{3}.*$").matches(token) -> l("Облака", "Clouds", "Bulutlar")
     Regex("^M?\\d{2}/M?\\d{2}$").matches(token) -> "T / DP"
     Regex("^[QA]\\d{4}$").matches(token) -> "QNH"
-    Regex("^R\\d{2}[LRC]?/.*$").matches(token) -> l("ВПП", "RWY")
-    token in setOf("NOSIG", "TEMPO", "BECMG") -> l("Тренд", "Trend")
-    else -> l("Код", "Code")
+    Regex("^R\\d{2}[LRC]?/.*$").matches(token) -> l("ВПП", "RWY", "UGZ")
+    token in setOf("NOSIG", "TEMPO", "BECMG") -> l("Тренд", "Trend", "Trend")
+    else -> l("Код", "Code", "Kod")
   }
 }

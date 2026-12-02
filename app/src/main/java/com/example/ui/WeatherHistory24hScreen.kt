@@ -78,12 +78,19 @@ import kotlin.math.roundToInt
 enum class HistoryFilterTab(
   val label: String,
   val labelEn: String,
+  val labelTk: String,
 ) {
-  ALL("Все (METAR + TAF)", "All (METAR + TAF)"),
-  METAR("Только METAR", "METAR Only"),
-  TAF("Только TAF", "TAF Only");
+  ALL("Все (METAR + TAF)", "All (METAR + TAF)", "Ählisi (METAR + TAF)"),
+  METAR("Только METAR", "METAR Only", "Diňe METAR"),
+  TAF("Только TAF", "TAF Only", "Diňe TAF");
 
   fun localizedLabel(isEnglish: Boolean): String = if (isEnglish) labelEn else label
+
+  fun localizedLabel(language: AppLanguage): String = when (language) {
+    AppLanguage.RU -> label
+    AppLanguage.EN -> labelEn
+    AppLanguage.TK -> labelTk
+  }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -114,7 +121,7 @@ fun WeatherHistory24hScreen(
   BackHandler(onBack = onBack)
 
   val palette = LocalMeteoPalette.current
-  val isEn = LocalAppLanguage.current == AppLanguage.EN
+  val lang = LocalAppLanguage.current
   var activeFilter by remember { mutableStateOf(HistoryFilterTab.ALL) }
 
   val safeModifier = if (isFullscreen) {
@@ -185,7 +192,7 @@ fun WeatherHistory24hScreen(
               fontWeight = FontWeight.Bold,
             )
             Text(
-              text = "${station.city.ifBlank { station.name }} · ${tr("METAR, TAF и тренд QNH", "METAR, TAF & QNH Trend")}",
+              text = "${station.localizedCity(lang).ifBlank { station.name }} · ${tr("METAR, TAF и тренд QNH", "METAR, TAF & QNH Trend", "METAR, TAF we QNH trendi")}",
               color = palette.textSecondary,
               fontSize = 11.sp,
             )
@@ -434,7 +441,7 @@ fun WeatherHistory24hScreen(
                     .padding(horizontal = 6.dp, vertical = 8.dp),
                 ) {
                   Text(
-                    text = tab.localizedLabel(isEn),
+                    text = tab.localizedLabel(lang),
                     color = if (selected) palette.textPrimary else palette.textSecondary,
                     fontSize = 11.sp,
                     fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,

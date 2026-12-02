@@ -1,7 +1,9 @@
 package com.example.data
 
 import com.example.domain.AviationWeatherParser
+import com.example.domain.LocalizationManager
 import com.example.model.AirportStation
+import com.example.model.AppLanguage
 import com.example.model.DecodedWeather
 import com.example.model.RunwayPair
 import java.util.concurrent.ConcurrentHashMap
@@ -14,9 +16,17 @@ data class CachedWeatherRecord(
   val observationTimeUtc: String,
   val cachedAtMillis: Long,
 ) {
-  fun toDecodedWeather(isOfflineFallback: Boolean): DecodedWeather {
+  fun toDecodedWeather(
+    isOfflineFallback: Boolean,
+    language: AppLanguage = AppLanguage.RU,
+  ): DecodedWeather {
     val label = if (isOfflineFallback) {
-      "кэш (${observationTimeUtc}, оффлайн)"
+      LocalizationManager.pick(
+        language,
+        "кэш (${observationTimeUtc}, оффлайн)",
+        "cache (${observationTimeUtc}, offline)",
+        "keş (${observationTimeUtc}, oflaýn)",
+      )
     } else {
       sourceLabel
     }
@@ -25,6 +35,7 @@ data class CachedWeatherRecord(
       rawTafInput = rawTaf,
       station = station,
       sourceLabel = label,
+      language = language,
     )
   }
 }

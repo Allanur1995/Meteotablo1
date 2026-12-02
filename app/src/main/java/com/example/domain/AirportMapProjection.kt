@@ -1,6 +1,7 @@
 package com.example.domain
 
 import com.example.model.AirportStation
+import com.example.model.AppLanguage
 import com.example.model.DecodedWeather
 import kotlin.math.PI
 import kotlin.math.atan
@@ -21,6 +22,7 @@ import kotlin.math.tan
 enum class MapRegionPreset(
   val label: String,
   val labelEn: String,
+  val labelTk: String,
   val minLat: Double,
   val maxLat: Double,
   val minLon: Double,
@@ -29,6 +31,7 @@ enum class MapRegionPreset(
   TURKMENISTAN(
     label = "Туркменистан",
     labelEn = "Turkmenistan",
+    labelTk = "Türkmenistan",
     minLat = 35.0,
     maxLat = 43.2,
     minLon = 51.5,
@@ -37,6 +40,7 @@ enum class MapRegionPreset(
   REGIONAL(
     label = "Регион",
     labelEn = "Region",
+    labelTk = "Sebit",
     minLat = 22.0,
     maxLat = 58.0,
     minLon = 25.0,
@@ -45,26 +49,42 @@ enum class MapRegionPreset(
   ALL_STATIONS(
     label = "Все станции",
     labelEn = "All Stations",
+    labelTk = "Ähli stansiýalar",
     minLat = 20.0,
     maxLat = 60.0,
     minLon = 20.0,
     maxLon = 70.0,
   );
 
-  fun localizedLabel(isEnglish: Boolean): String = if (isEnglish) labelEn else label
+  fun localizedLabel(isEnglish: Boolean): String =
+    localizedLabel(if (isEnglish) AppLanguage.EN else AppLanguage.RU)
+
+  fun localizedLabel(language: AppLanguage): String = when (language) {
+    AppLanguage.RU -> label
+    AppLanguage.EN -> labelEn
+    AppLanguage.TK -> labelTk
+  }
 }
 
 enum class MapLayerStyle(
   val id: String,
   val label: String,
   val labelEn: String,
+  val labelTk: String,
 ) {
-  OSM("osm", "Карта (OSM)", "Map (OSM)"),
-  CARTO_VOYAGER("voyager", "Детальная", "Detailed"),
-  CARTO_DARK("dark", "Тёмная", "Dark"),
-  ESRI_SATELLITE("satellite", "Спутник", "Satellite");
+  OSM("osm", "Карта (OSM)", "Map (OSM)", "Karta (OSM)"),
+  CARTO_VOYAGER("voyager", "Детальная", "Detailed", "Jikme-jik"),
+  CARTO_DARK("dark", "Тёмная", "Dark", "Garaňky"),
+  ESRI_SATELLITE("satellite", "Спутник", "Satellite", "Hemra");
 
-  fun localizedLabel(isEnglish: Boolean): String = if (isEnglish) labelEn else label
+  fun localizedLabel(isEnglish: Boolean): String =
+    localizedLabel(if (isEnglish) AppLanguage.EN else AppLanguage.RU)
+
+  fun localizedLabel(language: AppLanguage): String = when (language) {
+    AppLanguage.RU -> label
+    AppLanguage.EN -> labelEn
+    AppLanguage.TK -> labelTk
+  }
 
   fun tileUrl(z: Int, x: Int, y: Int): String = when (this) {
     OSM -> "https://tile.openstreetmap.org/$z/$x/$y.png"
@@ -78,14 +98,27 @@ enum class FlightCategory(
   val code: String,
   val description: String,
   val descriptionEn: String,
+  val descriptionTk: String,
 ) {
-  VFR("VFR", "Хорошие метеоусловия", "Visual flight rules"),
-  MVFR("MVFR", "Умеренные ограничения", "Marginal visual flight rules"),
-  IFR("IFR", "Сложные метеоусловия", "Instrument flight rules"),
-  UNKNOWN("Н/Д", "Ожидание METAR", "Awaiting METAR");
+  VFR("VFR", "Хорошие метеоусловия", "Visual flight rules", "Gowy howa şertleri (VFR)"),
+  MVFR("MVFR", "Умеренные ограничения", "Marginal visual flight rules", "Çäkli görüş şertleri (MVFR)"),
+  IFR("IFR", "Сложные метеоусловия", "Instrument flight rules", "Çylşyrymly howa şertleri (IFR)"),
+  UNKNOWN("Н/Д", "Ожидание METAR", "Awaiting METAR", "METAR garaşylýar");
 
-  fun localizedCode(isEnglish: Boolean): String = if (isEnglish && this == UNKNOWN) "N/A" else code
-  fun localizedDescription(isEnglish: Boolean): String = if (isEnglish) descriptionEn else description
+  fun localizedCode(isEnglish: Boolean): String =
+    localizedCode(if (isEnglish) AppLanguage.EN else AppLanguage.RU)
+
+  fun localizedCode(language: AppLanguage): String =
+    if (language != AppLanguage.RU && this == UNKNOWN) "N/A" else code
+
+  fun localizedDescription(isEnglish: Boolean): String =
+    localizedDescription(if (isEnglish) AppLanguage.EN else AppLanguage.RU)
+
+  fun localizedDescription(language: AppLanguage): String = when (language) {
+    AppLanguage.RU -> description
+    AppLanguage.EN -> descriptionEn
+    AppLanguage.TK -> descriptionTk
+  }
 }
 
 data class MapBounds(
@@ -138,12 +171,23 @@ object AirportMapProjection {
     val vis = weather.visibilityMeters
     val ceiling = weather.ceilingMeters
     val phenom = weather.weatherPhenomena.lowercase()
-    val hasSeverePhenom = phenom.contains("гроз") ||
-      phenom.contains("шквал") ||
-      phenom.contains("лив") ||
-      phenom.contains("туман") ||
-      phenom.contains("снег") ||
-      phenom.contains("буря")
+    val rawTokens = weather.rawMetar.uppercase().split(" ")
+    val hasSevereRawToken = rawTokens.any { tok ->
+      tok.contains("TS") ||
+        tok.contains("SQ") ||
+        tok.contains("FC") ||
+        tok.contains("GR") ||
+        tok == "FG" || tok == "+FG" || tok == "FZFG" ||
+        tok.contains("SS") || tok.contains("DS") ||
+        tok.startsWith("+SH") || tok.startsWith("+SN") || tok.startsWith("+RA")
+    }
+    val hasSeverePhenom = hasSevereRawToken ||
+      phenom.contains("гроз") || phenom.contains("thunder") || phenom.contains("ýyldyrym") ||
+      phenom.contains("шквал") || phenom.contains("squall") || phenom.contains("tupan") ||
+      phenom.contains("лив") || phenom.contains("shower") || phenom.contains("çabga") ||
+      phenom.contains("туман") || phenom.contains("fog") || phenom.contains("duman") ||
+      phenom.contains("снег") || phenom.contains("snow") || phenom.contains("gar") ||
+      phenom.contains("буря") || phenom.contains("storm") || phenom.contains("harasat")
 
     if ((vis != null && vis < 1500) || (ceiling != null && ceiling < 150) || hasSeverePhenom) {
       return FlightCategory.IFR

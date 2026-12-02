@@ -128,6 +128,7 @@ fun StationAndMetarDialog(
   var proxyUser by remember(serverConfig) { mutableStateOf(serverConfig.proxyUsername) }
   var proxyPass by remember(serverConfig) { mutableStateOf(serverConfig.proxyPassword) }
   var proxyBypassLocalIp by remember(serverConfig) { mutableStateOf(serverConfig.proxyBypassLocalIp) }
+  var proxyBypassCustomServer by remember(serverConfig) { mutableStateOf(serverConfig.proxyBypassCustomServer) }
   var isTestingIp by remember { mutableStateOf(false) }
   var ipTestReport by remember { mutableStateOf<CustomMeteoServerClient.ConnectionTestReport?>(null) }
   val dialogScope = rememberCoroutineScope()
@@ -565,19 +566,31 @@ fun StationAndMetarDialog(
                   url = serverUrlInternal,
                   username = serverUserInternal.trim(),
                   password = serverPassInternal,
-                  sourceMode = DataSourceMode.IP_ONLY,
+                  sourceMode = DataSourceMode.AUTO_IP_FIRST,
                   useCustomServer = true,
-                  fallbackToNoaa = false,
+                  fallbackToNoaa = true,
+                  useAviationWeatherGov = useAwc,
+                  useNoaaTgftp = useTgftp,
+                  useVatsimMetar = useVatsim,
                   proxyMode = proxyMode,
                   proxyHost = proxyHost.trim(),
                   proxyPort = parsedPort,
                   proxyUsername = proxyUser.trim(),
                   proxyPassword = proxyPass,
                   proxyBypassLocalIp = proxyBypassLocalIp,
+                  proxyBypassCustomServer = proxyBypassCustomServer,
                 )
                 dialogScope.launch {
                   val report = withContext(Dispatchers.IO) {
-                    CustomMeteoServerClient().testConnection(currentStation.icao, probeCfg)
+                    val wdr = CustomMeteoServerClient().testConnection(currentStation.icao, probeCfg)
+                    val net = com.example.network.AviationWeatherNetworkManager().testInternetConnectivity(currentStation.icao, probeCfg)
+                    CustomMeteoServerClient.ConnectionTestReport(
+                      reachable = wdr.reachable || net.reachable,
+                      httpCode = wdr.httpCode,
+                      metarFound = wdr.metarFound || net.metarFound,
+                      summary = "WDR: ${wdr.summary}\nInternet: ${net.summary}",
+                      logs = (wdr.logs + net.logs).takeLast(12),
+                    )
                   }
                   ipTestReport = report
                   isTestingIp = false
@@ -591,7 +604,7 @@ fun StationAndMetarDialog(
             ) {
               Text(
                 text = if (isTestingIp) tr("Проверка (${currentStation.icao})…", "Testing (${currentStation.icao})…")
-                else tr("Проверить сервер (${currentStation.icao})", "Test Server (${currentStation.icao})"),
+                else tr("Тест: Инет + Сервер", "Test: Net + Server"),
                 fontSize = 11.5.sp,
                 fontWeight = FontWeight.Bold,
               )
@@ -607,6 +620,7 @@ fun StationAndMetarDialog(
                 useVatsim = true
                 proxyMode = ProxyMode.SYSTEM
                 proxyBypassLocalIp = true
+                proxyBypassCustomServer = false
               },
               modifier = Modifier
                 .heightIn(min = 48.dp)
@@ -681,7 +695,7 @@ fun StationAndMetarDialog(
             Switch(checked = useVatsim, onCheckedChange = { useVatsim = it })
           }
           Spacer(modifier = Modifier.height(10.dp))
-          val isEn = LocalAppLanguage.current == AppLanguage.EN
+          val lang = LocalAppLanguage.current
           Column(
             verticalArrangement = Arrangement.spacedBy(6.dp),
             modifier = Modifier
@@ -706,7 +720,7 @@ fun StationAndMetarDialog(
               ProxyMode.entries.forEach { pMode ->
                 val selected = pMode == proxyMode
                 Text(
-                  text = pMode.localizedLabel(isEn),
+                  text = pMode.localizedLabel(lang),
                   color = palette.textPrimary,
                   fontSize = 11.sp,
                   fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
@@ -787,6 +801,23 @@ fun StationAndMetarDialog(
                 checked = proxyBypassLocalIp,
                 onCheckedChange = { proxyBypassLocalIp = it },
                 modifier = Modifier.testTag("proxy_bypass_local_switch"),
+              )
+            }
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.SpaceBetween,
+              modifier = Modifier.fillMaxWidth(),
+            ) {
+              Text(
+                text = tr("Напрямую к ведомственному серверу (WDR)", "Bypass proxy for departmental WDR server"),
+                color = palette.textPrimary,
+                fontSize = 11.sp,
+                modifier = Modifier.weight(1f),
+              )
+              Switch(
+                checked = proxyBypassCustomServer,
+                onCheckedChange = { proxyBypassCustomServer = it },
+                modifier = Modifier.testTag("proxy_bypass_custom_server_switch"),
               )
             }
           }
@@ -892,6 +923,7 @@ fun StationAndMetarDialog(
                   proxyUsername = proxyUser.trim(),
                   proxyPassword = proxyPass,
                   proxyBypassLocalIp = proxyBypassLocalIp,
+                  proxyBypassCustomServer = proxyBypassCustomServer,
                 ),
               )
             }

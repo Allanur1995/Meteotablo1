@@ -116,6 +116,7 @@ class DesktopServerConfigStorage(
       proxyUsername = props.getProperty(KEY_PROXY_USER, "").orEmpty(),
       proxyPassword = props.getProperty(KEY_PROXY_PASS, "").orEmpty(),
       proxyBypassLocalIp = props.getProperty(KEY_PROXY_BYPASS_LOCAL, "true").toBooleanStrictOrNull() ?: true,
+      proxyBypassCustomServer = props.getProperty(KEY_PROXY_BYPASS_CUSTOM_SERVER, "false").toBooleanStrictOrNull() ?: false,
     )
   }
 
@@ -136,6 +137,7 @@ class DesktopServerConfigStorage(
     props.setProperty(KEY_PROXY_USER, config.proxyUsername.trim())
     props.setProperty(KEY_PROXY_PASS, config.proxyPassword)
     props.setProperty(KEY_PROXY_BYPASS_LOCAL, config.proxyBypassLocalIp.toString())
+    props.setProperty(KEY_PROXY_BYPASS_CUSTOM_SERVER, config.proxyBypassCustomServer.toString())
     saveProps(configFile, props)
   }
 
@@ -155,6 +157,7 @@ class DesktopServerConfigStorage(
     const val KEY_PROXY_USER = "proxy_user"
     const val KEY_PROXY_PASS = "proxy_pass"
     const val KEY_PROXY_BYPASS_LOCAL = "proxy_bypass_local_ip"
+    const val KEY_PROXY_BYPASS_CUSTOM_SERVER = "proxy_bypass_custom_server"
   }
 }
 

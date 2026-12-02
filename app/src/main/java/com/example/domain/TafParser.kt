@@ -1,5 +1,6 @@
 package com.example.domain
 
+import com.example.model.AppLanguage
 import com.example.model.CloudAltitudeUnit
 import com.example.model.DecodedTaf
 import com.example.model.PressureUnit
@@ -25,7 +26,7 @@ object TafParser {
   private val probTokenRegex = Regex("^PROB(30|40)$")
   private val issueTimeRegex = Regex("^\\d{6}Z$")
 
-  private val phenomDictionary = listOf(
+  private val phenomDictionaryRu = listOf(
     "+TSRA" to "Сильная гроза с дождём",
     "-TSRA" to "Слабая гроза с дождём",
     "TSRA" to "Гроза с дождём",
@@ -57,6 +58,70 @@ object TafParser {
     "NSW" to "Без особых явлений (NSW)",
   )
 
+  private val phenomDictionaryEn = listOf(
+    "+TSRA" to "Heavy thunderstorm with rain",
+    "-TSRA" to "Light thunderstorm with rain",
+    "TSRA" to "Thunderstorm with rain",
+    "TSGR" to "Thunderstorm with hail",
+    "VCTS" to "Thunderstorm in vicinity",
+    "TS" to "Thunderstorm",
+    "+SHRA" to "Heavy rain showers",
+    "-SHRA" to "Light rain showers",
+    "SHRA" to "Rain showers",
+    "SHSN" to "Snow showers",
+    "FZRA" to "Freezing rain",
+    "FZDZ" to "Freezing drizzle",
+    "FZFG" to "Freezing fog",
+    "+RA" to "Heavy rain",
+    "-RA" to "Light rain",
+    "RA" to "Rain",
+    "+SN" to "Heavy snow",
+    "-SN" to "Light snow",
+    "SN" to "Snow",
+    "DZ" to "Drizzle",
+    "FG" to "Fog",
+    "BR" to "Mist",
+    "HZ" to "Haze",
+    "FU" to "Smoke",
+    "SQ" to "Squall",
+    "DS" to "Duststorm",
+    "SS" to "Sandstorm",
+    "BLSN" to "Blowing snow",
+    "NSW" to "No significant weather (NSW)",
+  )
+
+  private val phenomDictionaryTk = listOf(
+    "+TSRA" to "Ýagyşly güýçli ýyldyrym",
+    "-TSRA" to "Ýagyşly gowşak ýyldyrym",
+    "TSRA" to "Ýagyşly ýyldyrym",
+    "TSGR" to "Doly bilen ýyldyrym",
+    "VCTS" to "Töwerekde ýyldyrym",
+    "TS" to "Ýyldyrymly tupan",
+    "+SHRA" to "Güýçli çabga ýagyş",
+    "-SHRA" to "Gowşak çabga ýagyş",
+    "SHRA" to "Çabga ýagyş",
+    "SHSN" to "Çabga gar",
+    "FZRA" to "Doňýan ýagyş",
+    "FZDZ" to "Doňýan çisňi",
+    "FZFG" to "Doňýan duman",
+    "+RA" to "Güýçli ýagyş",
+    "-RA" to "Gowşak ýagyş",
+    "RA" to "Ýagyş",
+    "+SN" to "Güýçli gar",
+    "-SN" to "Gowşak gar",
+    "SN" to "Gar",
+    "DZ" to "Çisňi",
+    "FG" to "Duman",
+    "BR" to "Ýeňil duman",
+    "HZ" to "Gury duman (tozan)",
+    "FU" to "Tüsse",
+    "SQ" to "Tupan",
+    "DS" to "Tozan harasady",
+    "SS" to "Çäge harasady",
+    "BLSN" to "Syryndy gar",
+    "NSW" to "Möhim hadysa ýok (NSW)",
+  )
+
   fun parse(
     rawTafInput: String,
     windUnit: WindSpeedUnit = WindSpeedUnit.KT,
@@ -64,6 +129,7 @@ object TafParser {
     pressureUnit: PressureUnit = PressureUnit.INHG,
     cloudAltitudeUnit: CloudAltitudeUnit? = null,
     visibilityUnit: VisibilityUnit? = null,
+    language: AppLanguage = AppLanguage.RU,
   ): DecodedTaf {
     val resolvedCloudUnit = cloudAltitudeUnit ?: if (pressureUnit == PressureUnit.HPA) {
       CloudAltitudeUnit.METERS
@@ -124,9 +190,9 @@ object TafParser {
       )
     }
 
-    val segments = splitForecastSegments(bodyTokens, validityWindow)
+    val segments = splitForecastSegments(bodyTokens, validityWindow, language)
     val parsedPeriods = segments.map { seg ->
-      parseSegment(seg, windUnit, alertConfig, resolvedCloudUnit, resolvedVisUnit)
+      parseSegment(seg, windUnit, alertConfig, resolvedCloudUnit, resolvedVisUnit, language)
     }
 
     return DecodedTaf(
@@ -151,6 +217,7 @@ object TafParser {
   private fun splitForecastSegments(
     bodyTokens: List<String>,
     baseValidity: String,
+    language: AppLanguage,
   ): List<RawSegment> {
     val segments = mutableListOf<RawSegment>()
     val currentTokens = mutableListOf<String>()
@@ -217,7 +284,11 @@ object TafParser {
           val m = fmTokenRegex.matchEntire(tok)!!
           currentType = TafChangeType.FM
           currentBadge = "FM"
-          currentValidity = "с ${m.groupValues[1]} ${m.groupValues[2]}:${m.groupValues[3]}Z"
+          currentValidity = when (language) {
+            AppLanguage.RU -> "с ${m.groupValues[1]} ${m.groupValues[2]}:${m.groupValues[3]}Z"
+            AppLanguage.EN -> "from ${m.groupValues[1]} ${m.groupValues[2]}:${m.groupValues[3]}Z"
+            AppLanguage.TK -> "${m.groupValues[1]} ${m.groupValues[2]}:${m.groupValues[3]}Z başlap"
+          }
           currentPrefixTokens = listOf(tok)
           i++
         }
@@ -237,6 +308,7 @@ object TafParser {
     alertConfig: WeatherAlertConfig,
     cloudAltitudeUnit: CloudAltitudeUnit,
     visibilityUnit: VisibilityUnit,
+    language: AppLanguage,
   ): TafForecastPeriod {
     val tokens = seg.tokens
     var hazardous = false
@@ -245,6 +317,20 @@ object TafParser {
     var parsedVisMeters: Int? = null
     var windAlert = false
     var visAlert = false
+
+    val noChangeText = when (language) {
+      AppLanguage.RU -> "Без изменений"
+      AppLanguage.EN -> "No change"
+      AppLanguage.TK -> "Üýtgewsiz"
+    }
+    val calmText = when (language) {
+      AppLanguage.RU -> "Штиль"
+      AppLanguage.EN -> "Calm"
+      AppLanguage.TK -> "Asuda"
+    }
+    val windUnitLabel = windUnit.localizedLabel(language)
+    val meterLabel = if (language == AppLanguage.RU) "м" else "m"
+    val kmLabel = if (language == AppLanguage.RU) "км" else "km"
 
     // Wind
     val windMatch = tokens.firstNotNullOfOrNull { windTokenRegex.matchEntire(it) }
@@ -269,19 +355,24 @@ object TafParser {
       val dispSpeed = UnitConverter.formatWindSpeedValue(speedKt, windUnit)
       val dirLabel = when {
         dir == "VRB" -> "VRB"
-        dir == "000" && rawSpeed == 0 -> "Штиль"
+        dir == "000" && rawSpeed == 0 -> calmText
         else -> "$dir°"
       }
+      val gustWord = when (language) {
+        AppLanguage.RU -> "порывы"
+        AppLanguage.EN -> "gusts"
+        AppLanguage.TK -> "güýçlenmeler"
+      }
       val gustSuffix = gustKt?.let { gKt ->
-        " (порывы ${UnitConverter.formatWindSpeedValue(gKt, windUnit)} ${windUnit.label})"
+        " ($gustWord ${UnitConverter.formatWindSpeedValue(gKt, windUnit)} $windUnitLabel)"
       }.orEmpty()
       if (dir == "000" && rawSpeed == 0) {
-        "Штиль"
+        calmText
       } else {
-        "$dirLabel $dispSpeed ${windUnit.label}$gustSuffix"
+        "$dirLabel $dispSpeed $windUnitLabel$gustSuffix"
       }
     } else {
-      "Без изменений"
+      noChangeText
     }
 
     // Visibility
@@ -291,11 +382,11 @@ object TafParser {
     val visibilitySummary = when {
       isCavok -> {
         parsedVisMeters = 9999
-        if (visibilityUnit == VisibilityUnit.METERS) "≥ 10 км (CAVOK)" else "≥ 6 SM (CAVOK)"
+        if (visibilityUnit == VisibilityUnit.METERS) "≥ 10 $kmLabel (CAVOK)" else "≥ 6 SM (CAVOK)"
       }
       visMetersTok != null && visMetersTok >= 9999 -> {
         parsedVisMeters = 9999
-        if (visibilityUnit == VisibilityUnit.METERS) "≥ 10 км (9999 м)" else "≥ 6 SM (9999 м)"
+        if (visibilityUnit == VisibilityUnit.METERS) "≥ 10 $kmLabel (9999 $meterLabel)" else "≥ 6 SM (9999 $meterLabel)"
       }
       visMetersTok != null -> {
         parsedVisMeters = visMetersTok
@@ -305,8 +396,9 @@ object TafParser {
         } else if (visMetersTok < 3000) {
           hazardous = true
         }
-        val (visV, visU) = UnitConverter.formatVisibility(visMetersTok, false, visibilityUnit)
-        "$visV $visU"
+        val (visV, _) = UnitConverter.formatVisibility(visMetersTok, false, visibilityUnit)
+        val unitOut = if (visibilityUnit == VisibilityUnit.METERS) meterLabel else if (visMetersTok >= 1609) "SM" else "ft"
+        "$visV $unitOut"
       }
       visSmTok != null -> {
         val approxMeters = parseStatuteMilesToMeters(visSmTok)
@@ -316,12 +408,12 @@ object TafParser {
           hazardous = true
         }
         if (visibilityUnit == VisibilityUnit.METERS && approxMeters != null) {
-          "$approxMeters м ($visSmTok)"
+          "$approxMeters $meterLabel ($visSmTok)"
         } else {
           visSmTok
         }
       }
-      else -> "Без изменений"
+      else -> noChangeText
     }
 
     // Clouds (independent CloudAltitudeUnit: meters vs feet)
@@ -337,7 +429,7 @@ object TafParser {
       if (cb.isNotEmpty()) hazardous = true
       if (feet != null) {
         val heightLabel = if (cloudAltitudeUnit == CloudAltitudeUnit.METERS) {
-          "${UnitConverter.feetToMeters(feet)} м"
+          "${UnitConverter.feetToMeters(feet)} $meterLabel"
         } else {
           "$feet ft"
         }
@@ -349,9 +441,20 @@ object TafParser {
     val cloudsSummary = when {
       isCavok -> "CAVOK"
       cloudTokens.isNotEmpty() -> cloudTokens.joinToString(", ")
-      tokens.any { it == "NSC" } -> "Без существенной облачности (NSC)"
-      tokens.any { it == "SKC" || it == "CLR" } -> "Ясно (${tokens.first { it == "SKC" || it == "CLR" }})"
-      else -> "Без изменений"
+      tokens.any { it == "NSC" } -> when (language) {
+        AppLanguage.RU -> "Без существенной облачности (NSC)"
+        AppLanguage.EN -> "No significant cloud (NSC)"
+        AppLanguage.TK -> "Möhim bulut ýok (NSC)"
+      }
+      tokens.any { it == "SKC" || it == "CLR" } -> {
+        val code = tokens.first { it == "SKC" || it == "CLR" }
+        when (language) {
+          AppLanguage.RU -> "Ясно ($code)"
+          AppLanguage.EN -> "Sky clear ($code)"
+          AppLanguage.TK -> "Açyk asman ($code)"
+        }
+      }
+      else -> noChangeText
     }
 
     // Phenomena
@@ -361,7 +464,7 @@ object TafParser {
         return@mapNotNull null
       }
       if (tok.startsWith("TX") || tok.startsWith("TN")) return@mapNotNull null
-      val decoded = decodePhenomenon(tok) ?: return@mapNotNull null
+      val decoded = decodePhenomenon(tok, language) ?: return@mapNotNull null
       if (tok.contains("TS") || tok.contains("FZ") || tok.contains("SQ") || tok.contains("FG") || tok.startsWith("+")) {
         hazardous = true
       }
@@ -369,8 +472,16 @@ object TafParser {
     }
     val phenomenaSummary = when {
       phenomList.isNotEmpty() -> phenomList.joinToString(", ")
-      isCavok -> "Без явлений"
-      else -> "Без особых явлений"
+      isCavok -> when (language) {
+        AppLanguage.RU -> "Без явлений"
+        AppLanguage.EN -> "No phenomena"
+        AppLanguage.TK -> "Hadysa ýok"
+      }
+      else -> when (language) {
+        AppLanguage.RU -> "Без особых явлений"
+        AppLanguage.EN -> "No significant weather"
+        AppLanguage.TK -> "Möhim hadysa ýok"
+      }
     }
 
     return TafForecastPeriod(
@@ -404,8 +515,13 @@ object TafParser {
     return (miles * 1609.34).roundToInt().coerceAtMost(9999)
   }
 
-  private fun decodePhenomenon(token: String): String? {
-    for ((code, name) in phenomDictionary) {
+  private fun decodePhenomenon(token: String, language: AppLanguage): String? {
+    val dict = when (language) {
+      AppLanguage.RU -> phenomDictionaryRu
+      AppLanguage.EN -> phenomDictionaryEn
+      AppLanguage.TK -> phenomDictionaryTk
+    }
+    for ((code, name) in dict) {
       if (token == code) return "$name ($code)"
     }
     if (Regex("^[+-]?(VC)?(MI|PR|BC|DR|BL|SH|TS|FZ)?(DZ|RA|SN|SG|IC|PL|GR|GS|UP|BR|FG|FU|VA|DU|SA|HZ|PY|PO|SQ|FC|SS|DS)+$").matches(token)) {

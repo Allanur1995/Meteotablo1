@@ -226,7 +226,7 @@ fun WeatherAbbreviationsScreen(
             .fillMaxWidth()
             .horizontalScroll(rememberScrollState()),
         ) {
-          val isEn = LocalAppLanguage.current == AppLanguage.EN
+          val lang = LocalAppLanguage.current
           GlossaryCategory.entries.forEach { category ->
             val selected = category == selectedCategory
             Box(
@@ -245,7 +245,7 @@ fun WeatherAbbreviationsScreen(
                 .padding(horizontal = 12.dp, vertical = 8.dp),
             ) {
               Text(
-                text = category.localizedTitle(isEn),
+                text = category.localizedTitle(lang),
                 color = if (selected) palette.metarAmber else palette.textPrimary,
                 fontSize = 12.sp,
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
@@ -303,7 +303,7 @@ private fun AbbreviationEntryCard(
   index: Int,
 ) {
   val palette = LocalMeteoPalette.current
-  val isEn = LocalAppLanguage.current == AppLanguage.EN
+  val lang = LocalAppLanguage.current
   val borderColor = if (entry.isHazardous) palette.tailwindNegative.copy(alpha = 0.7f) else palette.border
 
   Column(
@@ -342,13 +342,13 @@ private fun AbbreviationEntryCard(
 
       Column(modifier = Modifier.weight(1f)) {
         Text(
-          text = entry.localizedTitle(isEn),
+          text = entry.localizedTitle(lang),
           color = palette.textPrimary,
           fontSize = 13.5.sp,
           fontWeight = FontWeight.Bold,
         )
         Text(
-          text = entry.category.localizedTitle(isEn),
+          text = entry.category.localizedTitle(lang),
           color = palette.textMuted,
           fontSize = 10.5.sp,
         )
@@ -380,7 +380,7 @@ private fun AbbreviationEntryCard(
     }
 
     Text(
-      text = entry.localizedDescription(isEn),
+      text = entry.localizedDescription(lang),
       color = palette.textSecondary,
       fontSize = 12.5.sp,
       lineHeight = 17.sp,

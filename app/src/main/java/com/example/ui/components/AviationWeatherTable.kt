@@ -82,12 +82,22 @@ import com.example.ui.theme.tr
 import java.util.Locale
 import kotlin.math.roundToInt
 
-enum class AviationTableTab(val shortLabel: String, val shortLabelEn: String) {
-  ALL("Все (METAR + TAF)", "All (METAR + TAF)"),
-  METAR("METAR", "METAR"),
-  TAF("TAF", "TAF");
+enum class AviationTableTab(
+  val shortLabel: String,
+  val shortLabelEn: String,
+  val shortLabelTk: String,
+) {
+  ALL("Все (METAR + TAF)", "All (METAR + TAF)", "Ählisi (METAR + TAF)"),
+  METAR("METAR", "METAR", "METAR"),
+  TAF("TAF", "TAF", "TAF");
 
   fun localizedLabel(isEnglish: Boolean): String = if (isEnglish) shortLabelEn else shortLabel
+
+  fun localizedLabel(language: AppLanguage): String = when (language) {
+    AppLanguage.RU -> shortLabel
+    AppLanguage.EN -> shortLabelEn
+    AppLanguage.TK -> shortLabelTk
+  }
 }
 
 private enum class RowSeverity {
@@ -130,17 +140,17 @@ fun AviationWeatherTable(
   onOpenThresholdConfig: (() -> Unit)? = null,
 ) {
   val palette = LocalMeteoPalette.current
-  val isEn = LocalAppLanguage.current == AppLanguage.EN
+  val lang = LocalAppLanguage.current
   var activeTab by remember(initialTab) { mutableStateOf(initialTab) }
 
   val flightCategory = remember(weather) {
     AirportMapProjection.evaluateFlightCategory(weather)
   }
-  val metarRows = remember(station, weather, windUnit, pressureUnit, cloudAltitudeUnit, visibilityUnit, alertConfig, isEn) {
-    buildAviationMetarRows(station, weather, windUnit, pressureUnit, cloudAltitudeUnit, visibilityUnit, alertConfig, isEn)
+  val metarRows = remember(station, weather, windUnit, pressureUnit, cloudAltitudeUnit, visibilityUnit, alertConfig, lang) {
+    buildAviationMetarRows(station, weather, windUnit, pressureUnit, cloudAltitudeUnit, visibilityUnit, alertConfig, lang)
   }
-  val decodedTaf = remember(weather.rawTaf, windUnit, alertConfig, pressureUnit, cloudAltitudeUnit, visibilityUnit) {
-    TafParser.parse(weather.rawTaf, windUnit, alertConfig, pressureUnit, cloudAltitudeUnit, visibilityUnit)
+  val decodedTaf = remember(weather.rawTaf, windUnit, alertConfig, pressureUnit, cloudAltitudeUnit, visibilityUnit, lang) {
+    TafParser.parse(weather.rawTaf, windUnit, alertConfig, pressureUnit, cloudAltitudeUnit, visibilityUnit, lang)
   }
   var containerWidthPx by remember { mutableIntStateOf(0) }
   val isWideLayout = with(LocalDensity.current) { containerWidthPx.toDp() >= 600.dp }
@@ -170,7 +180,7 @@ fun AviationWeatherTable(
 
         Column(modifier = Modifier.weight(1f, fill = false)) {
           Text(
-            text = "${station.icao} · ${station.city.ifBlank { station.name }}",
+            text = "${station.icao} · ${station.localizedCity(lang).ifBlank { station.name }}",
             color = palette.textPrimary,
             fontSize = 13.5.sp,
             fontWeight = FontWeight.Bold,
@@ -205,7 +215,7 @@ fun AviationWeatherTable(
               modifier = Modifier.size(14.dp),
             )
             Text(
-              text = "${windTrend.direction.arrow} ${windTrend.direction.localizedLabel(isEn)}",
+              text = "${windTrend.direction.arrow} ${windTrend.direction.localizedLabel(lang)}",
               color = trendColor,
               fontSize = 11.sp,
               fontWeight = FontWeight.SemiBold,
@@ -315,7 +325,7 @@ fun AviationWeatherTable(
               .padding(horizontal = 8.dp, vertical = 10.dp),
           ) {
             Text(
-              text = tab.localizedLabel(isEn),
+              text = tab.localizedLabel(lang),
               color = if (selected) palette.textPrimary else palette.textSecondary,
               fontSize = 11.5.sp,
               fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
@@ -434,7 +444,7 @@ private fun MetarStructuredSection(
         )
       }
       Text(
-        text = flightCategory.localizedCode(LocalAppLanguage.current == AppLanguage.EN),
+        text = flightCategory.localizedCode(LocalAppLanguage.current),
         color = tableFlightCategoryColor(flightCategory),
         fontSize = 11.sp,
         fontFamily = FontFamily.Monospace,
@@ -1075,7 +1085,7 @@ private fun FlightCategoryChip(category: FlightCategory) {
       .padding(horizontal = 10.dp, vertical = 6.dp),
   ) {
     Text(
-      text = category.localizedCode(LocalAppLanguage.current == AppLanguage.EN),
+      text = category.localizedCode(LocalAppLanguage.current),
       color = if (category == FlightCategory.UNKNOWN) palette.textSecondary else color,
       fontSize = 12.sp,
       fontFamily = FontFamily.Monospace,
@@ -1223,9 +1233,13 @@ private fun buildAviationMetarRows(
   cloudAltitudeUnit: CloudAltitudeUnit = CloudAltitudeUnit.METERS,
   visibilityUnit: VisibilityUnit = VisibilityUnit.METERS,
   alertConfig: WeatherAlertConfig = WeatherAlertConfig(),
-  isEnglish: Boolean = false,
+  language: AppLanguage = AppLanguage.RU,
 ): List<MetarTableRowModel> {
-  fun l(ru: String, en: String): String = if (isEnglish) en else ru
+  fun l(ru: String, en: String, tk: String? = null): String = when (language) {
+    AppLanguage.RU -> ru
+    AppLanguage.EN -> en
+    AppLanguage.TK -> tk ?: com.example.domain.LocalizationManager.translateToTurkmen(ru, en)
+  }
   val tokens = weather.rawMetar.split(" ").filter { it.isNotBlank() }
 
   val windToken = tokens.firstOrNull { Regex("^(\\d{3}|VRB)\\d{2,3}(G\\d{2,3})?(KT|MPS)$").matches(it) } ?: "---"

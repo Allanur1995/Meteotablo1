@@ -1,6 +1,8 @@
 package com.example.windows
 
+import com.example.domain.LocalizationManager
 import com.example.domain.UnitConverter
+import com.example.model.AppLanguage
 import com.example.model.RunwayCalculation
 import com.example.model.WindData
 import com.example.model.WindSpeedUnit
@@ -34,7 +36,7 @@ class RunwayWindRosePanel(
   private var wind: WindData? = null
   private var windUnit: WindSpeedUnit = WindSpeedUnit.KT
   private var palette: DesktopPalette = DayDesktopPalette
-  private var isEnglish: Boolean = false
+  private var language: AppLanguage = AppLanguage.RU
   private var lastFetchSeq: Long = 0L
   internal var pulseDeg: Double = 0.0
     private set
@@ -65,12 +67,13 @@ class RunwayWindRosePanel(
     palette: DesktopPalette,
     metarFetchSeq: Long = 0L,
     isEnglish: Boolean = false,
+    language: AppLanguage = if (isEnglish) AppLanguage.EN else AppLanguage.RU,
   ) {
     this.calculation = calculation
     this.wind = wind
     this.windUnit = windUnit
     this.palette = palette
-    this.isEnglish = isEnglish
+    this.language = language
     background = palette.panelSurface
     if (metarFetchSeq > 0L && metarFetchSeq != lastFetchSeq) {
       lastFetchSeq = metarFetchSeq
@@ -118,15 +121,16 @@ class RunwayWindRosePanel(
     val gustMain = w.gustKt?.let { UnitConverter.formatWindSpeedValue(it, windUnit) }
 
     val windDirHeader = when {
-      w.isCalm -> if (isEnglish) "Calm" else "Штиль"
+      w.isCalm -> LocalizationManager.pick(language, "Штиль", "Calm", "Asuda")
       w.isVariable -> "VRB"
       w.directionDeg != null -> String.format(Locale.US, "%03d°", w.directionDeg)
       else -> "---°"
     }
+    val unitStr = windUnit.localizedLabel(language)
     val windSpeedFooter = when {
-      w.isCalm -> "0 ${windUnit.label}"
-      gustMain != null -> "$speedMain G$gustMain ${windUnit.label}"
-      else -> "$speedMain ${windUnit.label}"
+      w.isCalm -> "0 $unitStr"
+      gustMain != null -> "$speedMain G$gustMain $unitStr"
+      else -> "$speedMain $unitStr"
     }
     val isTailwind = headwindVal < -0.049
     val crosswindText = String.format(Locale.US, "%.1f", crosswindVal)
@@ -138,16 +142,34 @@ class RunwayWindRosePanel(
     val frictionText = calc.frictionCoeff?.let { String.format(Locale.US, "%.2f", it) } ?: "--"
 
     // Corner readouts
-    drawCornerBadge(g2, 8, 6, crosswindText, if (isEnglish) "XW" else "Бок.", palette.textPrimary)
+    drawCornerBadge(
+      g2,
+      8,
+      6,
+      crosswindText,
+      LocalizationManager.pick(language, "Бок.", "XW", "Gapd."),
+      palette.textPrimary,
+    )
     drawCornerBadge(
       g2,
       (width - 66).toInt(),
       6,
       headwindText,
-      if (isTailwind) (if (isEnglish) "TW" else "Попут.") else (if (isEnglish) "HW" else "Вст."),
+      if (isTailwind) {
+        LocalizationManager.pick(language, "Попут.", "TW", "Arka")
+      } else {
+        LocalizationManager.pick(language, "Вст.", "HW", "Garşy")
+      },
       if (isTailwind) palette.tailwindNegative else palette.textPrimary,
     )
-    drawCornerBadge(g2, (width - 66).toInt(), (height - 46).toInt(), frictionText, if (isEnglish) "BA" else "К.Сц.", palette.textPrimary)
+    drawCornerBadge(
+      g2,
+      (width - 66).toInt(),
+      (height - 46).toInt(),
+      frictionText,
+      LocalizationManager.pick(language, "К.Сц.", "BA", "Süýk."),
+      palette.textPrimary,
+    )
 
     // Compass ring
     val cx = width / 2.0

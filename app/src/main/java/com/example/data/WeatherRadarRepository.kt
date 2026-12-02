@@ -17,14 +17,21 @@ enum class RadarPhenomenonLayer(
   val id: String,
   val labelRu: String,
   val labelEn: String,
+  val labelTk: String,
 ) {
-  ALL("all", "Все явления", "All"),
-  PRECIPITATION("precip", "Осадки", "Precip"),
-  CLOUDS_IR("clouds", "Облака / ИК", "Clouds / IR"),
-  WIND("wind", "Ветер", "Wind"),
-  STORMS("storms", "Грозы / ⚡", "Storms / ⚡"),
-  PRESSURE_TEMP("pt", "Давл / T°", "Press / T°"),
-  SIGMET("sigmet", "SIGMET", "SIGMET"),
+  ALL("all", "Все явления", "All", "Ähli hadysalar"),
+  PRECIPITATION("precip", "Осадки", "Precip", "Ygal"),
+  CLOUDS_IR("clouds", "Облака / ИК", "Clouds / IR", "Bulut / IK"),
+  WIND("wind", "Ветер", "Wind", "Şemal"),
+  STORMS("storms", "Грозы / ⚡", "Storms / ⚡", "Ýyldyrym / ⚡"),
+  PRESSURE_TEMP("pt", "Давл / T°", "Press / T°", "Basyş / T°"),
+  SIGMET("sigmet", "SIGMET", "SIGMET", "SIGMET");
+
+  fun localizedLabel(language: com.example.model.AppLanguage): String = when (language) {
+    com.example.model.AppLanguage.RU -> labelRu
+    com.example.model.AppLanguage.EN -> labelEn
+    com.example.model.AppLanguage.TK -> labelTk
+  }
 }
 
 enum class RadarSourceMode(
@@ -38,6 +45,36 @@ enum class RadarSourceMode(
   LIBREWXR("librewxr", "LibreWXR", "LibreWXR (Глобальный радар + ИК + прогноз, без ключа)"),
   NASA_GIBS("nasa_gibs", "NASA GIBS", "NASA GIBS IMERG (Осадки со спутника + Open-Meteo, без ключа)"),
   OPENWEATHER("owm", "OWM (API)", "OpenWeatherMap (Слои осадков/облаков/ветра, нужен бесплатный API-ключ)", requiresKey = true);
+
+  fun localizedShortLabel(language: com.example.model.AppLanguage): String = when (language) {
+    com.example.model.AppLanguage.RU -> shortLabel
+    com.example.model.AppLanguage.EN -> when (this) {
+      AUTO -> "Auto"
+      else -> shortLabel
+    }
+    com.example.model.AppLanguage.TK -> when (this) {
+      AUTO -> "Awto"
+      else -> shortLabel
+    }
+  }
+
+  fun localizedFullLabel(language: com.example.model.AppLanguage): String = when (language) {
+    com.example.model.AppLanguage.RU -> fullLabel
+    com.example.model.AppLanguage.EN -> when (this) {
+      AUTO -> "Auto (RainViewer → LibreWXR → NASA GIBS + Open-Meteo, no key)"
+      RAINVIEWER -> "RainViewer (Radar + IR Clouds up to Z7, no key)"
+      LIBREWXR -> "LibreWXR (Global Radar + IR + Forecast, no key)"
+      NASA_GIBS -> "NASA GIBS IMERG (Satellite Precip + Open-Meteo, no key)"
+      OPENWEATHER -> "OpenWeatherMap (Precip/Clouds/Wind layers, free API key)"
+    }
+    com.example.model.AppLanguage.TK -> when (this) {
+      AUTO -> "Awto (RainViewer → LibreWXR → NASA GIBS + Open-Meteo, açarsyz)"
+      RAINVIEWER -> "RainViewer (Radar + IK bulut Z7 çenli, açarsyz)"
+      LIBREWXR -> "LibreWXR (Ählumumy radar + IK + çaklama, açarsyz)"
+      NASA_GIBS -> "NASA GIBS IMERG (Hemra ygaly + Open-Meteo, açarsyz)"
+      OPENWEATHER -> "OpenWeatherMap (Ygal/Bulut/Şemal gatlaklary, mugt API açar)"
+    }
+  }
 
   companion object {
     fun fromId(id: String?): RadarSourceMode =
@@ -185,13 +222,51 @@ data class RadarTimelineSnapshot(
 )
 
 class WeatherRadarRepository(
-  private val client: OkHttpClient = com.example.network.NetworkProxyHelper.applyProxy(
-    OkHttpClient.Builder()
-      .connectTimeout(12, TimeUnit.SECONDS)
-      .readTimeout(15, TimeUnit.SECONDS),
-    externalOnly = true,
-  ).build(),
+  client: OkHttpClient? = null,
 ) {
+  private val customClient: OkHttpClient? = client
+
+  @Volatile
+  private var cachedConfigVersion: Long = Long.MIN_VALUE
+
+  @Volatile
+  private var cachedClient: OkHttpClient? = client
+
+  private val directFallbackClient: OkHttpClient by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+    com.example.network.NetworkProxyHelper.applyProxy(
+      OkHttpClient.Builder()
+        .connectTimeout(12, TimeUnit.SECONDS)
+        .readTimeout(15, TimeUnit.SECONDS),
+      externalOnly = true,
+      forceDirect = true,
+    ).build()
+  }
+
+  private fun activeClient(): OkHttpClient {
+    customClient?.let { return it }
+    val currentVersion = com.example.network.NetworkProxyHelper.configVersion
+    val existing = cachedClient
+    if (existing != null && cachedConfigVersion == currentVersion) {
+      return existing
+    }
+    return synchronized(this) {
+      val recheck = cachedClient
+      val latestVersion = com.example.network.NetworkProxyHelper.configVersion
+      if (recheck != null && cachedConfigVersion == latestVersion) {
+        recheck
+      } else {
+        com.example.network.NetworkProxyHelper.applyProxy(
+          OkHttpClient.Builder()
+            .connectTimeout(12, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS),
+          externalOnly = true,
+        ).build().also { created ->
+          cachedConfigVersion = latestVersion
+          cachedClient = created
+        }
+      }
+    }
+  }
 
   suspend fun fetchLatestTimeline(
     preferredSource: RadarSourceMode = RadarSourceMode.AUTO,
@@ -331,7 +406,20 @@ class WeatherRadarRepository(
       .header("User-Agent", "Meteotablo/1.0")
       .get()
       .build()
-    client.newCall(req).execute().use { resp ->
+    val primaryAttempt = runCatching { executeWithClient(activeClient(), req, label) }
+    primaryAttempt.getOrNull()?.let { return it }
+    val err = primaryAttempt.exceptionOrNull()!!
+    if (customClient == null &&
+      com.example.network.NetworkProxyHelper.activeConfig.proxyMode != ProxyMode.DIRECT &&
+      com.example.network.NetworkProxyHelper.isProxyOrConnectFailure(err)
+    ) {
+      runCatching { executeWithClient(directFallbackClient, req, label) }.getOrNull()?.let { return it }
+    }
+    throw err
+  }
+
+  private fun executeWithClient(httpClient: OkHttpClient, req: Request, label: String): String {
+    httpClient.newCall(req).execute().use { resp ->
       val body = resp.body?.string().orEmpty()
       if (!resp.isSuccessful) {
         val hint = if (resp.code == 401 || resp.code == 403 || body.contains("api", ignoreCase = true)) {

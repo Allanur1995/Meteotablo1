@@ -78,6 +78,7 @@ class SharedPreferencesServerConfigStorage(
       proxyUsername = prefs.getString(KEY_PROXY_USER, "").orEmpty(),
       proxyPassword = prefs.getString(KEY_PROXY_PASS, "").orEmpty(),
       proxyBypassLocalIp = prefs.getBoolean(KEY_PROXY_BYPASS_LOCAL, true),
+      proxyBypassCustomServer = prefs.getBoolean(KEY_PROXY_BYPASS_CUSTOM_SERVER, false),
     )
   }
 
@@ -100,6 +101,7 @@ class SharedPreferencesServerConfigStorage(
       .putString(KEY_PROXY_USER, config.proxyUsername.trim())
       .putString(KEY_PROXY_PASS, config.proxyPassword)
       .putBoolean(KEY_PROXY_BYPASS_LOCAL, config.proxyBypassLocalIp)
+      .putBoolean(KEY_PROXY_BYPASS_CUSTOM_SERVER, config.proxyBypassCustomServer)
       .apply()
   }
 
@@ -120,6 +122,7 @@ class SharedPreferencesServerConfigStorage(
     private const val KEY_PROXY_USER = "proxy_user"
     private const val KEY_PROXY_PASS = "proxy_pass"
     private const val KEY_PROXY_BYPASS_LOCAL = "proxy_bypass_local_ip"
+    private const val KEY_PROXY_BYPASS_CUSTOM_SERVER = "proxy_bypass_custom_server"
 
     fun normalizeServerUrl(raw: String): String = ServerConfig.normalizeServerUrl(raw)
   }

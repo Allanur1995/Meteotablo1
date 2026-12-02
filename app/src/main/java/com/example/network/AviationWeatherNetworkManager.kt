@@ -46,19 +46,63 @@ class AviationWeatherNetworkManager(
     val tafs: List<PublicTafDto>,
   )
 
-  private val retrofit: Retrofit by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
-    val resolvedMoshi = moshi ?: MeteoServerRetrofitFactory.createMoshi()
-    val resolvedClient = okHttpClient ?: defaultOkHttpClient()
+  data class InternetTestReport(
+    val reachable: Boolean,
+    val metarFound: Boolean,
+    val summary: String,
+    val routeUsed: String,
+    val logs: List<String>,
+  )
+
+  private val baseUrlNormalized = if (awcBaseUrl.endsWith("/")) awcBaseUrl else "$awcBaseUrl/"
+  private val resolvedMoshi: Moshi by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+    moshi ?: MeteoServerRetrofitFactory.createMoshi()
+  }
+  private val customOkHttpClient: OkHttpClient? = okHttpClient
+
+  @Volatile
+  private var cachedConfigVersion: Long = Long.MIN_VALUE
+
+  @Volatile
+  private var cachedApi: PublicAviationWeatherApi? = null
+
+  private val directFallbackApi: PublicAviationWeatherApi by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+    val directClient = defaultOkHttpClient(forceDirect = true)
     Retrofit.Builder()
-      .baseUrl(if (awcBaseUrl.endsWith("/")) awcBaseUrl else "$awcBaseUrl/")
-      .client(resolvedClient)
+      .baseUrl(baseUrlNormalized)
+      .client(directClient)
       .addConverterFactory(MoshiConverterFactory.create(resolvedMoshi))
       .build()
+      .create(PublicAviationWeatherApi::class.java)
   }
 
-  val api: PublicAviationWeatherApi by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
-    retrofit.create(PublicAviationWeatherApi::class.java)
+  private fun activeApi(): PublicAviationWeatherApi {
+    val currentVersion = NetworkProxyHelper.configVersion
+    val existing = cachedApi
+    if (existing != null && (customOkHttpClient != null || cachedConfigVersion == currentVersion)) {
+      return existing
+    }
+    synchronized(this) {
+      val recheck = cachedApi
+      val latestVersion = NetworkProxyHelper.configVersion
+      if (recheck != null && (customOkHttpClient != null || cachedConfigVersion == latestVersion)) {
+        return recheck
+      }
+      val client = customOkHttpClient ?: defaultOkHttpClient()
+      val created = Retrofit.Builder()
+        .baseUrl(baseUrlNormalized)
+        .client(client)
+        .addConverterFactory(MoshiConverterFactory.create(resolvedMoshi))
+        .build()
+        .create(PublicAviationWeatherApi::class.java)
+      cachedConfigVersion = latestVersion
+      cachedApi = created
+      return created
+    }
   }
+
+  val api: PublicAviationWeatherApi
+    get() = activeApi()
 
   suspend fun fetchLatestWeather(
     icao: String,
@@ -166,6 +210,264 @@ class AviationWeatherNetworkManager(
       }
     }
 
+    var finalMetar = rawMetar?.takeIf { it.isNotBlank() }
+    if (finalMetar == null &&
+      customOkHttpClient == null &&
+      NetworkProxyHelper.activeConfig.proxyMode != com.example.data.ProxyMode.DIRECT
+    ) {
+      logs.add("Повтор интернет-запроса напрямую (без прокси)…")
+      val directResult = fetchUsingApi(
+        clientApi = directFallbackApi,
+        cleanIcao = cleanIcao,
+        useAviationWeatherGov = useAviationWeatherGov,
+        useNoaaTgftp = useNoaaTgftp,
+        useVatsimMetar = useVatsimMetar,
+        logs = logs,
+      )
+      if (directResult != null) {
+        return directResult.copy(sourceLabel = "${directResult.sourceLabel} (прямой)")
+      }
+    }
+    if (finalMetar == null && customOkHttpClient == null) {
+      val sysProxy = NetworkProxyHelper.resolveSystemFallbackProxy(java.net.URI(DEFAULT_AWC_BASE_URL))
+      if (sysProxy != null) {
+        logs.add("Повтор интернет-запроса через системный прокси (${sysProxy.address()})…")
+        val sysClient = defaultOkHttpClient(
+          forceDirect = false,
+          config = NetworkProxyHelper.activeConfig.copy(proxyMode = com.example.data.ProxyMode.SYSTEM),
+        )
+        val sysApi = Retrofit.Builder()
+          .baseUrl(baseUrlNormalized)
+          .client(sysClient)
+          .addConverterFactory(MoshiConverterFactory.create(resolvedMoshi))
+          .build()
+          .create(PublicAviationWeatherApi::class.java)
+        val sysResult = fetchUsingApi(
+          clientApi = sysApi,
+          cleanIcao = cleanIcao,
+          useAviationWeatherGov = useAviationWeatherGov,
+          useNoaaTgftp = useNoaaTgftp,
+          useVatsimMetar = useVatsimMetar,
+          logs = logs,
+        )
+        if (sysResult != null) {
+          return sysResult.copy(sourceLabel = "${sysResult.sourceLabel} (sys-proxy)")
+        }
+      }
+
+      val urlConnResult = fetchUsingUrlConnectionFallback(
+        cleanIcao = cleanIcao,
+        useAviationWeatherGov = useAviationWeatherGov,
+        useNoaaTgftp = useNoaaTgftp,
+        useVatsimMetar = useVatsimMetar,
+        logs = logs,
+      )
+      if (urlConnResult != null) {
+        return urlConnResult
+      }
+    }
+    finalMetar ?: return null
+    return PublicWeatherResponse(
+      rawMetar = finalMetar,
+      rawTaf = rawTaf,
+      sourceLabel = sourceSite,
+      resolvedLat = resolvedLat,
+      resolvedLon = resolvedLon,
+      resolvedElevMeters = resolvedElev,
+      resolvedName = resolvedName,
+    )
+  }
+
+  private fun fetchUsingUrlConnectionFallback(
+    cleanIcao: String,
+    useAviationWeatherGov: Boolean,
+    useNoaaTgftp: Boolean,
+    useVatsimMetar: Boolean,
+    logs: MutableList<String>,
+  ): PublicWeatherResponse? {
+    val cfg = NetworkProxyHelper.activeConfig
+    var rawMetar: String? = null
+    var rawTaf: String? = null
+    var sourceSite = "интернет"
+    var resolvedLat: Double? = null
+    var resolvedLon: Double? = null
+    var resolvedElev: Int? = null
+    var resolvedName: String? = null
+
+    if (useAviationWeatherGov) {
+      val metarUrl = "${baseUrlNormalized}api/data/metar?ids=$cleanIcao&format=json"
+      val res = NetworkProxyHelper.executeHttpUrlConnection(
+        urlString = metarUrl,
+        config = cfg,
+        bypassCustomServer = false,
+        bypassLocalIp = false,
+        logs = logs,
+      )
+      if (res != null && res.first in 200..299 && res.second.isNotBlank()) {
+        runCatching {
+          val arr = org.json.JSONArray(res.second.trim())
+          for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            val ob = obj.optString("rawOb", "").trim()
+            if (ob.isNotBlank()) {
+              rawMetar = ob
+              sourceSite = "интернет (aviationweather.gov)"
+              if (obj.has("lat")) resolvedLat = obj.optDouble("lat").takeIf { !it.isNaN() }
+              if (obj.has("lon")) resolvedLon = obj.optDouble("lon").takeIf { !it.isNaN() }
+              if (obj.has("elev")) resolvedElev = obj.optInt("elev", Int.MIN_VALUE).takeIf { it != Int.MIN_VALUE }
+              resolvedName = obj.optString("name", "").takeIf { it.isNotBlank() }
+              break
+            }
+          }
+        }
+      }
+    }
+
+    if (rawMetar.isNullOrBlank() && useNoaaTgftp) {
+      val noaaUrl = "https://tgftp.nws.noaa.gov/data/observations/metar/stations/$cleanIcao.TXT"
+      val res = NetworkProxyHelper.executeHttpUrlConnection(
+        urlString = noaaUrl,
+        config = cfg,
+        bypassCustomServer = false,
+        bypassLocalIp = false,
+        logs = logs,
+      )
+      if (res != null && res.first in 200..299 && res.second.isNotBlank()) {
+        val lines = res.second.lines().map { it.trim() }.filter { it.isNotBlank() }
+        val matched = lines.lastOrNull { it.contains(cleanIcao, ignoreCase = true) } ?: lines.lastOrNull()
+        if (!matched.isNullOrBlank()) {
+          rawMetar = matched
+          sourceSite = "интернет (noaa.gov)"
+        }
+      }
+    }
+
+    if (rawMetar.isNullOrBlank() && useVatsimMetar) {
+      val vatsimUrl = "https://metar.vatsim.net/metar.php?id=$cleanIcao"
+      val res = NetworkProxyHelper.executeHttpUrlConnection(
+        urlString = vatsimUrl,
+        config = cfg,
+        bypassCustomServer = false,
+        bypassLocalIp = false,
+        logs = logs,
+      )
+      if (res != null && res.first in 200..299 && res.second.isNotBlank()) {
+        val matched = res.second.lines().map { it.trim() }.firstOrNull { it.contains(cleanIcao, ignoreCase = true) }
+        if (!matched.isNullOrBlank()) {
+          rawMetar = matched
+          sourceSite = "интернет (vatsim.net)"
+        }
+      }
+    }
+
+    val metar = rawMetar?.takeIf { it.isNotBlank() } ?: return null
+    if (useAviationWeatherGov) {
+      val tafUrl = "${baseUrlNormalized}api/data/taf?ids=$cleanIcao&format=json"
+      val res = NetworkProxyHelper.executeHttpUrlConnection(
+        urlString = tafUrl,
+        config = cfg,
+        bypassCustomServer = false,
+        bypassLocalIp = false,
+      )
+      if (res != null && res.first in 200..299 && res.second.isNotBlank()) {
+        runCatching {
+          val arr = org.json.JSONArray(res.second.trim())
+          for (i in 0 until arr.length()) {
+            val t = arr.optJSONObject(i)?.optString("rawTAF", "")?.trim().orEmpty()
+            if (t.isNotBlank()) {
+              rawTaf = t
+              break
+            }
+          }
+        }
+      }
+    }
+    return PublicWeatherResponse(
+      rawMetar = metar,
+      rawTaf = rawTaf,
+      sourceLabel = sourceSite,
+      resolvedLat = resolvedLat,
+      resolvedLon = resolvedLon,
+      resolvedElevMeters = resolvedElev,
+      resolvedName = resolvedName,
+    )
+  }
+
+  private suspend fun fetchUsingApi(
+    clientApi: PublicAviationWeatherApi,
+    cleanIcao: String,
+    useAviationWeatherGov: Boolean,
+    useNoaaTgftp: Boolean,
+    useVatsimMetar: Boolean,
+    logs: MutableList<String>,
+  ): PublicWeatherResponse? {
+    var rawMetar: String? = null
+    var rawTaf: String? = null
+    var sourceSite = "интернет"
+    var resolvedLat: Double? = null
+    var resolvedLon: Double? = null
+    var resolvedElev: Int? = null
+    var resolvedName: String? = null
+
+    if (useAviationWeatherGov) {
+      runCatching {
+        val resp = clientApi.getMetars(ids = cleanIcao)
+        logs.add("Direct AWC METAR HTTP ${resp.code()}")
+        if (resp.isSuccessful) {
+          val first = resp.body().orEmpty().firstOrNull { !it.rawOb.isNullOrBlank() }
+          if (first != null) {
+            rawMetar = first.rawOb?.trim()
+            sourceSite = "интернет (aviationweather.gov)"
+            resolvedLat = first.lat
+            resolvedLon = first.lon
+            resolvedElev = first.elev
+            resolvedName = first.name?.takeIf { it.isNotBlank() }
+          }
+        }
+      }.onFailure { err ->
+        logs.add("Direct AWC ошибка: ${err.message ?: err::class.simpleName}")
+      }
+    }
+    if (rawMetar.isNullOrBlank() && useNoaaTgftp) {
+      val noaaUrl = "https://tgftp.nws.noaa.gov/data/observations/metar/stations/$cleanIcao.TXT"
+      runCatching {
+        val resp = clientApi.fetchRawTextFeed(noaaUrl)
+        logs.add("Direct NOAA METAR HTTP ${resp.code()}")
+        if (resp.isSuccessful) {
+          val lines = resp.body()?.string().orEmpty().lines().map { it.trim() }.filter { it.isNotBlank() }
+          val matched = lines.lastOrNull { it.contains(cleanIcao, ignoreCase = true) } ?: lines.lastOrNull()
+          if (!matched.isNullOrBlank()) {
+            rawMetar = matched
+            sourceSite = "интернет (noaa.gov)"
+          }
+        }
+      }.onFailure { err ->
+        logs.add("Direct NOAA ошибка: ${err.message ?: err::class.simpleName}")
+      }
+    }
+    if (rawMetar.isNullOrBlank() && useVatsimMetar) {
+      val vatsimUrl = "https://metar.vatsim.net/metar.php?id=$cleanIcao"
+      runCatching {
+        val resp = clientApi.fetchRawTextFeed(vatsimUrl)
+        logs.add("Direct VATSIM HTTP ${resp.code()}")
+        if (resp.isSuccessful) {
+          val matched = resp.body()?.string().orEmpty().lines().map { it.trim() }
+            .firstOrNull { it.contains(cleanIcao, ignoreCase = true) }
+          if (!matched.isNullOrBlank()) {
+            rawMetar = matched
+            sourceSite = "интернет (vatsim.net)"
+          }
+        }
+      }
+    }
+    if (useAviationWeatherGov) {
+      runCatching {
+        val resp = clientApi.getTafs(ids = cleanIcao)
+        if (resp.isSuccessful) {
+          rawTaf = resp.body().orEmpty().firstOrNull { !it.rawTaf.isNullOrBlank() }?.rawTaf?.trim()
+        }
+      }
+    }
     val finalMetar = rawMetar?.takeIf { it.isNotBlank() } ?: return null
     return PublicWeatherResponse(
       rawMetar = finalMetar,
@@ -175,6 +477,72 @@ class AviationWeatherNetworkManager(
       resolvedLon = resolvedLon,
       resolvedElevMeters = resolvedElev,
       resolvedName = resolvedName,
+    )
+  }
+
+  suspend fun testInternetConnectivity(
+    icao: String,
+    probeConfig: com.example.data.ServerConfig = NetworkProxyHelper.activeConfig,
+  ): InternetTestReport {
+    val cleanIcao = icao.trim().uppercase(Locale.US)
+    val logs = mutableListOf<String>()
+    val routeDesc = NetworkProxyHelper.describeActiveRouteSummary(
+      uri = java.net.URI(DEFAULT_AWC_BASE_URL),
+      config = probeConfig,
+    )
+    logs.add("Маршрут ($routeDesc): проверка aviationweather.gov / NOAA / VATSIM…")
+
+    val probeClient = defaultOkHttpClient(config = probeConfig)
+    val probeApi = Retrofit.Builder()
+      .baseUrl(baseUrlNormalized)
+      .client(probeClient)
+      .addConverterFactory(MoshiConverterFactory.create(resolvedMoshi))
+      .build()
+      .create(PublicAviationWeatherApi::class.java)
+
+    val configuredRes = fetchUsingApi(
+      clientApi = probeApi,
+      cleanIcao = cleanIcao,
+      useAviationWeatherGov = probeConfig.useAviationWeatherGov,
+      useNoaaTgftp = probeConfig.useNoaaTgftp,
+      useVatsimMetar = probeConfig.useVatsimMetar,
+      logs = logs,
+    )
+    if (configuredRes != null) {
+      return InternetTestReport(
+        reachable = true,
+        metarFound = true,
+        summary = "Интернет OK ($routeDesc): ${configuredRes.rawMetar}",
+        routeUsed = routeDesc,
+        logs = logs,
+      )
+    }
+    if (probeConfig.proxyMode != com.example.data.ProxyMode.DIRECT) {
+      logs.add("Проверка прямого маршрута (DIRECT)…")
+      val directRes = fetchUsingApi(
+        clientApi = directFallbackApi,
+        cleanIcao = cleanIcao,
+        useAviationWeatherGov = probeConfig.useAviationWeatherGov,
+        useNoaaTgftp = probeConfig.useNoaaTgftp,
+        useVatsimMetar = probeConfig.useVatsimMetar,
+        logs = logs,
+      )
+      if (directRes != null) {
+        return InternetTestReport(
+          reachable = true,
+          metarFound = true,
+          summary = "DIRECT работает (выберите «Без прокси»): ${directRes.rawMetar}",
+          routeUsed = "DIRECT",
+          logs = logs,
+        )
+      }
+    }
+    return InternetTestReport(
+      reachable = false,
+      metarFound = false,
+      summary = "Интернет недоступен ($routeDesc)",
+      routeUsed = routeDesc,
+      logs = logs,
     )
   }
 
@@ -472,12 +840,23 @@ class AviationWeatherNetworkManager(
       return minKm
     }
 
-    fun defaultOkHttpClient(): OkHttpClient {
+    fun defaultOkHttpClient(
+      forceDirect: Boolean = false,
+      config: com.example.data.ServerConfig? = null,
+    ): OkHttpClient {
       val logging = HttpLoggingInterceptor().apply {
         level = HttpLoggingInterceptor.Level.BASIC
       }
+      val targetUri = runCatching { java.net.URI(DEFAULT_AWC_BASE_URL) }.getOrNull()
       return NetworkProxyHelper.applyProxy(
         OkHttpClient.Builder()
+          .connectionSpecs(
+            listOf(
+              okhttp3.ConnectionSpec.MODERN_TLS,
+              okhttp3.ConnectionSpec.COMPATIBLE_TLS,
+              okhttp3.ConnectionSpec.CLEARTEXT,
+            ),
+          )
           .addInterceptor { chain ->
             val req = chain.request().newBuilder()
               .header("User-Agent", "Meteotablo/1.0")
@@ -487,7 +866,10 @@ class AviationWeatherNetworkManager(
           .addInterceptor(logging)
           .connectTimeout(10, TimeUnit.SECONDS)
           .readTimeout(12, TimeUnit.SECONDS),
+        configProvider = { config ?: NetworkProxyHelper.activeConfig },
+        targetUri = targetUri,
         externalOnly = true,
+        forceDirect = forceDirect,
       ).build()
     }
   }

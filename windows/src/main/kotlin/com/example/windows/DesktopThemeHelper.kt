@@ -38,8 +38,10 @@ import javax.swing.border.Border
 import javax.swing.border.CompoundBorder
 import javax.swing.border.TitledBorder
 import javax.swing.plaf.basic.BasicButtonUI
+import javax.swing.plaf.basic.BasicCheckBoxUI
 import javax.swing.plaf.basic.BasicComboBoxUI
 import javax.swing.plaf.basic.BasicMenuItemUI
+import javax.swing.plaf.basic.BasicRadioButtonUI
 import javax.swing.plaf.basic.BasicTabbedPaneUI
 import javax.swing.plaf.basic.ComboPopup
 import javax.swing.table.DefaultTableCellRenderer
@@ -54,6 +56,65 @@ private class MeteoDarkButtonUI : BasicButtonUI() {
       g2.dispose()
     }
     super.paint(g, c)
+  }
+}
+
+private class MeteoCheckBoxUI : BasicCheckBoxUI() {
+  override fun getDefaultIcon(): javax.swing.Icon? = null
+}
+
+private class MeteoRadioButtonUI : BasicRadioButtonUI() {
+  override fun getDefaultIcon(): javax.swing.Icon? = null
+}
+
+private class ThemedCheckBoxIcon(private val pal: DesktopPalette) : javax.swing.Icon {
+  override fun getIconWidth(): Int = 15
+  override fun getIconHeight(): Int = 15
+
+  override fun paintIcon(c: Component?, g: Graphics, x: Int, y: Int) {
+    val btn = c as? javax.swing.AbstractButton ?: return
+    val g2 = g.create() as Graphics2D
+    try {
+      g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
+      val selected = btn.model.isSelected
+      g2.color = if (selected) pal.metarAmber else pal.fieldBackground
+      g2.fillRoundRect(x + 1, y + 1, 13, 13, 3, 3)
+      g2.color = if (selected) pal.metarAmber else pal.borderStrong
+      g2.drawRoundRect(x + 1, y + 1, 13, 13, 3, 3)
+      if (selected) {
+        val lum = 0.299 * pal.metarAmber.red + 0.587 * pal.metarAmber.green + 0.114 * pal.metarAmber.blue
+        g2.color = if (lum > 145.0) Color(0x0B, 0x11, 0x1A) else Color.WHITE
+        g2.stroke = java.awt.BasicStroke(2.0f, java.awt.BasicStroke.CAP_ROUND, java.awt.BasicStroke.JOIN_ROUND)
+        g2.drawLine(x + 4, y + 8, x + 7, y + 11)
+        g2.drawLine(x + 7, y + 11, x + 11, y + 4)
+      }
+    } finally {
+      g2.dispose()
+    }
+  }
+}
+
+private class ThemedRadioIcon(private val pal: DesktopPalette) : javax.swing.Icon {
+  override fun getIconWidth(): Int = 15
+  override fun getIconHeight(): Int = 15
+
+  override fun paintIcon(c: Component?, g: Graphics, x: Int, y: Int) {
+    val btn = c as? javax.swing.AbstractButton ?: return
+    val g2 = g.create() as Graphics2D
+    try {
+      g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
+      val selected = btn.model.isSelected
+      g2.color = pal.fieldBackground
+      g2.fillOval(x + 1, y + 1, 13, 13)
+      g2.color = if (selected) pal.metarAmber else pal.borderStrong
+      g2.drawOval(x + 1, y + 1, 13, 13)
+      if (selected) {
+        g2.color = pal.metarAmber
+        g2.fillOval(x + 4, y + 4, 7, 7)
+      }
+    } finally {
+      g2.dispose()
+    }
   }
 }
 
@@ -80,6 +141,28 @@ private class MeteoComboBoxUI : BasicComboBoxUI() {
 }
 
 object DesktopThemeHelper {
+
+  fun styleCard(
+    panel: JPanel,
+    pal: DesktopPalette,
+    topAccent: Color? = null,
+    padding: Insets = Insets(8, 10, 8, 10),
+  ) {
+    panel.isOpaque = true
+    panel.background = pal.panelSurface
+    val outer = if (topAccent != null) {
+      BorderFactory.createCompoundBorder(
+        BorderFactory.createLineBorder(pal.border, 1),
+        BorderFactory.createMatteBorder(2, 0, 0, 0, topAccent),
+      )
+    } else {
+      BorderFactory.createLineBorder(pal.border, 1)
+    }
+    panel.border = BorderFactory.createCompoundBorder(
+      outer,
+      BorderFactory.createEmptyBorder(padding.top, padding.left, padding.bottom, padding.right),
+    )
+  }
 
   fun styleButton(
     btn: JButton,
@@ -325,6 +408,12 @@ object DesktopThemeHelper {
   fun syncUiManagerDefaults(pal: DesktopPalette) {
     UIManager.put("Label.foreground", pal.textPrimary)
     UIManager.put("Panel.background", pal.panelSurface)
+    UIManager.put("Panel.foreground", pal.textPrimary)
+    UIManager.put("CheckBox.background", pal.panelSurface)
+    UIManager.put("CheckBox.foreground", pal.textPrimary)
+    UIManager.put("RadioButton.background", pal.panelSurface)
+    UIManager.put("RadioButton.foreground", pal.textPrimary)
+    UIManager.put("TitledBorder.titleColor", pal.textSecondary)
     UIManager.put("OptionPane.background", pal.panelSurface)
     UIManager.put("OptionPane.messageForeground", pal.textPrimary)
     UIManager.put("ToolTip.background", pal.secondaryFieldBackground)
@@ -368,6 +457,16 @@ object DesktopThemeHelper {
     }
   }
 
+  private fun colorForRole(role: Any?, pal: DesktopPalette): Color? = when (role) {
+    "secondary" -> pal.textSecondary
+    "muted" -> pal.textMuted
+    "amber" -> pal.metarAmber
+    "cyan" -> pal.accentCyan
+    "green" -> pal.headwindPositive
+    "red" -> pal.tailwindNegative
+    else -> null
+  }
+
   fun applyThemeTree(
     root: Container,
     pal: DesktopPalette,
@@ -387,7 +486,13 @@ object DesktopThemeHelper {
       is JTabbedPane -> styleTabbedPane(root, pal)
       is JPanel -> {
         if (root.isOpaque && root.getClientProperty("preserveBackground") != true) {
-          root.background = pal.panelSurface
+          root.background = when (root.getClientProperty("surfaceRole")) {
+            "secondary" -> pal.secondaryFieldBackground
+            "field" -> pal.fieldBackground
+            "status" -> pal.statusBarBg
+            "bezel" -> pal.bezelSurface
+            else -> pal.panelSurface
+          }
         }
         updateTitledBorder(root.border, pal)
       }
@@ -414,11 +519,19 @@ object DesktopThemeHelper {
         }
         is JComboBox<*> -> styleComboBox(comp, pal)
         is JCheckBox -> {
+          if (comp.ui !is MeteoCheckBoxUI) comp.setUI(MeteoCheckBoxUI())
+          comp.icon = ThemedCheckBoxIcon(pal)
+          comp.iconTextGap = 7
+          comp.isFocusPainted = false
           comp.isOpaque = false
           comp.background = pal.panelSurface
           comp.foreground = pal.textPrimary
         }
         is JRadioButton -> {
+          if (comp.ui !is MeteoRadioButtonUI) comp.setUI(MeteoRadioButtonUI())
+          comp.icon = ThemedRadioIcon(pal)
+          comp.iconTextGap = 7
+          comp.isFocusPainted = false
           comp.isOpaque = false
           comp.background = pal.panelSurface
           comp.foreground = pal.textPrimary
@@ -454,10 +567,11 @@ object DesktopThemeHelper {
           comp.selectionForeground = pal.textPrimary
         }
         is JLabel -> {
-          val targetFg = if (comp.getClientProperty("preserveForeground") == true) {
-            comp.foreground
-          } else {
-            pal.textPrimary
+          val roleColor = colorForRole(comp.getClientProperty("themeRole"), pal)
+          val targetFg = when {
+            roleColor != null -> roleColor
+            comp.getClientProperty("preserveForeground") == true -> comp.foreground
+            else -> pal.textPrimary
           }
           comp.foreground = targetFg
           val rawBody = comp.getClientProperty("htmlBody") as? String
@@ -523,5 +637,7 @@ object DesktopThemeHelper {
         is Container -> applyThemeTree(comp, pal, skipComponents)
       }
     }
+    root.revalidate()
+    root.repaint()
   }
 }

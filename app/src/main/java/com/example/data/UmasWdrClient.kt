@@ -55,7 +55,25 @@ class UmasWdrClient(
   @Volatile
   private var lastConfig: ServerConfig? = null
 
-  private val client: OkHttpClient by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+  @Volatile
+  private var cachedSignature: String? = null
+
+  @Volatile
+  private var cachedClient: OkHttpClient? = null
+
+  private enum class SessionRoute {
+    DEFAULT,
+    DIRECT,
+    FORCED_PROXY,
+  }
+
+  @Volatile
+  private var sessionRoute: SessionRoute = SessionRoute.DEFAULT
+
+  @Volatile
+  private var useUrlConnSession: Boolean = false
+
+  private val directFallbackClient: OkHttpClient by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
     NetworkProxyHelper.applyProxy(
       OkHttpClient.Builder()
         .cookieJar(cookieJar)
@@ -65,12 +83,71 @@ class UmasWdrClient(
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
         .writeTimeout(15, TimeUnit.SECONDS),
-      configProvider = { lastConfig ?: NetworkProxyHelper.activeConfig },
+      configProvider = { (lastConfig ?: NetworkProxyHelper.activeConfig).copy(proxyMode = ProxyMode.DIRECT) },
+      forceDirect = true,
     ).build()
+  }
+
+  private fun proxySignature(cfg: ServerConfig, forceProxy: Boolean = false): String {
+    return "${NetworkProxyHelper.configVersion}|$forceProxy|${cfg.proxyMode}|${cfg.proxyHost}|${cfg.proxyPort}|${cfg.proxyUsername}|${cfg.proxyBypassLocalIp}|${cfg.proxyBypassCustomServer}|${cfg.url}"
+  }
+
+  private fun forcedProxyConfig(cfg: ServerConfig): ServerConfig {
+    val hasManualProxy = cfg.proxyHost.trim().isNotEmpty()
+    val effectiveMode = when {
+      cfg.proxyMode == ProxyMode.HTTP || cfg.proxyMode == ProxyMode.SOCKS -> cfg.proxyMode
+      hasManualProxy -> ProxyMode.HTTP
+      else -> ProxyMode.SYSTEM
+    }
+    return cfg.copy(
+      proxyMode = effectiveMode,
+      proxyBypassCustomServer = false,
+      proxyBypassLocalIp = false,
+    )
+  }
+
+  private fun buildOkHttpClientForConfig(cfg: ServerConfig): OkHttpClient {
+    val targetUri = runCatching { java.net.URI(ServerConfig.normalizeServerUrl(cfg.url)) }.getOrNull()
+    return NetworkProxyHelper.applyProxy(
+      OkHttpClient.Builder()
+        .cookieJar(cookieJar)
+        .protocols(listOf(Protocol.HTTP_1_1))
+        .followRedirects(true)
+        .followSslRedirects(true)
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(30, TimeUnit.SECONDS)
+        .writeTimeout(15, TimeUnit.SECONDS),
+      configProvider = { cfg },
+      targetUri = targetUri,
+    ).build()
+  }
+
+  private fun activeClient(config: ServerConfig): OkHttpClient {
+    if (sessionRoute == SessionRoute.DIRECT) return directFallbackClient
+    val forceProxy = sessionRoute == SessionRoute.FORCED_PROXY
+    val effectiveCfg = if (forceProxy) forcedProxyConfig(config) else config
+    val sig = proxySignature(effectiveCfg, forceProxy)
+    val existing = cachedClient
+    if (existing != null && cachedSignature == sig) {
+      return existing
+    }
+    return synchronized(this) {
+      val recheck = cachedClient
+      if (recheck != null && cachedSignature == sig) {
+        recheck
+      } else {
+        buildOkHttpClientForConfig(effectiveCfg).also { created ->
+          cachedSignature = sig
+          cachedClient = created
+        }
+      }
+    }
   }
 
   fun fetchStation(icao: String, config: ServerConfig): WdrFetchResult {
     lastConfig = config
+    sessionRoute = SessionRoute.DEFAULT
+    useUrlConnSession = false
     val cleanIcao = icao.trim().uppercase()
     val logs = mutableListOf<String>()
     val wdrHttpUrl = resolveWdrUrl(config.url)
@@ -227,6 +304,8 @@ class UmasWdrClient(
     maxBulletins: Int = 24,
   ): WdrHistoryResult {
     lastConfig = config
+    sessionRoute = SessionRoute.DEFAULT
+    useUrlConnSession = false
     val cleanIcao = icao.trim().uppercase()
     val logs = mutableListOf<String>()
     val wdrHttpUrl = resolveWdrUrl(config.url)
@@ -302,15 +381,91 @@ class UmasWdrClient(
       .post(formBody)
       .build()
 
-    client.newCall(request).execute().use { resp ->
-      val bodyText = decodeResponseBody(resp)
-      val finalUrl = resp.request.url
-      logs.add("WDR HTTP ${resp.code} (${bodyText.length} символов)")
-      return Triple(finalUrl, resp.code, bodyText)
+    val primaryClient = activeClient(config)
+    val primaryUsedDirect = primaryClient.proxy == java.net.Proxy.NO_PROXY ||
+      NetworkProxyHelper.resolveProxies(wdrUrl.toUri(), config).all { it == java.net.Proxy.NO_PROXY }
+
+    var primaryError: Throwable? = null
+    val primaryAttempt = runCatching {
+      primaryClient.newCall(request).execute().use { resp ->
+        val bodyText = decodeResponseBody(resp)
+        val finalUrl = resp.request.url
+        logs.add("WDR HTTP ${resp.code} (${bodyText.length} символов)")
+        if (resp.code == 407) {
+          throw java.io.IOException("Proxy Authentication Required (407)")
+        }
+        Triple(finalUrl, resp.code, bodyText)
+      }
     }
+    primaryAttempt.getOrNull()?.let { return it }
+    primaryError = primaryAttempt.exceptionOrNull()
+
+    // 1. Symmetric route fallback: Proxy -> Direct OR Direct -> Forced Proxy
+    if (primaryError != null && NetworkProxyHelper.isProxyOrConnectFailure(primaryError)) {
+      if (!primaryUsedDirect) {
+        logs.add("Прокси недоступен для WDR -> повтор напрямую (без прокси)…")
+        sessionRoute = SessionRoute.DIRECT
+        val directTry = runCatching {
+          directFallbackClient.newCall(request).execute().use { resp ->
+            val bodyText = decodeResponseBody(resp)
+            val finalUrl = resp.request.url
+            logs.add("WDR Direct HTTP ${resp.code} (${bodyText.length} символов)")
+            Triple(finalUrl, resp.code, bodyText)
+          }
+        }
+        directTry.getOrNull()?.let { return it }
+      } else if (NetworkProxyHelper.hasAnyConfiguredOrSystemProxy(wdrUrl.toUri(), config)) {
+        logs.add("Прямое соединение WDR не удалось -> повтор через прокси…")
+        sessionRoute = SessionRoute.FORCED_PROXY
+        val proxiedClient = activeClient(config)
+        val proxyTry = runCatching {
+          proxiedClient.newCall(request).execute().use { resp ->
+            val bodyText = decodeResponseBody(resp)
+            val finalUrl = resp.request.url
+            logs.add("WDR Proxy HTTP ${resp.code} (${bodyText.length} символов)")
+            if (resp.code == 407) throw java.io.IOException("Proxy 407")
+            Triple(finalUrl, resp.code, bodyText)
+          }
+        }
+        proxyTry.getOrNull()?.let { return it }
+      }
+
+      // 2. Final fallback: HttpURLConnection (supports Windows SSPI NTLM/Negotiate corporate proxies)
+      val urlConnRes = NetworkProxyHelper.executeHttpUrlConnection(
+        urlString = wdrUrl.toString(),
+        config = config,
+        method = "POST",
+        formParams = mapOf("user" to config.username, "pass" to config.password),
+        headers = mapOf(
+          "User-Agent" to BROWSER_USER_AGENT,
+          "Cache-Control" to "no-cache",
+          "Pragma" to "no-cache",
+        ),
+        logs = logs,
+      )
+      if (urlConnRes != null && urlConnRes.first in 200..299 && urlConnRes.second.isNotBlank()) {
+        useUrlConnSession = true
+        return Triple(wdrUrl, urlConnRes.first, urlConnRes.second)
+      }
+    }
+    throw (primaryError ?: java.io.IOException("WDR connection failed"))
   }
 
   private fun getPage(url: String): Pair<Int, String> {
+    val cfg = lastConfig ?: NetworkProxyHelper.activeConfig
+    if (useUrlConnSession) {
+      val urlRes = NetworkProxyHelper.executeHttpUrlConnection(
+        urlString = url,
+        config = cfg,
+        method = "GET",
+        headers = mapOf(
+          "User-Agent" to BROWSER_USER_AGENT,
+          "Cache-Control" to "no-cache",
+          "Pragma" to "no-cache",
+        ),
+      )
+      if (urlRes != null) return urlRes
+    }
     val request = Request.Builder()
       .url(url)
       .header("User-Agent", BROWSER_USER_AGENT)
@@ -319,8 +474,25 @@ class UmasWdrClient(
       .header("Accept", "text/html,text/plain,*/*;q=0.8")
       .get()
       .build()
-    client.newCall(request).execute().use { resp ->
-      return resp.code to decodeResponseBody(resp)
+    return try {
+      activeClient(cfg).newCall(request).execute().use { resp ->
+        resp.code to decodeResponseBody(resp)
+      }
+    } catch (e: Exception) {
+      if (NetworkProxyHelper.isProxyOrConnectFailure(e)) {
+        val urlRes = NetworkProxyHelper.executeHttpUrlConnection(
+          urlString = url,
+          config = cfg,
+          method = "GET",
+          headers = mapOf(
+            "User-Agent" to BROWSER_USER_AGENT,
+            "Cache-Control" to "no-cache",
+            "Pragma" to "no-cache",
+          ),
+        )
+        if (urlRes != null) return urlRes
+      }
+      throw e
     }
   }
 

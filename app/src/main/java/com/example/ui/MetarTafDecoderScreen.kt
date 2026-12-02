@@ -83,6 +83,7 @@ fun MetarTafDecoderScreen(
   BackHandler(onBack = onBack)
 
   val palette = LocalMeteoPalette.current
+  val lang = LocalAppLanguage.current
   val clipboardManager = LocalClipboardManager.current
 
   var activeTab by remember { mutableStateOf(DecoderViewTab.ALL) }
@@ -90,11 +91,11 @@ fun MetarTafDecoderScreen(
   var rawTafText by remember(station.icao, weather.rawTaf) { mutableStateOf(weather.rawTaf) }
   var copiedFeedback by remember { mutableStateOf(false) }
 
-  val decodedMetar = remember(rawMetarText, station) {
-    MetarTafDecoder.decodeMetar(rawMetarText, station)
+  val decodedMetar = remember(rawMetarText, station, lang) {
+    MetarTafDecoder.decodeMetar(rawMetarText, station, language = lang)
   }
-  val decodedTaf = remember(rawTafText, station) {
-    MetarTafDecoder.decodeTaf(rawTafText, station)
+  val decodedTaf = remember(rawTafText, station, lang) {
+    MetarTafDecoder.decodeTaf(rawTafText, station, language = lang)
   }
 
   val safeModifier = if (isFullscreen) {
@@ -176,7 +177,7 @@ fun MetarTafDecoderScreen(
               .background(palette.buttonBackground)
               .border(1.dp, palette.border, RoundedCornerShape(4.dp))
               .clickable {
-                val report = MetarTafDecoder.formatPlainTextReport(rawMetarText, rawTafText, station)
+                val report = MetarTafDecoder.formatPlainTextReport(rawMetarText, rawTafText, station, language = lang)
                 clipboardManager.setText(AnnotatedString(report))
                 copiedFeedback = true
               }

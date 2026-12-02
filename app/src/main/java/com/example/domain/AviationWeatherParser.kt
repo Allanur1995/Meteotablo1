@@ -1,6 +1,7 @@
 package com.example.domain
 
 import com.example.model.AirportStation
+import com.example.model.AppLanguage
 import com.example.model.CloudLayer
 import com.example.model.DecodedWeather
 import com.example.model.RunwayCalculation
@@ -27,6 +28,7 @@ object AviationWeatherParser {
     sourceLabel: String,
     receivedTimeLocal: String? = null,
     calendarForSun: Calendar = Calendar.getInstance(TimeZone.getTimeZone("UTC")),
+    language: AppLanguage = AppLanguage.RU,
   ): DecodedWeather {
     val cleanMetar = rawMetarInput.trim().replace(Regex("\\s+"), " ")
       .replace(Regex("^METAR\\s+METAR\\b", RegexOption.IGNORE_CASE), "METAR")
@@ -61,7 +63,7 @@ object AviationWeatherParser {
     val primaryRvr = rvrMap[station.runways.firstOrNull()?.primaryDesignator] ?: rvrMap["ALL"]
     val reciprocalRvr = rvrMap[station.runways.firstOrNull()?.reciprocalDesignator] ?: rvrMap["ALL"]
 
-    val weatherPhenomena = parseWeatherPhenomena(tokens, isCavok)
+    val weatherPhenomena = parseWeatherPhenomena(tokens, isCavok, language)
     val clouds = parseClouds(tokens, isCavok)
 
     val ceilingLayer = clouds.firstOrNull {
@@ -81,7 +83,7 @@ object AviationWeatherParser {
     val qfeInHg = qfeHpa?.let { it * HPA_TO_INHG }
 
     val frictionCoeff = parseFrictionCoeff(tokens)
-    val specialConditions = buildSpecialConditions(tokens, wind, visibilityMeters, weatherPhenomena)
+    val specialConditions = buildSpecialConditions(tokens, wind, visibilityMeters, weatherPhenomena, language)
 
     val sunTimes = SolarCalculator.calculateSunriseSunset(
       latitude = station.latitude,
@@ -254,52 +256,116 @@ object AviationWeatherParser {
     return result
   }
 
-  private fun parseWeatherPhenomena(tokens: List<String>, isCavok: Boolean): String {
-    if (isCavok) return "Явлений нет (CAVOK)"
+  private fun parseWeatherPhenomena(
+    tokens: List<String>,
+    isCavok: Boolean,
+    language: AppLanguage,
+  ): String {
+    if (isCavok) {
+      return when (language) {
+        AppLanguage.RU -> "Явлений нет (CAVOK)"
+        AppLanguage.EN -> "No phenomena (CAVOK)"
+        AppLanguage.TK -> "Hadysa ýok (CAVOK)"
+      }
+    }
+    val noneText = when (language) {
+      AppLanguage.RU -> "Явлений нет"
+      AppLanguage.EN -> "No phenomena"
+      AppLanguage.TK -> "Hadysa ýok"
+    }
     val wxRegex = Regex("^([+-]|VC)?(MI|PR|BC|DR|BL|SH|TS|FZ)?(DZ|RA|SN|SG|IC|PL|GR|GS|UP|BR|FG|FU|VA|DU|SA|HZ|PY|PO|SQ|FC|SS|DS)+$")
     val found = mutableListOf<String>()
     val rmkIdx = tokens.indexOf("RMK")
     val limit = if (rmkIdx >= 0) rmkIdx else tokens.size
     for (i in 0 until limit) {
       val token = tokens[i]
-      if (token == "NSW") return "Явлений нет"
+      if (token == "NSW") return noneText
       if (token.length in 2..9 && wxRegex.matches(token)) {
         if (token !in listOf("METAR", "SPECI", "NOSIG", "TEMPO", "BECMG", "CAVOK", "AUTO", "COR")) {
-          found.add(describeWeatherToken(token))
+          found.add(describeWeatherToken(token, language))
         }
       }
     }
-    return if (found.isEmpty()) "Явлений нет" else found.joinToString(", ")
+    return if (found.isEmpty()) noneText else found.joinToString(", ")
   }
 
-  private fun describeWeatherToken(token: String): String {
+  private fun describeWeatherToken(token: String, language: AppLanguage): String {
     var rest = token
     val prefix = when {
-      rest.startsWith("+") -> { rest = rest.drop(1); "Сильный " }
-      rest.startsWith("-") -> { rest = rest.drop(1); "Слабый " }
-      rest.startsWith("VC") -> { rest = rest.drop(2); "В окрестностях: " }
+      rest.startsWith("+") -> {
+        rest = rest.drop(1)
+        when (language) {
+          AppLanguage.RU -> "Сильный "
+          AppLanguage.EN -> "Heavy "
+          AppLanguage.TK -> "Güýçli "
+        }
+      }
+      rest.startsWith("-") -> {
+        rest = rest.drop(1)
+        when (language) {
+          AppLanguage.RU -> "Слабый "
+          AppLanguage.EN -> "Light "
+          AppLanguage.TK -> "Gowşak "
+        }
+      }
+      rest.startsWith("VC") -> {
+        rest = rest.drop(2)
+        when (language) {
+          AppLanguage.RU -> "В окрестностях: "
+          AppLanguage.EN -> "In vicinity: "
+          AppLanguage.TK -> "Töwerekde: "
+        }
+      }
       else -> ""
     }
     val desc = when {
-      rest.startsWith("TS") -> { rest = rest.drop(2); "гроза " }
-      rest.startsWith("SH") -> { rest = rest.drop(2); "ливень " }
-      rest.startsWith("FZ") -> { rest = rest.drop(2); "переохлажд. " }
-      rest.startsWith("BL") -> { rest = rest.drop(2); "низовая метель/поземок " }
+      rest.startsWith("TS") -> {
+        rest = rest.drop(2)
+        when (language) {
+          AppLanguage.RU -> "гроза "
+          AppLanguage.EN -> "thunderstorm "
+          AppLanguage.TK -> "ýyldyrymly "
+        }
+      }
+      rest.startsWith("SH") -> {
+        rest = rest.drop(2)
+        when (language) {
+          AppLanguage.RU -> "ливень "
+          AppLanguage.EN -> "shower "
+          AppLanguage.TK -> "çabga "
+        }
+      }
+      rest.startsWith("FZ") -> {
+        rest = rest.drop(2)
+        when (language) {
+          AppLanguage.RU -> "переохлажд. "
+          AppLanguage.EN -> "freezing "
+          AppLanguage.TK -> "doňýan "
+        }
+      }
+      rest.startsWith("BL") -> {
+        rest = rest.drop(2)
+        when (language) {
+          AppLanguage.RU -> "низовая метель/поземок "
+          AppLanguage.EN -> "blowing "
+          AppLanguage.TK -> "syryndy/tüweleý "
+        }
+      }
       else -> ""
     }
     val main = when (rest) {
-      "RA" -> "дождь"
-      "SN" -> "снег"
-      "DZ" -> "морось"
-      "FG" -> "туман"
-      "BR" -> "дымка"
-      "HZ" -> "мгла"
-      "DU" -> "пыль"
-      "SA" -> "песок"
-      "GR" -> "град"
-      "SQ" -> "шквал"
-      "SS" -> "песчаная буря"
-      "DS" -> "пыльная буря"
+      "RA" -> when (language) { AppLanguage.RU -> "дождь"; AppLanguage.EN -> "rain"; AppLanguage.TK -> "ýagyş" }
+      "SN" -> when (language) { AppLanguage.RU -> "снег"; AppLanguage.EN -> "snow"; AppLanguage.TK -> "gar" }
+      "DZ" -> when (language) { AppLanguage.RU -> "морось"; AppLanguage.EN -> "drizzle"; AppLanguage.TK -> "çisňi" }
+      "FG" -> when (language) { AppLanguage.RU -> "туман"; AppLanguage.EN -> "fog"; AppLanguage.TK -> "duman" }
+      "BR" -> when (language) { AppLanguage.RU -> "дымка"; AppLanguage.EN -> "mist"; AppLanguage.TK -> "ýeňil duman" }
+      "HZ" -> when (language) { AppLanguage.RU -> "мгла"; AppLanguage.EN -> "haze"; AppLanguage.TK -> "gury duman (tozan)" }
+      "DU" -> when (language) { AppLanguage.RU -> "пыль"; AppLanguage.EN -> "dust"; AppLanguage.TK -> "tozan" }
+      "SA" -> when (language) { AppLanguage.RU -> "песок"; AppLanguage.EN -> "sand"; AppLanguage.TK -> "çäge" }
+      "GR" -> when (language) { AppLanguage.RU -> "град"; AppLanguage.EN -> "hail"; AppLanguage.TK -> "doly" }
+      "SQ" -> when (language) { AppLanguage.RU -> "шквал"; AppLanguage.EN -> "squall"; AppLanguage.TK -> "tupan" }
+      "SS" -> when (language) { AppLanguage.RU -> "песчаная буря"; AppLanguage.EN -> "sandstorm"; AppLanguage.TK -> "çäge harasady" }
+      "DS" -> when (language) { AppLanguage.RU -> "пыльная буря"; AppLanguage.EN -> "duststorm"; AppLanguage.TK -> "tozan harasady" }
       "" -> ""
       else -> rest
     }
@@ -381,16 +447,58 @@ object AviationWeatherParser {
     wind: WindData,
     visibilityMeters: Int?,
     weatherPhenomena: String,
+    language: AppLanguage,
   ): String {
     val flags = mutableListOf<String>()
-    if ((wind.gustMps ?: 0.0) >= 12.0) flags.add("порывы ветра")
-    if (visibilityMeters != null && visibilityMeters < 1500) flags.add("ограниченная видимость")
-    if (tokens.any { it.contains("TS") }) flags.add("гроза")
-    if (tokens.any { it.contains("WS") }) flags.add("сдвиг ветра")
-    if (weatherPhenomena != "Явлений нет" && !weatherPhenomena.contains("CAVOK") && flags.isEmpty()) {
+    if ((wind.gustMps ?: 0.0) >= 12.0) {
+      flags.add(
+        when (language) {
+          AppLanguage.RU -> "порывы ветра"
+          AppLanguage.EN -> "wind gusts"
+          AppLanguage.TK -> "şemal güýçlenmeleri"
+        },
+      )
+    }
+    if (visibilityMeters != null && visibilityMeters < 1500) {
+      flags.add(
+        when (language) {
+          AppLanguage.RU -> "ограниченная видимость"
+          AppLanguage.EN -> "low visibility"
+          AppLanguage.TK -> "çäkli görüş"
+        },
+      )
+    }
+    if (tokens.any { it.contains("TS") }) {
+      flags.add(
+        when (language) {
+          AppLanguage.RU -> "гроза"
+          AppLanguage.EN -> "thunderstorm"
+          AppLanguage.TK -> "ýyldyrymly ýagyş"
+        },
+      )
+    }
+    if (tokens.any { it.contains("WS") }) {
+      flags.add(
+        when (language) {
+          AppLanguage.RU -> "сдвиг ветра"
+          AppLanguage.EN -> "wind shear"
+          AppLanguage.TK -> "şemal süýşmesi"
+        },
+      )
+    }
+    val hasNoWx = weatherPhenomena == "Явлений нет" ||
+      weatherPhenomena == "No phenomena" ||
+      weatherPhenomena == "Hadysa ýok" ||
+      weatherPhenomena.contains("CAVOK")
+    if (!hasNoWx && flags.isEmpty()) {
       flags.add(weatherPhenomena)
     }
-    return if (flags.isEmpty()) "нет" else flags.joinToString(", ")
+    val none = when (language) {
+      AppLanguage.RU -> "нет"
+      AppLanguage.EN -> "none"
+      AppLanguage.TK -> "ýok"
+    }
+    return if (flags.isEmpty()) none else flags.joinToString(", ")
   }
 
   fun currentLocalTimeString(utcOffsetHours: Int): String {

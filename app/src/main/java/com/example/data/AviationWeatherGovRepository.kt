@@ -25,9 +25,35 @@ class AviationWeatherGovRepository(
   service: AviationWeatherGovService? = null,
   private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
-  private val service: AviationWeatherGovService by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
-    service ?: AviationWeatherGovServiceFactory.create()
-  }
+  private val customService: AviationWeatherGovService? = service
+
+  @Volatile
+  private var cachedConfigVersion: Long = Long.MIN_VALUE
+
+  @Volatile
+  private var cachedService: AviationWeatherGovService? = service
+
+  private val service: AviationWeatherGovService
+    get() {
+      customService?.let { return it }
+      val currentVersion = com.example.network.NetworkProxyHelper.configVersion
+      val existing = cachedService
+      if (existing != null && cachedConfigVersion == currentVersion) {
+        return existing
+      }
+      return synchronized(this) {
+        val recheck = cachedService
+        val latestVersion = com.example.network.NetworkProxyHelper.configVersion
+        if (recheck != null && cachedConfigVersion == latestVersion) {
+          recheck
+        } else {
+          AviationWeatherGovServiceFactory.create().also { created ->
+            cachedConfigVersion = latestVersion
+            cachedService = created
+          }
+        }
+      }
+    }
 
   data class MetarTafFetchResult(
     val icao: String,

@@ -342,13 +342,22 @@ object DesktopDialogs {
     val proxyHostField = JTextField(cfg.proxyHost, 16).apply {
       toolTipText = if (en) "Proxy hostname or IP (e.g. proxy.company.local)" else "Адрес прокси (напр. proxy.company.local)"
     }
-    val proxyPortSpinner = JSpinner(SpinnerNumberModel(cfg.proxyPort.coerceIn(1, 65535), 1, 65535, 1))
+    val proxyPortSpinner = JSpinner(SpinnerNumberModel(cfg.proxyPort.coerceIn(1, 65535), 1, 65535, 1)).apply {
+      editor = JSpinner.NumberEditor(this, "#")
+    }
     val proxyUserField = JTextField(cfg.proxyUsername, 11)
     val proxyPassField = JPasswordField(cfg.proxyPassword, 11)
     val proxyBypassLocalCheck = JCheckBox(
       if (en) "Bypass proxy for local/internal IP (10.x, 192.168.x, 127.0.0.1)"
       else "Напрямую для локальных/внутр. IP (10.x, 192.168.x, 127.0.0.1)",
       cfg.proxyBypassLocalIp,
+    ).apply {
+      isOpaque = false
+    }
+    val proxyBypassWdrCheck = JCheckBox(
+      if (en) "Bypass proxy for departmental WDR server (connect direct)"
+      else "Напрямую к ведомственному серверу WDR (в обход прокси)",
+      cfg.proxyBypassCustomServer,
     ).apply {
       isOpaque = false
     }
@@ -388,13 +397,14 @@ object DesktopDialogs {
       proxyUserField.isEnabled = showManual
       proxyPassField.isEnabled = showManual
       proxyBypassLocalCheck.isVisible = selectedProxyMode != ProxyMode.DIRECT
+      proxyBypassWdrCheck.isVisible = selectedProxyMode != ProxyMode.DIRECT
       serverPanel.revalidate()
       serverPanel.repaint()
     }
     proxyModeCombo.addActionListener { updateProxyFieldVisibility() }
     updateProxyFieldVisibility()
 
-    val diagnosticArea = JTextArea(4, 42).apply {
+    val diagnosticArea = JTextArea(5, 42).apply {
       isEditable = false
       lineWrap = true
       wrapStyleWord = true
@@ -403,14 +413,15 @@ object DesktopDialogs {
       putClientProperty("preserveForeground", true)
       foreground = palette.textSecondary
       border = BorderFactory.createEmptyBorder(6, 8, 6, 8)
+      val osSnap = WindowsSystemProxyResolver.detectSnapshot(forceRefresh = false)
       text = if (en) {
-        "Supports auto-auth for all 7 Turkmenistan airports (UTAM, UTAK, UTAA, UTAN, UTAT, UTAV, UTAE) and corporate HTTP/SOCKS/System proxy."
+        "Detected OS route: ${osSnap.primaryDisplaySummary()}\nSupports Windows Registry/PAC/WinHTTP proxy and direct bypass for WDR + all 7 airports."
       } else {
-        "Поддерживается автоматическая авторизация для всех 7 аэропортов Туркменистана (UTAM, UTAK, UTAA, UTAN, UTAT, UTAV, UTAE) и рабочий HTTP/SOCKS/System прокси."
+        "Определённый маршрут ОС: ${osSnap.primaryDisplaySummary()}\nПоддерживается прокси Windows (реестр/PAC/WinHTTP) + обход для WDR и всех 7 аэропортов."
       }
     }
     val diagnosticScroll = JScrollPane(diagnosticArea).apply {
-      preferredSize = Dimension(540, 76)
+      preferredSize = Dimension(560, 88)
       border = BorderFactory.createLineBorder(palette.border, 1)
     }
 
@@ -457,20 +468,70 @@ object DesktopDialogs {
     gbc.gridx = 0; gbc.gridy = 4; gbc.weightx = 0.0
     serverPanel.add(JLabel(if (en) "Corporate Proxy:" else "Прокси-сервер:"), gbc)
     gbc.gridx = 1; gbc.weightx = 1.0
-    serverPanel.add(proxyModeCombo, gbc)
+    serverPanel.add(
+      JPanel(BorderLayout(6, 0)).apply {
+        isOpaque = false
+        add(proxyModeCombo, BorderLayout.CENTER)
+        val detectProxyBtn = JButton(if (en) "Detect Windows Proxy" else "Определить прокси ОС").apply {
+          font = Font("Segoe UI", Font.PLAIN, 11)
+          addActionListener {
+            val snap = WindowsSystemProxyResolver.detectSnapshot(forceRefresh = true)
+            val detectedHost = snap.httpsProxyHost ?: snap.httpProxyHost ?: snap.socksProxyHost
+            val detectedPort = snap.httpsProxyPort ?: snap.httpProxyPort ?: snap.socksProxyPort ?: 8080
+            if (detectedHost != null) {
+              if (!snap.httpsProxyHost.isNullOrBlank() || !snap.httpProxyHost.isNullOrBlank()) {
+                proxyHostField.text = snap.httpsProxyHost ?: snap.httpProxyHost
+                proxyPortSpinner.value = (snap.httpsProxyPort ?: snap.httpProxyPort ?: 8080).coerceIn(1, 65535)
+              } else if (!snap.socksProxyHost.isNullOrBlank()) {
+                proxyHostField.text = snap.socksProxyHost
+                proxyPortSpinner.value = (snap.socksProxyPort ?: 1080).coerceIn(1, 65535)
+              }
+              proxyModeCombo.selectedIndex = ProxyMode.SYSTEM.ordinal
+              proxyBypassWdrCheck.isSelected = true
+              updateProxyFieldVisibility()
+              diagnosticArea.foreground = palette.headwindPositive
+              diagnosticArea.text = if (en) {
+                "Detected: ${snap.primaryDisplaySummary()}\nSwitched to System Proxy (OS) with direct WDR bypass."
+              } else {
+                "Обнаружен прокси: ${snap.primaryDisplaySummary()}\nВыбран «Системный прокси (ОС)» + прямой доступ к WDR."
+              }
+            } else {
+              proxyModeCombo.selectedIndex = ProxyMode.SYSTEM.ordinal
+              updateProxyFieldVisibility()
+              diagnosticArea.foreground = palette.metarAmber
+              diagnosticArea.text = if (en) {
+                "Windows status: ${snap.primaryDisplaySummary()}"
+              } else {
+                "Статус Windows: ${snap.primaryDisplaySummary()}"
+              }
+            }
+          }
+        }
+        add(detectProxyBtn, BorderLayout.EAST)
+      },
+      gbc,
+    )
 
     gbc.gridx = 1; gbc.gridy = 5; gbc.weightx = 1.0
     serverPanel.add(proxyManualPanel, gbc)
 
     gbc.gridx = 1; gbc.gridy = 6; gbc.weightx = 1.0
-    serverPanel.add(proxyBypassLocalCheck, gbc)
+    serverPanel.add(
+      JPanel(GridLayout(2, 1, 0, 2)).apply {
+        isOpaque = false
+        add(proxyBypassLocalCheck)
+        add(proxyBypassWdrCheck)
+      },
+      gbc,
+    )
 
     gbc.gridx = 0; gbc.gridy = 7; gbc.gridwidth = 2; gbc.weightx = 1.0
     serverPanel.add(diagnosticScroll, gbc)
 
     fun buildEditedProxyConfig(): ServerConfig {
+      runCatching { proxyPortSpinner.commitEdit() }
       val selectedProxyMode = ProxyMode.entries.getOrElse(proxyModeCombo.selectedIndex) { ProxyMode.SYSTEM }
-      val proxyPort = (proxyPortSpinner.value as? Int ?: 8080).coerceIn(1, 65535)
+      val proxyPort = (proxyPortSpinner.value as? Number)?.toInt()?.coerceIn(1, 65535) ?: 8080
       return cfg.copy(
         proxyMode = selectedProxyMode,
         proxyHost = proxyHostField.text.trim(),
@@ -478,22 +539,23 @@ object DesktopDialogs {
         proxyUsername = proxyUserField.text.trim(),
         proxyPassword = String(proxyPassField.password),
         proxyBypassLocalIp = proxyBypassLocalCheck.isSelected,
+        proxyBypassCustomServer = proxyBypassWdrCheck.isSelected,
       )
     }
 
     val serverButtons = JPanel(FlowLayout(FlowLayout.RIGHT)).apply {
       isOpaque = false
-      val testServerBtn = JButton(
-        if (en) "Test Server (${state.station.icao})" else "Проверить сервер (${state.station.icao})",
+      val testAllBtn = JButton(
+        if (en) "Test Internet + Server (${state.station.icao})" else "Тест: Интернет + Сервер (${state.station.icao})",
       )
-      testServerBtn.addActionListener {
-        testServerBtn.isEnabled = false
-        testServerBtn.text = if (en) "Testing (${state.station.icao})…" else "Проверка (${state.station.icao})…"
+      testAllBtn.addActionListener {
+        testAllBtn.isEnabled = false
+        testAllBtn.text = if (en) "Testing (${state.station.icao})…" else "Проверка (${state.station.icao})…"
         diagnosticArea.foreground = palette.textSecondary
         diagnosticArea.text = if (en) {
-          "Connecting to departmental weather server…"
+          "Checking Windows proxy, public Internet feeds and departmental WDR server…"
         } else {
-          "Выполняется автоматическое подключение к ведомственному метеосерверу…"
+          "Проверка прокси Windows, интернет-сайтов и ведомственного сервера WDR…"
         }
         val activeUrl = if (resetToDefaultInternal) ServerConfig.DEFAULT_SERVER_URL else cfg.url
         val activeUser = if (resetToDefaultInternal) ServerConfig.DEFAULT_USERNAME else cfg.username
@@ -503,18 +565,22 @@ object DesktopDialogs {
           url = activeUrl,
           username = activeUser,
           password = activePass,
-          sourceMode = DataSourceMode.IP_ONLY,
+          sourceMode = DataSourceMode.AUTO_IP_FIRST,
           useCustomServer = true,
-          fallbackToNoaa = false,
+          fallbackToNoaa = true,
+          useAviationWeatherGov = awcCheck.isSelected,
+          useNoaaTgftp = tgftpCheck.isSelected,
+          useVatsimMetar = vatsimCheck.isSelected,
         )
-        controller.testIpServerConnection(state.station.icao, probeCfg) { report ->
-          diagnosticArea.foreground = if (report.metarFound) palette.headwindPositive else palette.tailwindNegative
-          diagnosticArea.text = buildString {
-            appendLine(report.summary)
-            report.logs.takeLast(5).forEach { appendLine(it) }
-          }.trim()
-          testServerBtn.isEnabled = true
-          testServerBtn.text = if (en) "Test Server (${state.station.icao})" else "Проверить сервер (${state.station.icao})"
+        controller.testFullNetworkConnectivity(state.station.icao, probeCfg) { report ->
+          diagnosticArea.foreground = if (report.internetOk || report.serverOk) {
+            palette.headwindPositive
+          } else {
+            palette.tailwindNegative
+          }
+          diagnosticArea.text = (report.summaryLines + report.logs.takeLast(4)).joinToString("\n")
+          testAllBtn.isEnabled = true
+          testAllBtn.text = if (en) "Test Internet + Server (${state.station.icao})" else "Тест: Интернет + Сервер (${state.station.icao})"
         }
       }
       val resetBtn = JButton(if (en) "Auto Default" else "Авто по умолч.").apply {
@@ -525,7 +591,10 @@ object DesktopDialogs {
           tgftpCheck.isSelected = true
           vatsimCheck.isSelected = true
           proxyModeCombo.selectedIndex = ProxyMode.SYSTEM.ordinal
+          proxyHostField.text = ""
+          proxyPortSpinner.value = 8080
           proxyBypassLocalCheck.isSelected = true
+          proxyBypassWdrCheck.isSelected = true
           updateProxyFieldVisibility()
         }
       }
@@ -560,7 +629,7 @@ object DesktopDialogs {
           dialog.dispose()
         }
       }
-      add(testServerBtn)
+      add(testAllBtn)
       add(resetBtn)
       add(saveBtn)
     }

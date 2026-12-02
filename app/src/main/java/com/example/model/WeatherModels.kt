@@ -18,9 +18,13 @@ data class AirportStation(
   val timezoneLabel: String,
   val runways: List<RunwayPair>,
 ) {
-  fun localizedCity(isEnglish: Boolean): String {
-    if (!isEnglish) return city
-    return CITY_EN_MAP[city] ?: name.substringBefore(" International").substringBefore(" Airport")
+  fun localizedCity(isEnglish: Boolean): String =
+    localizedCity(if (isEnglish) AppLanguage.EN else AppLanguage.RU)
+
+  fun localizedCity(language: AppLanguage): String = when (language) {
+    AppLanguage.RU -> city
+    AppLanguage.EN -> CITY_EN_MAP[city] ?: name.substringBefore(" International").substringBefore(" Airport")
+    AppLanguage.TK -> CITY_TK_MAP[city] ?: CITY_EN_MAP[city] ?: name.substringBefore(" International").substringBefore(" Airport")
   }
 
   private companion object {
@@ -94,6 +98,77 @@ data class AirportStation(
       "Даллас" to "Dallas",
       "Торонто" to "Toronto",
     )
+
+    val CITY_TK_MAP = mapOf(
+      "Мары" to "Mary",
+      "Ашхабад" to "Aşgabat",
+      "Туркменбаши" to "Türkmenbaşy",
+      "Дашогуз" to "Daşoguz",
+      "Туркменабад" to "Türkmenabat",
+      "Балканабат" to "Balkanabat",
+      "Керки" to "Kerki",
+      "Дубай" to "Dubaý",
+      "Москва" to "Moskwa",
+      "Стамбул" to "Stambul",
+      "Ташкент" to "Daşkent",
+      "Самарканд" to "Samarkand",
+      "Бухара" to "Buhara",
+      "Ургенч" to "Ürgenç",
+      "Алматы" to "Almaty",
+      "Астана" to "Astana",
+      "Бишкек" to "Bişkek",
+      "Душанбе" to "Duşenbe",
+      "Баку" to "Baku",
+      "Тбилиси" to "Tbilisi",
+      "Ереван" to "Ýerewan",
+      "Москва (ШРМ)" to "Moskwa (SVO)",
+      "Москва (ВНК)" to "Moskwa (VKO)",
+      "Санкт-Петербург" to "Sankt-Peterburg",
+      "Сочи" to "Soçi",
+      "Казань" to "Kazan",
+      "Екатеринбург" to "Ýekaterinburg",
+      "Новосибирск" to "Nowosibirsk",
+      "Минск" to "Minsk",
+      "Абу-Даби" to "Abu-Dabi",
+      "Шарджа" to "Şarja",
+      "Доха" to "Doha",
+      "Эр-Рияд" to "Er-Riýad",
+      "Джидда" to "Jidda",
+      "Кувейт" to "Kuweýt",
+      "Маскат" to "Maskat",
+      "Тегеран" to "Tähran",
+      "Стамбул (SAW)" to "Stambul (SAW)",
+      "Анкара" to "Ankara",
+      "Анталья" to "Antalýa",
+      "Лондон" to "London",
+      "Лондон (LGW)" to "London (LGW)",
+      "Париж" to "Pariž",
+      "Франкфурт" to "Frankfurt",
+      "Мюнхен" to "Mýunhen",
+      "Амстердам" to "Amsterdam",
+      "Мадрид" to "Madrid",
+      "Рим" to "Rim",
+      "Цюрих" to "Sýurih",
+      "Вена" to "Wena",
+      "Варшава" to "Warşawa",
+      "Афины" to "Afiny",
+      "Дели" to "Deli",
+      "Мумбаи" to "Mumbaý",
+      "Бангкок" to "Bangkok",
+      "Сингапур" to "Singapur",
+      "Гонконг" to "Gonkong",
+      "Пекин" to "Pekin",
+      "Шанхай" to "Şanhaý",
+      "Сеул" to "Seul",
+      "Токио" to "Tokio",
+      "Сидней" to "Sidneý",
+      "Нью-Йорк" to "Nýu-Ýork",
+      "Лос-Анджелес" to "Los-Anjeles",
+      "Чикаго" to "Çikago",
+      "Атланта" to "Atlanta",
+      "Даллас" to "Dallas",
+      "Торонто" to "Toronto",
+    )
   }
 }
 
@@ -162,22 +237,60 @@ data class DecodedWeather(
 enum class WindSpeedUnit(val label: String) {
   KT("kt"),
   MPS("м/с"),
-  KPH("км/ч"),
+  KPH("км/ч");
+
+  fun localizedLabel(language: AppLanguage): String = when (language) {
+    AppLanguage.RU -> label
+    AppLanguage.EN -> when (this) {
+      KT -> "kt"
+      MPS -> "m/s"
+      KPH -> "km/h"
+    }
+    AppLanguage.TK -> when (this) {
+      KT -> "kt"
+      MPS -> "m/s"
+      KPH -> "km/sag"
+    }
+  }
 }
 
 enum class PressureUnit(val label: String) {
   HPA("гПа"),
-  INHG("дм"),
+  INHG("дм");
+
+  fun localizedLabel(language: AppLanguage): String = when (language) {
+    AppLanguage.RU -> label
+    AppLanguage.EN -> when (this) {
+      HPA -> "hPa"
+      INHG -> "inHg"
+    }
+    AppLanguage.TK -> when (this) {
+      HPA -> "gPa"
+      INHG -> "inHg"
+    }
+  }
 }
 
 enum class CloudAltitudeUnit(val label: String) {
   METERS("м"),
-  FEET("ft"),
+  FEET("ft");
+
+  fun localizedLabel(language: AppLanguage): String = when (language) {
+    AppLanguage.RU -> label
+    AppLanguage.EN -> if (this == METERS) "m" else "ft"
+    AppLanguage.TK -> if (this == METERS) "m" else "ft"
+  }
 }
 
 enum class VisibilityUnit(val label: String) {
   METERS("м"),
-  STATUTE_MILES("SM / ft"),
+  STATUTE_MILES("SM / ft");
+
+  fun localizedLabel(language: AppLanguage): String = when (language) {
+    AppLanguage.RU -> label
+    AppLanguage.EN -> if (this == METERS) "m" else "SM / ft"
+    AppLanguage.TK -> if (this == METERS) "m" else "SM / ft"
+  }
 }
 
 enum class UnitSystem(
@@ -205,11 +318,19 @@ enum class UnitSystem(
     visibilityUnit = VisibilityUnit.STATUTE_MILES,
   );
 
-  fun localizedDisplayName(isEnglish: Boolean): String = if (!isEnglish) {
-    displayName
-  } else when (this) {
-    METRIC -> "Metric (hPa, m, m/s)"
-    IMPERIAL -> "Imperial (inHg, ft, kt)"
+  fun localizedDisplayName(isEnglish: Boolean): String =
+    localizedDisplayName(if (isEnglish) AppLanguage.EN else AppLanguage.RU)
+
+  fun localizedDisplayName(language: AppLanguage): String = when (language) {
+    AppLanguage.RU -> displayName
+    AppLanguage.EN -> when (this) {
+      METRIC -> "Metric (hPa, m, m/s)"
+      IMPERIAL -> "Imperial (inHg, ft, kt)"
+    }
+    AppLanguage.TK -> when (this) {
+      METRIC -> "Metrik (gPa, m, m/s)"
+      IMPERIAL -> "Imperiýa (inHg, ft, kt)"
+    }
   }
 }
 
@@ -217,11 +338,18 @@ enum class CockpitThemeMode(
   val id: String,
   val labelRu: String,
   val labelEn: String,
+  val labelTk: String,
   val isNight: Boolean,
 ) {
-  DAY("day", "Дневной (Day)", "Day (High Contrast)", isNight = false),
-  NIGHT_DARK_BLUE("night_blue", "Тёмно-синий (Dark Blue)", "Night Dark Blue", isNight = true),
-  NIGHT_RED("night_red", "Ночной красный (Night Red)", "Night Red", isNight = true);
+  DAY("day", "Дневной (Day)", "Day (High Contrast)", "Gündizki (Day)", isNight = false),
+  NIGHT_DARK_BLUE("night_blue", "Тёмно-синий (Dark Blue)", "Night Dark Blue", "Gijeki Goýy Gök", isNight = true),
+  NIGHT_RED("night_red", "Ночной красный (Night Red)", "Night Red", "Gijeki Gyzyl", isNight = true);
+
+  fun localizedLabel(language: AppLanguage): String = when (language) {
+    AppLanguage.RU -> labelRu
+    AppLanguage.EN -> labelEn
+    AppLanguage.TK -> labelTk
+  }
 
   companion object {
     fun fromId(id: String?, fallbackNight: Boolean = false): CockpitThemeMode {
@@ -236,7 +364,14 @@ enum class AppLanguage(
   val label: String,
 ) {
   RU("ru", "Русский"),
-  EN("en", "English");
+  EN("en", "English"),
+  TK("tk", "Türkmençe");
+
+  fun next(): AppLanguage = when (this) {
+    RU -> EN
+    EN -> TK
+    TK -> RU
+  }
 
   companion object {
     fun fromCode(code: String?): AppLanguage =
@@ -260,14 +395,25 @@ enum class TafChangeType(
   TEMPO("TEMPO", "Временно (TEMPO)"),
   PROB("PROB", "Вероятность (PROB)");
 
-  fun localizedLabel(isEnglish: Boolean): String = if (!isEnglish) {
-    label
-  } else when (this) {
-    BASE -> "Base Forecast"
-    FM -> "From (FM)"
-    BECMG -> "Becoming (BECMG)"
-    TEMPO -> "Temporary (TEMPO)"
-    PROB -> "Probability (PROB)"
+  fun localizedLabel(isEnglish: Boolean): String =
+    localizedLabel(if (isEnglish) AppLanguage.EN else AppLanguage.RU)
+
+  fun localizedLabel(language: AppLanguage): String = when (language) {
+    AppLanguage.RU -> label
+    AppLanguage.EN -> when (this) {
+      BASE -> "Base Forecast"
+      FM -> "From (FM)"
+      BECMG -> "Becoming (BECMG)"
+      TEMPO -> "Temporary (TEMPO)"
+      PROB -> "Probability (PROB)"
+    }
+    AppLanguage.TK -> when (this) {
+      BASE -> "Esasy çaklama"
+      FM -> "Wagtdan başlap (FM)"
+      BECMG -> "Geçiş (BECMG)"
+      TEMPO -> "Wagtlaýyn (TEMPO)"
+      PROB -> "Ähtimallyk (PROB)"
+    }
   }
 }
 

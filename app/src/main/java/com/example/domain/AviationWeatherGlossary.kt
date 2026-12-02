@@ -1,14 +1,27 @@
 package com.example.domain
 
-enum class GlossaryCategory(val title: String, val titleEn: String) {
-  ALL("Все", "All"),
-  PHENOMENA("Явления и осадки", "Phenomena & Precip"),
-  DESCRIPTORS("Интенсивность и дескрипторы", "Intensity & Descriptors"),
-  CLOUDS("Облачность и ВНГО", "Clouds & Ceiling"),
-  VISIBILITY_RVR("Видимость и RVR", "Visibility & RVR"),
-  TRENDS_CODES("Тренды, TAF и коды", "Trends, TAF & Codes");
+import com.example.model.AppLanguage
 
-  fun localizedTitle(isEnglish: Boolean): String = if (isEnglish) titleEn else title
+enum class GlossaryCategory(
+  val title: String,
+  val titleEn: String,
+  val titleTk: String,
+) {
+  ALL("Все", "All", "Hemmesi"),
+  PHENOMENA("Явления и осадки", "Phenomena & Precip", "Hadysalar we ygal"),
+  DESCRIPTORS("Интенсивность и дескрипторы", "Intensity & Descriptors", "Güýji we häsiýetlendiriji"),
+  CLOUDS("Облачность и ВНГО", "Clouds & Ceiling", "Bulutlylyk we araçäk"),
+  VISIBILITY_RVR("Видимость и RVR", "Visibility & RVR", "Görüş we RVR"),
+  TRENDS_CODES("Тренды, TAF и коды", "Trends, TAF & Codes", "Trendler, TAF we kodlar");
+
+  fun localizedTitle(isEnglish: Boolean): String =
+    localizedTitle(if (isEnglish) AppLanguage.EN else AppLanguage.RU)
+
+  fun localizedTitle(language: AppLanguage): String = when (language) {
+    AppLanguage.RU -> title
+    AppLanguage.EN -> titleEn
+    AppLanguage.TK -> titleTk
+  }
 }
 
 data class WeatherAbbreviationEntry(
@@ -20,10 +33,26 @@ data class WeatherAbbreviationEntry(
   val isHazardous: Boolean = false,
 ) {
   fun localizedTitle(isEnglish: Boolean): String =
-    if (!isEnglish) titleRu else AviationWeatherGlossary.englishMeta[code]?.first ?: titleRu
+    localizedTitle(if (isEnglish) AppLanguage.EN else AppLanguage.RU)
+
+  fun localizedTitle(language: AppLanguage): String = when (language) {
+    AppLanguage.RU -> titleRu
+    AppLanguage.EN -> AviationWeatherGlossary.englishMeta[code]?.first ?: titleRu
+    AppLanguage.TK -> AviationWeatherGlossary.turkmenMeta[code]?.first
+      ?: AviationWeatherGlossary.englishMeta[code]?.first
+      ?: titleRu
+  }
 
   fun localizedDescription(isEnglish: Boolean): String =
-    if (!isEnglish) descriptionRu else AviationWeatherGlossary.englishMeta[code]?.second ?: descriptionRu
+    localizedDescription(if (isEnglish) AppLanguage.EN else AppLanguage.RU)
+
+  fun localizedDescription(language: AppLanguage): String = when (language) {
+    AppLanguage.RU -> descriptionRu
+    AppLanguage.EN -> AviationWeatherGlossary.englishMeta[code]?.second ?: descriptionRu
+    AppLanguage.TK -> AviationWeatherGlossary.turkmenMeta[code]?.second
+      ?: AviationWeatherGlossary.englishMeta[code]?.second
+      ?: descriptionRu
+  }
 }
 
 object AviationWeatherGlossary {
@@ -490,6 +519,63 @@ object AviationWeatherGlossary {
     "AUTO / RMK" to ("Automated Station & Remarks" to "AUTO — automated report without human observer; RMK — national/local remarks section."),
   )
 
+  val turkmenMeta: Map<String, Pair<String, String>> = mapOf(
+    "-" to ("Gowşak derejeli" to "Hadysa kodunyň öňündäki belgi gowşak ygal ýa-da gowşak howa hadysasyny aňladýar."),
+    "+" to ("Güýçli derejeli" to "Hadysa kodunyň öňündäki belgi güýçli ygal ýa-da howply howa hadysasyny aňladýar."),
+    "VC" to ("Aerodromyň töwereginde (Vicinity)" to "Hadysa aerodromyň gözegçilik nokadyndan ~8–16 km (5–10 NM) töwerekde synlanýar, stansiýanyň özünde däl."),
+    "TS" to ("Ýyldyrymly ýagyş (Thunderstorm)" to "Elektrik razrýadlary bilen ýyldyrym işjeňligi; ygal bilen bilelikde (TSRA, TSGR) ýa-da ýeke berlip bilner."),
+    "SH" to ("Çabga (Shower)" to "Duýdansyz başlanýan, gutarýan we güýji üýtgeýän konwektiw ygal."),
+    "FZ" to ("Doňýan / Buzlama (Freezing)" to "Ýere, uçuş zolagyna ýa-da uçar gurluşyna degen badyna doňýan sowuk damjalar (howply buzlama)."),
+    "BL" to ("Syryndy / Şemal götermegi (Blowing)" to "Şemal tarapyndan 2 m (6 ft) we ýokary galdyrylyp, görüşi peseldýän gar, tozan ýa-da çäge."),
+    "DR" to ("Pes syryndy (Low Drifting)" to "Göz derejesinde görüşi düýpli peseltmän, 2 m-den pes belentlikde şemal bilen göçürilýän gar, tozan ýa-da çäge."),
+    "MI" to ("Ýerýüzleý / Ýuka (Shallow)" to "Ýerden 2 m-den (6 ft) pes galyňlykdaky duman gatlagy — köplenç MIFG görnüşinde berilýär."),
+    "PR" to ("Bölekleýin (Partial)" to "Duman aerodromyň diňe bir bölegini örtýär, galan ýeri açyk."),
+    "BC" to ("Üzlem-üzlem / Bölekler (Patches)" to "Aerodromyň üstünde dagynyk ýerleşen aýratyn duman bölekleri."),
+    "RE" to ("Ýaňy-ýakynda bolan hadysa (Recent)" to "Öňki yzygiderli maglumatdan soň synlanan, ýöne häzirki gözegçilik wagtyna çenli tamamlanan hadysa."),
+    "RA" to ("Ýagyş (Rain)" to "Diametri 0,5 mm-den uly bolan suwuk damjalar görnüşindäki ygal."),
+    "DZ" to ("Çisňi (Drizzle)" to "Howada haýal aşak düşýän örän ownuk suwuk damjalar (< 0,5 mm)."),
+    "SN" to ("Gar (Snow)" to "Buz kristallary ýa-da gar tozgajyklary görnüşindäki gaty ygal."),
+    "RASN / SNRA" to ("Garyşyk garly ýagyş" to "Ýagyş we garyň garyşyk ygaly (ilki agdyklyk edýäni görkezilýär)."),
+    "GR" to ("Doly (Hail)" to "Diametri 5 mm we ondan uly buz bölekleri görnüşindäki gaty ygal (güýçli Cb bulutlary bilen bagly)."),
+    "GS" to ("Ownuk doly / Gar dänejikleri" to "Diametri 5 mm-den kiçi ýarym dury ýa-da ak buz bölejikleri."),
+    "PL" to ("Buz ýagşy (Ice Pellets)" to "Ýagyş damjalarynyň sowuk gatlakda doňmagy netijesinde emele gelýän 5 mm-e çenli dury buz däneleri."),
+    "SG" to ("Gar dänejikleri (Snow Grains)" to "Aşa sowuk howada düşýän örän kiçi ak buz dänejikleri."),
+    "IC" to ("Buz iňňeleri (Diamond Dust)" to "Güýçli aýazda açyk asmanda synlanýan ownuk buz kristallary."),
+    "FG" to ("Duman (Fog)" to "Ýerüsti gatlakda görüşi 1000 m-den aşak düşürýän ownuk suw damjalary ýa-da buz kristallary."),
+    "BR" to ("Ýeňil duman (Mist)" to "Görüşi 1000 m-den 5000 m-e çenli çäklendirýän çygly howa bulanmagy."),
+    "HZ" to ("Gury duman / Tozan (Haze)" to "Howada asyly duran tozan ýa-da tüsse bölejikleri sebäpli gury bulanma."),
+    "FU" to ("Tüsse (Smoke)" to "Başga garyndysyz howadaky ýangyç önümleriniň tüssesi."),
+    "DU / SA" to ("Tozan / Çäge" to "DU — howada ýaýran tozan; SA — şemal bilen galdyrylyp görüşi peseldýän çäge."),
+    "DS / SS" to ("Tozan / Çäge harasady" to "DS / SS — güýçli şemalyň dykyz tozan ýa-da çäge göterip görüşi birden peseltmegi."),
+    "SQ" to ("Tupanly şemal (Squalls)" to "Şemalyň tizliginiň azyndan 1 minut dowamynda birden 16 kt ýokarlanyp 22 kt we ondan geçmegi."),
+    "FC" to ("Tüweleý sütüni / Tornado" to "Ýyldyrym buludynyň aşagyndaky aýlanýan howa sütüni; +FC ýere ýeten tornadony aňladýar."),
+    "VA" to ("Wulkan küli (Volcanic Ash)" to "Atmosferadaky wulkan küli — turbina hereketlendirijileri we aýnalar üçin örän howply."),
+    "PO" to ("Tozan / çäge tüweleýleri" to "Gury yssy howada emele gelýän ýerli tozan ýa-da çäge burulganlary."),
+    "NSW" to ("Möhim hadysa ýok (No Significant Weather)" to "Öň synlanan ýa-da çaklanylan howa hadysalarynyň bes edilmegini aňladýar (TREND / TAF)."),
+    "FEW" to ("Az bulutly (1–2 oktant)" to "Asmanyň 1/8–2/8 bölegini örtýän az bulutlylyk. Beýikligi ýüzlerçe futda berilýär (mys. FEW030 = 3000 ft)."),
+    "SCT" to ("Dagynyk bulutlylyk (3–4 oktant)" to "Dagynyk bulut gatlagy (3/8–4/8 asman). Aşaky bulut araçägini (Ceiling) emele getirmeýär."),
+    "BKN" to ("Üzlem-üzlem / Ep-esli (5–7 oktant)" to "Ep-esli bulutlylyk (5/8–7/8). Iň pes BKN gatlagy bulutlaryň aşaky araçägini (Ceiling) kesgitleýär."),
+    "OVC" to ("Bütinleý bulutly (8 oktant)" to "Doly bulut örtügi (8/8 asman). Bulutlaryň aşaky araçägini kesgitleýär."),
+    "VV" to ("Wertikal görüş (Vertical Visibility)" to "Duman, güýçli gar ýa-da tüsse sebäpli asman doly görünmeýärkä berilýär (VV/// — ölçenmedi)."),
+    "CB / TCU" to ("Ýyldyrym / Güýçli topbak bulutlar" to "CB — ýyldyrym bulutlary (turbulentlik, şemal süýşmesi, doly, ýyldyrym); TCU — güýçli topbak bulutlar."),
+    "NSC / SKC / CLR / NCD" to ("Möhim bulut ýok / Açyk" to "NSC — 1500 m (5000 ft) aşakda bulut we CB/TCU ýok; SKC/CLR — asman açyk; NCD — awtomat sensor bulut tapmady."),
+    "CAVOK" to ("Şertler gowy (Ceiling & Visibility OK)" to "Görüş ≥ 10 km, 1500 m-den pes bulut ýok, CB/TCU we howply hadysa ýok bolanda görüşi we bulutlary çalşyrýar."),
+    "9999 / SM" to ("Agdyklyk edýän görüş (MOR)" to "Metrlerde 4 san (9999 = 10 km we ýokary; 0800 = 800 m) ýa-da statut miller (10SM, 1/2SM)."),
+    "Rxx/xxxx" to ("UGZ görüş aralygy (RVR)" to "R12L/0550U — 12L zolagynda görüş = 550 m. M = minimumdan az, P = maksimumdan köp; U (ösýär), D (peselýär), N (üýtgewsiz)."),
+    "Rxx/CLRDxx" to ("UGZ ýagdaýy we sürtülme koeff." to "Uçuş zolagynyň hapalanmasy we sürtülme kody (soňky 2 san, mys. 70 = 0.70, 95 = gowy). CLRD — zolak arassalandy."),
+    "METAR / SPECI" to ("Yzygiderli / Ýörite maglumat" to "METAR — meýilnama boýunça gözegçilik (30/60 min); SPECI — howa birden üýtgände berilýän ýörite maglumat."),
+    "TAF / AMD / COR" to ("Aerodrom çaklamasy TAF" to "TAF — aerodrom çaklamasy; AMD — düzedilen; COR — ýalňyşlygy düzedilen; CNL — ýatyrylan; NIL — maglumat ýok."),
+    "NOSIG" to ("Düýpli üýtgeşme ýok (TREND)" to "Geljek 2 sagadyň dowamynda şemalda, görüşde, hadysalarda we bulutlarda düýpli üýtgeşme garaşylmaýar."),
+    "BECMG / FM" to ("Durnukly geçiş (BECMG / From)" to "BECMG — täze durnukly şertlere ýuwaş-ýuwaş geçmek; FM (From) — takyk UTC wagtyndan başlap çalt üýtgeşme."),
+    "TEMPO / PROB30 / PROB40" to ("Wagtlaýyn we ähtimallyk" to "TEMPO — 1 sagatdan az wagtlaýyn üýtgemeler; PROB30 / PROB40 — görkezilen şertleriň 30% ýa-da 40% ähtimallygy."),
+    "AT / TL" to ("Trend wagt çäkleri (At / Until)" to "TREND bölüminde: AT — takyk UTC wagtynda; FM — başlap; TL — görkezilen UTC wagtyna çenli."),
+    "VRB / G" to ("Üýtgeýän şemal / Güýçlenmeler (Gusts)" to "VRB — üýtgeýän şemal ugry; G — iň ýokary güýçlenmeler (mys. 27014G25KT); 240V310 — üýtgeýän sektor."),
+    "KT / MPS" to ("Şemal tizligi birlikleri (Uzel / m/s)" to "KT — uzel (1 kt ≈ 0.514 m/s); MPS — sekundda metr."),
+    "WS / WS ALL RWY" to ("Şemal süýşmesi (Wind Shear)" to "Gonuş ýa-da uçuş ýolunda şemalyň ugrunyň/tizliginiň birden üýtgemegi barada duýduryş."),
+    "QNH / A / QFE" to ("Barometrik basyş sazlamalary" to "Q1013 — gPa-da QNH; A2992 — 0.01 inHg-da altimetr (29.92 inHg); QFE (RMK) — zolak derejesindäki basyş."),
+    "AUTO / RMK" to ("Awtomat stansiýa we bellikler" to "AUTO — gözegçisiz awtomat maglumat; RMK — goşmaça milli we ýerli bellikler bölümi."),
+  )
+
   fun filter(
     query: String,
     category: GlossaryCategory = GlossaryCategory.ALL,
@@ -500,11 +586,14 @@ object AviationWeatherGlossary {
       if (!catMatch) return@filter false
       if (cleanQuery.isEmpty()) return@filter true
       val en = englishMeta[entry.code]
+      val tk = turkmenMeta[entry.code]
       entry.code.contains(cleanQuery, ignoreCase = true) ||
         entry.titleRu.contains(cleanQuery, ignoreCase = true) ||
         entry.descriptionRu.contains(cleanQuery, ignoreCase = true) ||
         (en?.first?.contains(cleanQuery, ignoreCase = true) == true) ||
         (en?.second?.contains(cleanQuery, ignoreCase = true) == true) ||
+        (tk?.first?.contains(cleanQuery, ignoreCase = true) == true) ||
+        (tk?.second?.contains(cleanQuery, ignoreCase = true) == true) ||
         entry.example.contains(cleanQuery, ignoreCase = true)
     }
   }

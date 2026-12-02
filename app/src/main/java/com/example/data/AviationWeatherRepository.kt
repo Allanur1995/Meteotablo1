@@ -1,7 +1,9 @@
 package com.example.data
 
 import com.example.domain.AviationWeatherParser
+import com.example.domain.LocalizationManager
 import com.example.model.AirportStation
+import com.example.model.AppLanguage
 import com.example.model.DecodedWeather
 import com.example.network.AviationWeatherNetworkManager
 import java.util.Calendar
@@ -39,6 +41,7 @@ class AviationWeatherRepository(
   fun createEmptyWeather(
     station: AirportStation,
     sourceLabel: String = "ожидание данных сервера",
+    language: AppLanguage = AppLanguage.RU,
   ): DecodedWeather {
     val cal = Calendar.getInstance(TimeZone.getTimeZone("UTC"))
     val sunTimes = com.example.domain.SolarCalculator.calculateSunriseSunset(
@@ -47,6 +50,20 @@ class AviationWeatherRepository(
       utcOffsetHours = 0,
       calendar = cal,
       appendZuluSuffix = true,
+    )
+    val noDataText = LocalizationManager.pick(language, "Нет данных", "No data", "Maglumat ýok")
+    val noneText = LocalizationManager.pick(language, "нет", "none", "ýok")
+    val metarPlaceholder = LocalizationManager.pick(
+      language,
+      "METAR ${station.icao} — нет данных",
+      "METAR ${station.icao} — no data",
+      "METAR ${station.icao} — maglumat ýok",
+    )
+    val tafPlaceholder = LocalizationManager.pick(
+      language,
+      "TAF ${station.icao} — нет данных",
+      "TAF ${station.icao} — no data",
+      "TAF ${station.icao} — maglumat ýok",
     )
     return DecodedWeather(
       stationIcao = station.icao,
@@ -64,7 +81,7 @@ class AviationWeatherRepository(
       isCavok = false,
       rvrPrimaryMeters = null,
       rvrReciprocalMeters = null,
-      weatherPhenomena = "Нет данных",
+      weatherPhenomena = noDataText,
       clouds = emptyList(),
       ceilingMeters = null,
       ceilingFeet = null,
@@ -78,9 +95,9 @@ class AviationWeatherRepository(
       qfeMmHg = null,
       qfeInHg = null,
       frictionCoeff = null,
-      specialConditions = "нет",
-      rawMetar = "METAR ${station.icao} — нет данных",
-      rawTaf = "TAF ${station.icao} — нет данных",
+      specialConditions = noneText,
+      rawMetar = metarPlaceholder,
+      rawTaf = tafPlaceholder,
       sourceLabel = sourceLabel,
       sunriseLocal = sunTimes.sunriseLocal,
       sunsetLocal = sunTimes.sunsetLocal,
@@ -90,6 +107,7 @@ class AviationWeatherRepository(
   suspend fun fetchLiveWeather(
     station: AirportStation,
     serverConfig: ServerConfig = ServerConfig(),
+    language: AppLanguage = AppLanguage.RU,
   ): Result<FetchResult> = withContext(Dispatchers.IO) {
     val logs = mutableListOf<String>()
     val icao = station.icao.trim().uppercase()
@@ -98,7 +116,7 @@ class AviationWeatherRepository(
 
     when (mode) {
       DataSourceMode.IP_ONLY -> {
-        val (ipRes, ipErr) = fetchFromCustomIpServer(icao, serverConfig, station, logs)
+        val (ipRes, ipErr) = fetchFromCustomIpServer(icao, serverConfig, station, logs, language)
         if (ipRes != null) {
           Result.success(ipRes)
         } else {
@@ -107,7 +125,7 @@ class AviationWeatherRepository(
       }
 
       DataSourceMode.INTERNET_ONLY -> {
-        val (netRes, netErr) = fetchFromInternetSites(icao, serverConfig, station, logs)
+        val (netRes, netErr) = fetchFromInternetSites(icao, serverConfig, station, logs, language)
         if (netRes != null) {
           Result.success(netRes)
         } else {
@@ -125,7 +143,7 @@ DataSourceMode.AUTO_IP_FIRST -> {
   if (icao !in ipAirports) {
     logs.add("$icao: интернет-источник")
     val (netRes, netErr) =
-      fetchFromInternetSites(icao, serverConfig, station, logs)
+      fetchFromInternetSites(icao, serverConfig, station, logs, language)
 
     if (netRes != null) {
       return@withContext Result.success(netRes)
@@ -140,7 +158,7 @@ DataSourceMode.AUTO_IP_FIRST -> {
 
   logs.add("$icao: приоритетный источник — ведомственный сервер")
   val (ipRes, ipErr) =
-    fetchFromCustomIpServer(icao, serverConfig, station, logs)
+    fetchFromCustomIpServer(icao, serverConfig, station, logs, language)
 
   if (ipRes != null) {
     val hasIpTaf = ipRes.weather.rawTaf.isNotBlank() &&
@@ -174,7 +192,7 @@ DataSourceMode.AUTO_IP_FIRST -> {
 
   logs.add("Ведомственный сервер (${ipErr ?: "недоступен"}) -> переход на интернет")
   val (netRes, netErr) =
-    fetchFromInternetSites(icao, serverConfig, station, logs)
+    fetchFromInternetSites(icao, serverConfig, station, logs, language)
 
   if (netRes != null) {
     return@withContext Result.success(netRes)
@@ -188,11 +206,11 @@ DataSourceMode.AUTO_IP_FIRST -> {
 }
 
       DataSourceMode.AUTO_INTERNET_FIRST -> {
-        val (netRes, netErr) = fetchFromInternetSites(icao, serverConfig, station, logs)
+        val (netRes, netErr) = fetchFromInternetSites(icao, serverConfig, station, logs, language)
         if (netRes != null) return@withContext Result.success(netRes)
 
         logs.add("Интернет-сайты недоступны/пусты -> переход на IP-сервер…")
-        val (ipRes, ipErr) = fetchFromCustomIpServer(icao, serverConfig, station, logs)
+        val (ipRes, ipErr) = fetchFromCustomIpServer(icao, serverConfig, station, logs, language)
         if (ipRes != null) return@withContext Result.success(ipRes)
 
         val msg = listOfNotNull(netErr, ipErr).joinToString(" | ").ifBlank {
@@ -208,6 +226,7 @@ DataSourceMode.AUTO_IP_FIRST -> {
     longitude: Double,
     locationLabel: String? = null,
     serverConfig: ServerConfig = ServerConfig(),
+    language: AppLanguage = AppLanguage.RU,
   ): Result<FetchResult> = withContext(Dispatchers.IO) {
     val logs = mutableListOf<String>()
     val clampedLat = latitude.coerceIn(-89.9, 89.9)
@@ -235,7 +254,7 @@ DataSourceMode.AUTO_IP_FIRST -> {
       serverConfig.resolvedMode() != DataSourceMode.INTERNET_ONLY
     ) {
       logs.add("Ближайший аэродром ТМ ${nearestCatalog.icao} (${nearestDistKm} км) -> запрос через IP/авто")
-      val live = fetchLiveWeather(nearestCatalog, serverConfig)
+      val live = fetchLiveWeather(nearestCatalog, serverConfig, language)
       if (live.isSuccess) {
         val res = live.getOrThrow()
         val displayStation = if (nearestDistKm > 15.0 && cleanLabel != null) {
@@ -283,13 +302,14 @@ DataSourceMode.AUTO_IP_FIRST -> {
         rawTafInput = awcCandidate.rawTaf ?: "TAF ${matchedStation.icao} — нет данных",
         station = matchedStation,
         sourceLabel = "GPS/координаты (AWC ${matchedStation.icao})",
+        language = language,
       )
       return@withContext Result.success(FetchResult(decoded, matchedStation, logs))
     }
 
     // Fallback to nearest catalog airport
     logs.add("Нет станций в радиусе AWC -> ближайший каталог ${nearestCatalog.icao} ($nearestDistKm км)")
-    val fallbackRes = fetchLiveWeather(nearestCatalog, serverConfig)
+    val fallbackRes = fetchLiveWeather(nearestCatalog, serverConfig, language)
     if (fallbackRes.isSuccess) {
       val res = fallbackRes.getOrThrow()
       val updatedStation = if (cleanLabel != null) {
@@ -321,6 +341,7 @@ DataSourceMode.AUTO_IP_FIRST -> {
     serverConfig: ServerConfig,
     station: AirportStation,
     logs: MutableList<String>,
+    language: AppLanguage = AppLanguage.RU,
   ): Pair<FetchResult?, String?> {
     if (serverConfig.url.isBlank()) {
       return null to "Параметры ведомственного сервера не заданы"
@@ -335,6 +356,7 @@ DataSourceMode.AUTO_IP_FIRST -> {
         rawTafInput = finalTaf,
         station = station,
         sourceLabel = "ведомственный сервер",
+        language = language,
       )
       logs.add("Успешно декодирован $icao (ведомственный сервер, ${decoded.observationTimeUtc})")
       return FetchResult(decoded, station, logs) to null
@@ -347,6 +369,7 @@ DataSourceMode.AUTO_IP_FIRST -> {
     serverConfig: ServerConfig,
     station: AirportStation,
     logs: MutableList<String>,
+    language: AppLanguage = AppLanguage.RU,
   ): Pair<FetchResult?, String?> {
     return try {
       val response = publicNetworkManager.fetchLatestWeather(
@@ -376,6 +399,7 @@ DataSourceMode.AUTO_IP_FIRST -> {
         rawTafInput = finalTaf,
         station = resolvedStation,
         sourceLabel = response.sourceLabel,
+        language = language,
       )
       logs.add("Успешно декодирован $icao с ${response.sourceLabel} (${decoded.observationTimeUtc})")
       FetchResult(decoded, resolvedStation, logs) to null

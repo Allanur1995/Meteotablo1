@@ -75,7 +75,7 @@ fun MyAirportsCoordinatePlot(
   modifier: Modifier = Modifier,
 ) {
   val palette = LocalMeteoPalette.current
-  val isEn = LocalAppLanguage.current == AppLanguage.EN
+  val lang = LocalAppLanguage.current
   val density = LocalDensity.current
 
   val knownStations = remember(myAirports) {
@@ -448,7 +448,7 @@ fun MyAirportsCoordinatePlot(
         .padding(horizontal = 8.dp, vertical = 5.dp),
     ) {
       Text(
-        text = "${selectedStation.icao} (${selectedStation.localizedCity(isEn)}) · ${formatLatShort(selectedStation.latitude, decimals = 2)} ${formatLonShort(selectedStation.longitude, decimals = 2)}$distanceNote$wxSnippet",
+        text = "${selectedStation.icao} (${selectedStation.localizedCity(lang)}) · ${formatLatShort(selectedStation.latitude, decimals = 2)} ${formatLonShort(selectedStation.longitude, decimals = 2)}$distanceNote$wxSnippet",
         color = palette.textPrimary,
         fontSize = 11.sp,
         fontFamily = FontFamily.Monospace,

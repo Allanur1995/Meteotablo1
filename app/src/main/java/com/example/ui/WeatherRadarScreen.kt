@@ -206,11 +206,12 @@ fun WeatherRadarScreen(
         isLoadingRadar = false
       }.onFailure { err ->
         isLoadingRadar = false
-        errorMsg = err.message ?: if (appLanguage == AppLanguage.EN) {
-          "Failed to load radar frames"
-        } else {
-          "Не удалось загрузить кадры радара"
-        }
+        errorMsg = err.message ?: com.example.domain.LocalizationManager.pick(
+          appLanguage,
+          "Не удалось загрузить кадры радара",
+          "Failed to load radar frames",
+          "Radar kadrlaryny ýükläp bolmady",
+        )
       }
     }
   }
@@ -293,7 +294,7 @@ fun WeatherRadarScreen(
         Spacer(modifier = Modifier.width(6.dp))
         Column {
           Text(
-            text = "${tr("Метеорадар", "Weather Radar")} · ${activeStation.icao} (${activeStation.city})",
+            text = "${tr("Метеорадар", "Weather Radar", "Howa radary")} · ${activeStation.icao} (${activeStation.localizedCity(appLanguage)})",
             color = palette.textPrimary,
             fontSize = 14.sp,
             fontWeight = FontWeight.Bold,
@@ -331,7 +332,7 @@ fun WeatherRadarScreen(
         ) {
           Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             Icon(Icons.Filled.Key, contentDescription = tr("Источник радара и API", "Radar source & API"), tint = palette.metarAmber, modifier = Modifier.size(15.dp))
-            Text(sourceMode.shortLabel, color = palette.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+            Text(sourceMode.localizedShortLabel(appLanguage), color = palette.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
           }
         }
 
@@ -355,7 +356,7 @@ fun WeatherRadarScreen(
         ) {
           Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             Icon(Icons.Filled.Layers, contentDescription = tr("Слой карты", "Map layer"), tint = palette.textPrimary, modifier = Modifier.size(16.dp))
-            Text(layerStyle.label, color = palette.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+            Text(layerStyle.localizedLabel(appLanguage), color = palette.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
           }
         }
 
@@ -391,7 +392,7 @@ fun WeatherRadarScreen(
     ) {
       RadarPhenomenonLayer.entries.forEach { layer ->
         val selected = activePhenomenon == layer
-        val label = if (appLanguage == AppLanguage.EN) layer.labelEn else layer.labelRu
+        val label = layer.localizedLabel(appLanguage)
         val extra = if (layer == RadarPhenomenonLayer.SIGMET && activeSigmets.isNotEmpty()) {
           " (${activeSigmets.size})"
         } else {
@@ -966,7 +967,7 @@ fun WeatherRadarScreen(
                 .padding(horizontal = 10.dp, vertical = 8.dp),
             ) {
               Text(
-                text = mode.fullLabel,
+                text = mode.localizedFullLabel(appLanguage),
                 color = if (selected) palette.metarAmber else palette.textPrimary,
                 fontSize = 12.sp,
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,

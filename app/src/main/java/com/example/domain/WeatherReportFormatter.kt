@@ -1,6 +1,8 @@
 package com.example.domain
 
+import com.example.domain.LocalizationManager.pick
 import com.example.model.AirportStation
+import com.example.model.AppLanguage
 import com.example.model.AuthorBrand
 import com.example.model.DecodedWeather
 import com.example.model.PressureUnit
@@ -48,18 +50,23 @@ object WeatherReportFormatter {
   fun buildTextSummary(
     payload: WeatherExportPayload,
     generatedAtMillis: Long = System.currentTimeMillis(),
+    language: AppLanguage = AppLanguage.RU,
   ): String {
     val station = payload.station
     val weather = payload.weather
     val windUnit = payload.windUnit
     val pressureUnit = payload.pressureUnit
     val category = AirportMapProjection.evaluateFlightCategory(weather)
+    val naStr = if (language == AppLanguage.RU) "Н/Д" else "N/A"
+    val mU = if (language == AppLanguage.RU) "м" else "m"
+    val kmU = if (language == AppLanguage.RU) "км" else "km"
 
     val latDir = if (station.latitude >= 0) "N" else "S"
     val lonDir = if (station.longitude >= 0) "E" else "W"
+    val elevWord = pick(language, "превышение", "elevation", "beýiklik")
     val coords = String.format(
       Locale.US,
-      "%.4f°%s, %.4f°%s · превышение %d м",
+      "%.4f°%s, %.4f°%s · $elevWord %d $mU",
       abs(station.latitude),
       latDir,
       abs(station.longitude),
@@ -67,120 +74,128 @@ object WeatherReportFormatter {
       station.elevationMeters,
     )
 
-    val windStr = formatWind(weather, windUnit)
+    val windStr = formatWind(weather, windUnit, language)
     val visStr = when {
-      weather.isCavok -> "CAVOK (> 10 км)"
+      weather.isCavok -> "CAVOK (> 10 $kmU)"
       weather.visibilityMeters != null && weather.visibilityMeters >= 1000 ->
-        "${weather.visibilityMeters} м (${weather.visibilityMeters / 1000} км)"
-      weather.visibilityMeters != null -> "${weather.visibilityMeters} м"
-      else -> "Н/Д"
+        "${weather.visibilityMeters} $mU (${weather.visibilityMeters / 1000} $kmU)"
+      weather.visibilityMeters != null -> "${weather.visibilityMeters} $mU"
+      else -> naStr
     }
     val cloudsStr = if (weather.clouds.isNotEmpty()) {
-      weather.clouds.joinToString(", ") { "${it.cover} ${it.baseFeet} ft (${it.baseMeters} м)" }
+      weather.clouds.joinToString(", ") { "${it.cover} ${it.baseFeet} ft (${it.baseMeters} $mU)" }
     } else if (weather.isCavok) {
-      "CAVOK (существенной облачности нет)"
+      pick(language, "CAVOK (существенной облачности нет)", "CAVOK (no significant clouds)", "CAVOK (möhim bulut ýok)")
     } else {
-      "NSC / без существенной облачности"
+      pick(language, "NSC / без существенной облачности", "NSC / no significant cloud", "NSC / möhim bulut ýok")
     }
 
-    val (qnhPrimary, qnhPrimaryUnit) = UnitConverter.formatPressurePrimary(
+    val (qnhPrimary, _) = UnitConverter.formatPressurePrimary(
       hpa = weather.qnhHpa,
       inHg = weather.qnhInHg,
       unit = pressureUnit,
       locale = Locale.US,
     )
+    val qnhPrimaryUnit = pressureUnit.localizedLabel(language)
     val qnhMm = weather.qnhMmHg ?: weather.qnhHpa?.let { UnitConverter.convertHpaToMmHg(it) }
     val qnhIn = weather.qnhInHg ?: weather.qnhHpa?.let { UnitConverter.convertHpaToInHg(it) }
+    val hpaU = pick(language, "гПа", "hPa", "gPa")
+    val mmU = pick(language, "мм рт. ст.", "mmHg", "mm s.s.")
     val qnhSecondary = buildList {
-      weather.qnhHpa?.let { add("$it гПа") }
-      qnhMm?.let { add("$it мм рт. ст.") }
+      weather.qnhHpa?.let { add("$it $hpaU") }
+      qnhMm?.let { add("$it $mmU") }
       qnhIn?.let { add(String.format(Locale.US, "%.2f inHg", it)) }
-    }.joinToString(" · ").ifBlank { "Н/Д" }
+    }.joinToString(" · ").ifBlank { naStr }
 
-    val (qfePrimary, qfePrimaryUnit) = UnitConverter.formatPressurePrimary(
+    val (qfePrimary, _) = UnitConverter.formatPressurePrimary(
       hpa = weather.qfeHpa,
       inHg = weather.qfeInHg,
       unit = pressureUnit,
       locale = Locale.US,
     )
+    val qfePrimaryUnit = pressureUnit.localizedLabel(language)
 
-    val tempStr = weather.temperatureC?.let { "$it °C" } ?: "Н/Д"
-    val dewStr = weather.dewPointC?.let { "$it °C" } ?: "Н/Д"
+    val tempStr = weather.temperatureC?.let { "$it °C" } ?: naStr
+    val dewStr = weather.dewPointC?.let { "$it °C" } ?: naStr
     val perf = AviationPerformanceCalculator.calculate(station, weather)
-    val paStr = perf.pressureAltitudeFeet?.let { "$it ft" } ?: "Н/Д"
-    val daStr = perf.densityAltitudeFeet?.let { "$it ft" } ?: "Н/Д"
-    val isaStr = perf.isaDeviationC?.let { if (it >= 0) "МСА +$it°C" else "МСА $it°C" } ?: "Н/Д"
-    val rhStr = perf.relativeHumidityPercent?.let { "$it%" } ?: "Н/Д"
+    val paStr = perf.pressureAltitudeFeet?.let { "$it ft" } ?: naStr
+    val daStr = perf.densityAltitudeFeet?.let { "$it ft" } ?: naStr
+    val isaPrefix = if (language == AppLanguage.RU) "МСА" else "ISA"
+    val isaStr = perf.isaDeviationC?.let { if (it >= 0) "$isaPrefix +$it°C" else "$isaPrefix $it°C" } ?: naStr
+    val rhStr = perf.relativeHumidityPercent?.let { "$it%" } ?: naStr
 
-    val windTrendLine = formatWindTrend(payload.windTrend, windUnit)
-    val qnhTrendLine = formatQnhTrend(payload.qnhTrend24h, pressureUnit)
-    val tempTrendLine = formatTempTrend(payload.qnhTrend24h)
+    val windTrendLine = formatWindTrend(payload.windTrend, windUnit, language)
+    val qnhTrendLine = formatQnhTrend(payload.qnhTrend24h, pressureUnit, language)
+    val tempTrendLine = formatTempTrend(payload.qnhTrend24h, language)
     val generatedUtc = formatUtcTimestamp(generatedAtMillis)
+    val windUnitLbl = windUnit.localizedLabel(language)
 
     return buildString {
       appendLine("============================================================")
-      appendLine("${AuthorBrand.APP_TITLE.uppercase(Locale.US)} — МЕТЕОСВОДКА АЭРОДРОМА (${station.icao})")
+      appendLine("${AuthorBrand.APP_TITLE.uppercase(Locale.US)} — ${pick(language, "МЕТЕОСВОДКА АЭРОДРОМА", "AERODROME WEATHER REPORT", "AERODROM HOWA MAGLUMATY")} (${station.icao})")
       appendLine("============================================================")
-      appendLine("Аэродром      : ${station.icao} — ${station.name} (${station.city})")
-      appendLine("Координаты    : $coords")
-      appendLine("Наблюдение    : ${weather.observationTimeUtc} (местн. ${weather.localObsTime} ${station.timezoneLabel})")
-      appendLine("Категория     : ${category.code} (${category.description})")
-      appendLine("Источник      : ${weather.sourceLabel}")
-      appendLine("Сформировано  : $generatedUtc")
+      appendLine("${pick(language, "Аэродром      :", "Aerodrome     :", "Aerodrom      :")} ${station.icao} — ${station.name} (${station.localizedCity(language)})")
+      appendLine("${pick(language, "Координаты    :", "Coordinates   :", "Koordinatlar  :")} $coords")
+      appendLine("${pick(language, "Наблюдение    :", "Observation   :", "Gözegçilik    :")} ${weather.observationTimeUtc} (${pick(language, "местн.", "local", "ýerli")} ${weather.localObsTime} ${station.timezoneLabel})")
+      appendLine("${pick(language, "Категория     :", "Category      :", "Kategoriýa    :")} ${category.localizedCode(language)} (${category.localizedDescription(language)})")
+      appendLine("${pick(language, "Источник      :", "Source        :", "Çeşme         :")} ${weather.sourceLabel}")
+      appendLine("${pick(language, "Сформировано  :", "Generated     :", "Döredildi     :")} $generatedUtc")
       appendLine()
-      appendLine("--- ТЕКУЩАЯ ПОГОДА (METAR) ---")
-      appendLine("Ветер         : $windStr")
-      appendLine("Видимость     : $visStr")
-      appendLine("Облачность    : $cloudsStr")
-      appendLine("Явления       : ${weather.weatherPhenomena}")
-      appendLine("Темп. / Роса  : $tempStr / $dewStr (RH $rhStr)")
-      appendLine("Давление QNH  : $qnhPrimary $qnhPrimaryUnit ($qnhSecondary)")
-      appendLine("Давление QFE  : $qfePrimary $qfePrimaryUnit")
-      appendLine("Выс.давл / DA : PA $paStr · DA $daStr ($isaStr)")
-      appendLine("Статус ВПХ    : ${perf.advisorySummary()}")
-      appendLine("Особые усл.   : ${weather.specialConditions}")
+      appendLine("--- ${pick(language, "ТЕКУЩАЯ ПОГОДА (METAR)", "CURRENT WEATHER (METAR)", "HÄZIRKI HOWA (METAR)")} ---")
+      appendLine("${pick(language, "Ветер         :", "Wind          :", "Şemal         :")} $windStr")
+      appendLine("${pick(language, "Видимость     :", "Visibility    :", "Görüş         :")} $visStr")
+      appendLine("${pick(language, "Облачность    :", "Clouds        :", "Bulutlylyk    :")} $cloudsStr")
+      appendLine("${pick(language, "Явления       :", "Phenomena     :", "Hadysalar     :")} ${weather.weatherPhenomena}")
+      appendLine("${pick(language, "Темп. / Роса  :", "Temp / Dew    :", "Temp / Çyglylyk:")} $tempStr / $dewStr (RH $rhStr)")
+      appendLine("${pick(language, "Давление QNH  :", "QNH Pressure  :", "QNH basyşy    :")} $qnhPrimary $qnhPrimaryUnit ($qnhSecondary)")
+      appendLine("${pick(language, "Давление QFE  :", "QFE Pressure  :", "QFE basyşy    :")} $qfePrimary $qfePrimaryUnit")
+      appendLine("${pick(language, "Выс.давл / DA :", "PA / DA       :", "PA / DA       :")} PA $paStr · DA $daStr ($isaStr)")
+      appendLine("${pick(language, "Статус ВПХ    :", "Performance   :", "Uçuş häsiýeti :")} ${perf.advisorySummary(language)}")
+      appendLine("${pick(language, "Особые усл.   :", "Special cond. :", "Aýratyn şert  :")} ${weather.specialConditions}")
       appendLine()
-      appendLine("--- РАСЧЁТ ВЕТРА НА ВПП (${windUnit.label}) ---")
-      appendLine(formatRunwayLine(payload.primaryRunwayCalc, windUnit))
-      appendLine(formatRunwayLine(payload.reciprocalRunwayCalc, windUnit))
+      appendLine("--- ${pick(language, "РАСЧЁТ ВЕТРА НА ВПП", "RUNWAY WIND COMPONENTS", "UGZ ŞEMAL HASABY")} ($windUnitLbl) ---")
+      appendLine(formatRunwayLine(payload.primaryRunwayCalc, windUnit, language))
+      appendLine(formatRunwayLine(payload.reciprocalRunwayCalc, windUnit, language))
       appendLine()
-      appendLine("--- ТРЕНДЫ ВЕТРА, ДАВЛЕНИЯ QNH И ТЕМПЕРАТУРЫ (24Ч) ---")
-      appendLine("Тренд ветра   : $windTrendLine")
-      appendLine("Тренд QNH 24ч : $qnhTrendLine")
-      appendLine("Тренд темп.24ч: $tempTrendLine")
+      appendLine("--- ${pick(language, "ТРЕНДЫ ВЕТРА, ДАВЛЕНИЯ QNH И ТЕМПЕРАТУРЫ (24Ч)", "WIND, QNH & TEMPERATURE TRENDS (24H)", "ŞEMAL, QNH WE TEMPERATURA TRENDLERI (24 SAG)")} ---")
+      appendLine("${pick(language, "Тренд ветра   :", "Wind trend    :", "Şemal trendi  :")} $windTrendLine")
+      appendLine("${pick(language, "Тренд QNH 24ч :", "QNH 24h trend :", "QNH 24s trendi:")} $qnhTrendLine")
+      appendLine("${pick(language, "Тренд темп.24ч:", "Temp 24h trend:", "Temp 24s trend:")} $tempTrendLine")
 
       val recentEntries = payload.weatherHistory24h
         .sortedByDescending { it.observedAtMillis }
         .take(10)
       if (recentEntries.isNotEmpty()) {
         appendLine()
-        appendLine("--- ЖУРНАЛ НАБЛЮДЕНИЙ 24Ч (последние ${recentEntries.size}) ---")
+        appendLine("--- ${pick(language, "ЖУРНАЛ НАБЛЮДЕНИЙ 24Ч (последние ${recentEntries.size})", "24H OBSERVATION LOG (last ${recentEntries.size})", "24 SAG GÖZEGÇILIK ŽURNALY (soňky ${recentEntries.size})")} ---")
         recentEntries.forEach { entry ->
           val eWind = UnitConverter.formatWindSpeedValue(entry.windSpeedKt, windUnit)
           val eGust = entry.gustKt?.let { "G${UnitConverter.formatWindSpeedValue(it, windUnit)}" }.orEmpty()
           val eDir = entry.windDirectionDeg?.let { String.format(Locale.US, "%03d°", it) } ?: "VRB"
           val eVis = when {
             entry.isCavok -> "CAVOK"
-            entry.visibilityMeters != null -> "${entry.visibilityMeters}м"
+            entry.visibilityMeters != null -> "${entry.visibilityMeters}$mU"
             else -> "--"
           }
-          val (eQnh, eQnhU) = UnitConverter.formatPressurePrimary(
+          val (eQnh, _) = UnitConverter.formatPressurePrimary(
             hpa = entry.qnhHpa,
             inHg = entry.qnhInHg,
             unit = pressureUnit,
             locale = Locale.US,
           )
           val eTemp = entry.temperatureC?.let { "${it}°C" } ?: "--"
+          val wWord = pick(language, "Ветер", "Wind", "Şemal")
+          val vWord = pick(language, "Вид.", "Vis", "Gör.")
           appendLine(
             "• ${entry.observationTimeUtc} [${entry.flightCategoryCode}] | " +
-              "Ветер $eDir $eWind$eGust ${windUnit.label} | Вид. $eVis | " +
-              "QNH $eQnh $eQnhU | T $eTemp",
+              "$wWord $eDir $eWind$eGust $windUnitLbl | $vWord $eVis | " +
+              "QNH $eQnh $qnhPrimaryUnit | T $eTemp",
           )
         }
       }
 
       appendLine()
-      appendLine("--- ИСХОДНЫЕ СВОДКИ ---")
+      appendLine("--- ${pick(language, "ИСХОДНЫЕ СВОДКИ", "RAW REPORTS", "ASYL MAGLUMATLAR")} ---")
       appendLine("METAR: ${weather.rawMetar}")
       appendLine("TAF  : ${weather.rawTaf}")
       appendLine()
@@ -188,59 +203,86 @@ object WeatherReportFormatter {
     }
   }
 
-  private fun formatWind(weather: DecodedWeather, unit: WindSpeedUnit): String {
+  private fun formatWind(weather: DecodedWeather, unit: WindSpeedUnit, language: AppLanguage): String {
     val w = weather.wind
-    if (w.isCalm) return "Штиль (0 ${unit.label})"
+    val unitLbl = unit.localizedLabel(language)
+    if (w.isCalm) return "${pick(language, "Штиль", "Calm", "Asuda")} (0 $unitLbl)"
     val dir = when {
-      w.isVariable -> "Переменный (VRB)"
+      w.isVariable -> pick(language, "Переменный (VRB)", "Variable (VRB)", "Üýtgeýän (VRB)")
       w.directionDeg != null -> String.format(Locale.US, "%03d°", w.directionDeg)
       else -> "---"
     }
     val spd = UnitConverter.formatWindSpeedValue(w.speedKt, unit)
-    val gust = w.gustKt?.let { " (порывы ${UnitConverter.formatWindSpeedValue(it, unit)} ${unit.label})" }.orEmpty()
+    val gustWord = pick(language, "порывы", "gusts", "güýçlenmeler")
+    val gust = w.gustKt?.let { " ($gustWord ${UnitConverter.formatWindSpeedValue(it, unit)} $unitLbl)" }.orEmpty()
     val varSector = if (w.variableFromDeg != null && w.variableToDeg != null) {
       " [${String.format(Locale.US, "%03d", w.variableFromDeg)}°–${String.format(Locale.US, "%03d", w.variableToDeg)}°]"
     } else {
       ""
     }
-    return "$dir $spd ${unit.label}$gust$varSector"
+    return "$dir $spd $unitLbl$gust$varSector"
   }
 
-  private fun formatRunwayLine(calc: RunwayCalculation, unit: WindSpeedUnit): String {
+  private fun formatRunwayLine(calc: RunwayCalculation, unit: WindSpeedUnit, language: AppLanguage): String {
+    val unitLbl = unit.localizedLabel(language)
+    val mU = if (language == AppLanguage.RU) "м" else "m"
     val headRaw = UnitConverter.convertWindFromKnots(calc.headwindKt, unit).roundToInt()
-    val headLabel = if (headRaw >= 0) "встречный $headRaw" else "попутный ${abs(headRaw)}"
+    val headLabel = if (headRaw >= 0) {
+      "${pick(language, "встречный", "headwind", "garşy")} $headRaw"
+    } else {
+      "${pick(language, "попутный", "tailwind", "arka")} ${abs(headRaw)}"
+    }
     val crossVal = UnitConverter.convertWindFromKnots(abs(calc.crosswindKt), unit).roundToInt()
     val crossSide = when {
-      calc.crosswindKt > 0.4 -> "справа"
-      calc.crosswindKt < -0.4 -> "слева"
-      else -> "по оси"
+      calc.crosswindKt > 0.4 -> pick(language, "справа", "from right", "sagdan")
+      calc.crosswindKt < -0.4 -> pick(language, "слева", "from left", "çepden")
+      else -> pick(language, "по оси", "on centerline", "ok boýunça")
     }
-    val rvrText = calc.rvrMeters?.let { "$it м" } ?: "---"
+    val rvrText = calc.rvrMeters?.let { "$it $mU" } ?: "---"
     val frictionText = calc.frictionCoeff?.let { String.format(Locale.US, "%.2f", it) } ?: "---"
-    return "ВПП ${calc.designator} (${String.format(Locale.US, "%03d", calc.headingDeg)}°): " +
-      "$headLabel ${unit.label} · боковой $crossVal ${unit.label} ($crossSide) · " +
-      "RVR $rvrText · Ксц $frictionText"
+    val rwyLbl = pick(language, "ВПП", "RWY", "UGZ")
+    val crossLbl = pick(language, "боковой", "crosswind", "gapdal")
+    val fricLbl = pick(language, "Ксц", "Mu", "Sürt.")
+    return "$rwyLbl ${calc.designator} (${String.format(Locale.US, "%03d", calc.headingDeg)}°): " +
+      "$headLabel $unitLbl · $crossLbl $crossVal $unitLbl ($crossSide) · " +
+      "RVR $rvrText · $fricLbl $frictionText"
   }
 
-  private fun formatWindTrend(trend: WindTrendSummary, unit: WindSpeedUnit): String {
+  private fun formatWindTrend(trend: WindTrendSummary, unit: WindSpeedUnit, language: AppLanguage): String {
     if (trend.direction == WindTrendDirection.INSUFFICIENT || trend.entries.isEmpty()) {
-      return "Недостаточно наблюдений (накоплено ${trend.entries.size})"
+      return pick(
+        language,
+        "Недостаточно наблюдений (накоплено ${trend.entries.size})",
+        "Insufficient observations (${trend.entries.size} recorded)",
+        "Gözegçilik ýeterlik däl (${trend.entries.size} ýazgy)",
+      )
     }
+    val unitLbl = unit.localizedLabel(language)
     val curr = UnitConverter.formatWindSpeedValue(trend.currentSpeedKt, unit)
     val min = UnitConverter.formatWindSpeedValue(trend.minSpeedKt, unit)
     val max = UnitConverter.formatWindSpeedValue(trend.maxSpeedKt, unit)
     val deltaVal = UnitConverter.convertWindFromKnots(trend.deltaKt.toDouble(), unit).roundToInt()
     val sign = if (deltaVal > 0) "+" else ""
-    return "${trend.direction.arrow} ${trend.direction.label} ($sign$deltaVal ${unit.label}) · " +
-      "текущ. $curr, диапазон $min–$max ${unit.label} (${trend.entries.size} набл.)"
+    val curLbl = pick(language, "текущ.", "now", "häzir")
+    val rngLbl = pick(language, "диапазон", "range", "aralyk")
+    val obsLbl = pick(language, "набл.", "obs.", "göz.")
+    return "${trend.direction.arrow} ${trend.direction.localizedLabel(language)} ($sign$deltaVal $unitLbl) · " +
+      "$curLbl $curr, $rngLbl $min–$max $unitLbl (${trend.entries.size} $obsLbl)"
   }
 
-  private fun formatQnhTrend(trend: QnhTrendSummary, pressureUnit: PressureUnit): String {
+  private fun formatQnhTrend(trend: QnhTrendSummary, pressureUnit: PressureUnit, language: AppLanguage): String {
     if (trend.points.isEmpty()) {
-      return "Нет точек QNH за последние 24 часа"
+      return pick(
+        language,
+        "Нет точек QNH за последние 24 часа",
+        "No QNH points over the last 24h",
+        "Soňky 24 sagatda QNH maglumaty ýok",
+      )
     }
+    val pUnitLbl = pressureUnit.localizedLabel(language)
     val latest = trend.latestHpa?.let {
-      UnitConverter.formatPressurePrimary(it, null, pressureUnit, Locale.US).let { (v, u) -> "$v $u" }
+      val (v, _) = UnitConverter.formatPressurePrimary(it, null, pressureUnit, Locale.US)
+      "$v $pUnitLbl"
     } ?: "--"
     val min = trend.minHpa?.let {
       UnitConverter.formatPressurePrimary(it, null, pressureUnit, Locale.US).first
@@ -248,33 +290,45 @@ object WeatherReportFormatter {
     val max = trend.maxHpa?.let {
       UnitConverter.formatPressurePrimary(it, null, pressureUnit, Locale.US).first
     } ?: "--"
+    val hpaU = pick(language, "гПа", "hPa", "gPa")
     val deltaStr = trend.delta24hHpa?.let { d ->
       when (pressureUnit) {
-        PressureUnit.HPA -> if (d > 0) "+$d гПа" else "$d гПа"
+        PressureUnit.HPA -> if (d > 0) "+$d $hpaU" else "$d $hpaU"
         PressureUnit.INHG -> {
           val dIn = UnitConverter.convertHpaToInHg(d)
           val prefix = if (dIn > 0) "+" else ""
-          String.format(Locale.US, "%s%.2f дм", prefix, dIn)
+          String.format(Locale.US, "%s%.2f inHg", prefix, dIn)
         }
       }
     } ?: "--"
     val dirLabel = when {
-      (trend.delta24hHpa ?: 0) >= 2 -> "↑ Рост давления"
-      (trend.delta24hHpa ?: 0) <= -2 -> "↓ Падение давления"
-      else -> "→ Стабильное давление"
+      (trend.delta24hHpa ?: 0) >= 2 -> pick(language, "↑ Рост давления", "↑ Pressure rising", "↑ Basyş ýokarlanýar")
+      (trend.delta24hHpa ?: 0) <= -2 -> pick(language, "↓ Падение давления", "↓ Pressure falling", "↓ Basyş peselýär")
+      else -> pick(language, "→ Стабильное давление", "→ Steady pressure", "→ Durnukly basyş")
     }
-    return "$dirLabel ($deltaStr) · текущ. $latest · мин/макс $min–$max (${trend.points.size} т.)"
+    val curLbl = pick(language, "текущ.", "now", "häzir")
+    val minMaxLbl = pick(language, "мин/макс", "min/max", "min/maks")
+    val ptsLbl = pick(language, "т.", "pts", "nok.")
+    return "$dirLabel ($deltaStr) · $curLbl $latest · $minMaxLbl $min–$max (${trend.points.size} $ptsLbl)"
   }
 
-  private fun formatTempTrend(trend: QnhTrendSummary): String {
+  private fun formatTempTrend(trend: QnhTrendSummary, language: AppLanguage): String {
     if (trend.temperaturePoints.isEmpty()) {
-      return "Нет точек температуры за последние 24 часа"
+      return pick(
+        language,
+        "Нет точек температуры за последние 24 часа",
+        "No temperature points over the last 24h",
+        "Soňky 24 sagatda temperatura maglumaty ýok",
+      )
     }
     val latest = trend.latestTempC?.let { "${it}°C" } ?: "--"
     val min = trend.minTempC?.let { "${it}°C" } ?: "--"
     val max = trend.maxTempC?.let { "${it}°C" } ?: "--"
     val delta = trend.delta24hTempC?.let { d -> if (d > 0) "+$d°C" else "$d°C" } ?: "--"
-    return "Δ $delta · текущ. $latest · диапазон $min…$max (${trend.temperaturePoints.size} т.)"
+    val curLbl = pick(language, "текущ.", "now", "häzir")
+    val rngLbl = pick(language, "диапазон", "range", "aralyk")
+    val ptsLbl = pick(language, "т.", "pts", "nok.")
+    return "Δ $delta · $curLbl $latest · $rngLbl $min…$max (${trend.temperaturePoints.size} $ptsLbl)"
   }
 
   private fun formatUtcTimestamp(millis: Long): String {
@@ -287,19 +341,20 @@ object WeatherReportFormatter {
   fun buildPrintableHtml(
     payload: WeatherExportPayload,
     generatedAtMillis: Long = System.currentTimeMillis(),
+    language: AppLanguage = AppLanguage.RU,
   ): String {
-    val summary = buildTextSummary(payload, generatedAtMillis)
+    val summary = buildTextSummary(payload, generatedAtMillis, language)
     val escapedSummary = summary
       .replace("&", "&amp;")
       .replace("<", "&lt;")
       .replace(">", "&gt;")
-    val title = "${AuthorBrand.APP_TITLE} — ${payload.station.icao} (${payload.station.city})"
+    val title = "${AuthorBrand.APP_TITLE} — ${payload.station.icao} (${payload.station.localizedCity(language)})"
       .replace("&", "&amp;")
       .replace("<", "&lt;")
       .replace(">", "&gt;")
     return """
       <!DOCTYPE html>
-      <html lang="ru">
+      <html lang="${language.code}">
       <head>
         <meta charset="UTF-8" />
         <title>$title</title>

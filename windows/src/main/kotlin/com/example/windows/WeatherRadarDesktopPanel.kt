@@ -6,6 +6,7 @@ import com.example.data.RadarTimelineSnapshot
 import com.example.data.RadarWeatherGridPoint
 import com.example.data.WeatherRadarRepository
 import com.example.domain.AirportMapProjection
+import com.example.domain.LocalizationManager
 import com.example.domain.MapLayerStyle
 import com.example.domain.MapRegionPreset
 import com.example.domain.MapViewportCamera
@@ -180,23 +181,7 @@ class WeatherRadarDesktopPanel(
     wireActions()
   }
 
-  private fun isEn(): Boolean = currentState?.appLanguage == AppLanguage.EN
-
-  private fun localizedRadarShort(mode: RadarSourceMode, en: Boolean): String = when {
-    !en -> mode.shortLabel
-    mode == RadarSourceMode.AUTO -> "Auto"
-    else -> mode.shortLabel
-  }
-
-  private fun localizedRadarFull(mode: RadarSourceMode, en: Boolean): String = if (!en) {
-    mode.fullLabel
-  } else when (mode) {
-    RadarSourceMode.AUTO -> "Auto (RainViewer → LibreWXR → NASA GIBS + Open-Meteo, no key)"
-    RadarSourceMode.RAINVIEWER -> "RainViewer (Radar + IR Clouds up to Z7, no key)"
-    RadarSourceMode.LIBREWXR -> "LibreWXR (Global Radar + IR + Forecast, no key)"
-    RadarSourceMode.NASA_GIBS -> "NASA GIBS IMERG (Satellite Precip + Open-Meteo, no key)"
-    RadarSourceMode.OPENWEATHER -> "OpenWeatherMap (Precip/Clouds/Wind layers, free API key)"
-  }
+  private fun activeLang(): AppLanguage = currentState?.appLanguage ?: AppLanguage.RU
 
   private fun loadSavedRadarSettings() {
     runCatching {
@@ -251,11 +236,19 @@ class WeatherRadarDesktopPanel(
   private fun showSourceAndApiDialog() {
     val owner = SwingUtilities.getWindowAncestor(this)
     val pal = currentState?.palette ?: NightDesktopPalette
-    val en = isEn()
-    val dialog = JDialog(owner, if (en) "Weather Radar Source & API" else "Источник метеорадара и API")
+    val lang = activeLang()
+    val dialog = JDialog(
+      owner,
+      LocalizationManager.pick(
+        lang,
+        "Источник метеорадара и API",
+        "Weather Radar Source & API",
+        "Howa radarynyň çeşmesi we API",
+      ),
+    )
     dialog.isModal = true
     dialog.defaultCloseOperation = JDialog.DISPOSE_ON_CLOSE
-    dialog.setSize(540, 300)
+    dialog.setSize(560, 310)
     dialog.setLocationRelativeTo(this)
 
     val root = JPanel(BorderLayout(10, 10)).apply {
@@ -264,27 +257,37 @@ class WeatherRadarDesktopPanel(
     val infoLbl = JLabel().apply {
       putClientProperty(
         "htmlBody",
-        if (en) {
-          "<b>NO API key required</b> for Auto, RainViewer (to Z7), LibreWXR & NASA GIBS + Open-Meteo weather phenomena (wind, storms/⚡, clouds, pressure).<br/>Optional free OpenWeatherMap key: <i>openweathermap.org/api</i>."
-        } else {
-          "<b>API-ключ НЕ требуется</b> для режимов «Авто», «RainViewer (до Z7)», «LibreWXR» и «NASA GIBS» + явления Open-Meteo (ветер, грозы/⚡, облака, давление).<br/>Опциональный бесплатный ключ OpenWeatherMap: <i>openweathermap.org/api</i>."
-        },
+        LocalizationManager.pick(
+          lang,
+          "<b>API-ключ НЕ требуется</b> для режимов «Авто», «RainViewer (до Z7)», «LibreWXR» и «NASA GIBS» + явления Open-Meteo (ветер, грозы/⚡, облака, давление).<br/>Опциональный бесплатный ключ OpenWeatherMap: <i>openweathermap.org/api</i>.",
+          "<b>NO API key required</b> for Auto, RainViewer (to Z7), LibreWXR & NASA GIBS + Open-Meteo weather phenomena (wind, storms/⚡, clouds, pressure).<br/>Optional free OpenWeatherMap key: <i>openweathermap.org/api</i>.",
+          "Awto, RainViewer (Z7 çenli), LibreWXR we NASA GIBS + Open-Meteo hadysalary (şemal, ýyldyrym/⚡, bulut, basyş) üçin <b>API açar gerek DÄL</b>.<br/>Islege görä mugt OpenWeatherMap açary: <i>openweathermap.org/api</i>.",
+        ),
       )
     }
     val form = JPanel().apply {
       layout = BoxLayout(this, BoxLayout.Y_AXIS)
     }
-    val sourceCombo = JComboBox(RadarSourceMode.entries.map { localizedRadarFull(it, en) }.toTypedArray()).apply {
+    val sourceCombo = JComboBox(RadarSourceMode.entries.map { it.localizedFullLabel(lang) }.toTypedArray()).apply {
       selectedIndex = sourceMode.ordinal
     }
     val keyField = JTextField(owmApiKey, 32)
-    form.add(JLabel(if (en) "Radar source:" else "Источник радиолокации:"))
+    form.add(JLabel(LocalizationManager.pick(lang, "Источник радиолокации:", "Radar source:", "Radar çeşmesi:")))
     form.add(sourceCombo)
-    form.add(JLabel(if (en) "OpenWeatherMap API Key (OWM mode only):" else "OpenWeatherMap API Key (только для режима OpenWeatherMap):"))
+    form.add(
+      JLabel(
+        LocalizationManager.pick(
+          lang,
+          "OpenWeatherMap API Key (только для режима OpenWeatherMap):",
+          "OpenWeatherMap API Key (OWM mode only):",
+          "OpenWeatherMap API Key (diňe OWM tertibinde):",
+        ),
+      ),
+    )
     form.add(keyField)
 
     val buttons = JPanel(FlowLayout(FlowLayout.RIGHT, 8, 0)).apply {
-      val saveBtn = JButton(if (en) "Apply" else "Применить").apply {
+      val saveBtn = JButton(LocalizationManager.pick(lang, "Применить", "Apply", "Ulan")).apply {
         putClientProperty("accentStyled", true)
         addActionListener {
           sourceMode = RadarSourceMode.entries[sourceCombo.selectedIndex.coerceIn(0, RadarSourceMode.entries.lastIndex)]
@@ -294,7 +297,9 @@ class WeatherRadarDesktopPanel(
           loadTimeline()
         }
       }
-      val cancelBtn = JButton(if (en) "Close" else "Закрыть").apply { addActionListener { dialog.dispose() } }
+      val cancelBtn = JButton(LocalizationManager.pick(lang, "Закрыть", "Close", "Ýapmak")).apply {
+        addActionListener { dialog.dispose() }
+      }
       add(cancelBtn)
       add(saveBtn)
     }
@@ -314,11 +319,11 @@ class WeatherRadarDesktopPanel(
     } else {
       if (animTimer.isRunning) animTimer.stop()
     }
-    val en = isEn()
+    val lang = activeLang()
     playBtn.text = if (isPlaying) {
-      if (en) "❚❚ Pause" else "❚❚ Пауза"
+      LocalizationManager.pick(lang, "❚❚ Пауза", "❚❚ Pause", "❚❚ Sägin")
     } else {
-      if (en) "▶ Play" else "▶ Старт"
+      LocalizationManager.pick(lang, "▶ Старт", "▶ Play", "▶ Başla")
     }
   }
 
@@ -358,7 +363,12 @@ class WeatherRadarDesktopPanel(
           selectedFrameIndex = (snap.frames.lastIndex).coerceAtLeast(0)
           errorMessage = null
         }.onFailure { err ->
-          errorMessage = err.message ?: if (isEn()) "Radar fetch error" else "Ошибка загрузки данных радара"
+          errorMessage = err.message ?: LocalizationManager.pick(
+            activeLang(),
+            "Ошибка загрузки данных радара",
+            "Radar fetch error",
+            "Radar maglumatyny ýüklemekde säwlik",
+          )
         }
         updateTimelineUi()
         refreshUi()
@@ -401,7 +411,7 @@ class WeatherRadarDesktopPanel(
   private fun refreshUi() {
     val state = currentState ?: return
     val pal = state.palette
-    val en = state.appLanguage == AppLanguage.EN
+    val lang = state.appLanguage
     background = pal.bezelSurface
     topBar.background = pal.panelSurface
     topBar.border = BorderFactory.createLineBorder(pal.border, 1)
@@ -410,33 +420,54 @@ class WeatherRadarDesktopPanel(
     controlsBar.background = pal.panelSurface
     controlsBar.border = BorderFactory.createLineBorder(pal.border, 1)
 
-    backBtn.text = if (en) "← Board" else "← На табло"
-    titleLbl.text = if (en) {
-      "Weather Radar (Precip, IR Clouds, Wind, Storms ⚡, Press)"
-    } else {
-      "Метеорадар (осадки, ИК облака, ветер, грозы ⚡, давление)"
-    }
-    apiSourceBtn.text = "${if (en) "Source" else "Источник"}: ${localizedRadarShort(sourceMode, en)}"
+    backBtn.text = LocalizationManager.pick(lang, "← На табло", "← Board", "← Tablo")
+    titleLbl.text = LocalizationManager.pick(
+      lang,
+      "Метеорадар (осадки, ИК облака, ветер, грозы ⚡, давление)",
+      "Weather Radar (Precip, IR Clouds, Wind, Storms ⚡, Press)",
+      "Howa radary (ygal, IK bulut, şemal, ýyldyrym ⚡, basyş)",
+    )
+    apiSourceBtn.text = "${LocalizationManager.pick(lang, "Источник", "Source", "Çeşme")}: ${sourceMode.localizedShortLabel(lang)}"
     layerToggleBtn.text = if (useDarkMap) {
-      if (en) "Dark Map" else "Тёмная карта"
+      LocalizationManager.pick(lang, "Тёмная карта", "Dark Map", "Garaňky karta")
     } else {
-      if (en) "Light Map" else "Светлая карта"
+      LocalizationManager.pick(lang, "Светлая карта", "Light Map", "Ýagty karta")
     }
-    refreshBtn.text = if (isLoading) (if (en) "Loading…" else "Загрузка…") else (if (en) "↻ Refresh" else "↻ Обновить")
+    refreshBtn.text = if (isLoading) {
+      LocalizationManager.pick(lang, "Загрузка…", "Loading…", "Ýüklenýär…")
+    } else {
+      LocalizationManager.pick(lang, "↻ Обновить", "↻ Refresh", "↻ Täzele")
+    }
     refreshBtn.isEnabled = !isLoading
-    centerAirportBtn.text = "${if (en) "Center" else "Центр"} ${state.station.icao}"
-    playBtn.text = if (isPlaying) (if (en) "❚❚ Pause" else "❚❚ Пауза") else (if (en) "▶ Play" else "▶ Старт")
+    centerAirportBtn.text = "${LocalizationManager.pick(lang, "Центр", "Center", "Merkez")} ${state.station.icao}"
+    playBtn.text = if (isPlaying) {
+      LocalizationManager.pick(lang, "❚❚ Пауза", "❚❚ Pause", "❚❚ Sägin")
+    } else {
+      LocalizationManager.pick(lang, "▶ Старт", "▶ Play", "▶ Başla")
+    }
 
     val frames = timeline?.frames.orEmpty()
     val curFrame = frames.getOrNull(selectedFrameIndex)
-    val srcName = timeline?.sourceLabel ?: localizedRadarShort(sourceMode, en)
+    val srcName = timeline?.sourceLabel ?: sourceMode.localizedShortLabel(lang)
     val notice = timeline?.fallbackNotice
+    val frameWord = LocalizationManager.pick(lang, "Кадр", "Frame", "Kadr")
+    val gridWord = LocalizationManager.pick(lang, "Точек явлений", "Grid", "Nokat sany")
     statusLbl.text = when {
       errorMessage != null -> "⚠ $errorMessage"
-      isLoading -> if (en) "Refreshing radar & phenomena grid…" else "Обновление снимков радара и явлений…"
-      !notice.isNullOrBlank() && curFrame != null -> "$notice · ${if (en) "Frame" else "Кадр"} ${selectedFrameIndex + 1}/${frames.size} (${curFrame.timeUtcLabel})"
-      curFrame != null -> "${if (en) "Frame" else "Кадр"} ${selectedFrameIndex + 1}/${frames.size} · $srcName (${curFrame.timeUtcLabel}) · ${if (en) "Grid" else "Точек явлений"}: ${phenomenaGrid.size}"
-      else -> if (en) "Click Refresh to load weather radar & phenomena" else "Нажмите «Обновить» для загрузки карты явлений"
+      isLoading -> LocalizationManager.pick(
+        lang,
+        "Обновление снимков радара и явлений…",
+        "Refreshing radar & phenomena grid…",
+        "Radar we howa hadysalary täzelenýär…",
+      )
+      !notice.isNullOrBlank() && curFrame != null -> "$notice · $frameWord ${selectedFrameIndex + 1}/${frames.size} (${curFrame.timeUtcLabel})"
+      curFrame != null -> "$frameWord ${selectedFrameIndex + 1}/${frames.size} · $srcName (${curFrame.timeUtcLabel}) · $gridWord: ${phenomenaGrid.size}"
+      else -> LocalizationManager.pick(
+        lang,
+        "Нажмите «Обновить» для загрузки карты явлений",
+        "Click Refresh to load weather radar & phenomena",
+        "Howa radaryny ýüklemek üçin «Täzele» basyň",
+      )
     }
 
     canvas.updateData(
@@ -459,7 +490,7 @@ class WeatherRadarDesktopPanel(
 
     filterButtons.forEach { (layer, btn) ->
       val selected = layer == activePhenomenon
-      val label = if (en) layer.labelEn else layer.labelRu
+      val label = layer.localizedLabel(lang)
       val suffix = if (layer == RadarPhenomenonLayer.SIGMET && state.activeSigmets.isNotEmpty()) " (${state.activeSigmets.size})" else ""
       btn.text = "$label$suffix"
       btn.putClientProperty("preserveForeground", selected)

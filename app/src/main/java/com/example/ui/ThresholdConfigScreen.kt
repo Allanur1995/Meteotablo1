@@ -119,8 +119,9 @@ fun ThresholdConfigScreen(
     onUpdateAlertConfig(alertConfig.copy(tableVisibilityAlertMeters = newMeters.coerceIn(200, 9999)))
   }
 
-  val decodedTafPreview = remember(weather.rawTaf, windUnit, alertConfig) {
-    TafParser.parse(weather.rawTaf, windUnit, alertConfig)
+  val lang = LocalAppLanguage.current
+  val decodedTafPreview = remember(weather.rawTaf, windUnit, alertConfig, lang) {
+    TafParser.parse(weather.rawTaf, windUnit, alertConfig, language = lang)
   }
   val currentPeakWindKt = weather.wind.gustKt ?: weather.wind.speedKt
   val metarWindTriggered = alertConfig.tableAlertsEnabled && currentPeakWindKt >= alertConfig.tableWindAlertKt

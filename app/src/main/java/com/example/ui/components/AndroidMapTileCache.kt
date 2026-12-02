@@ -27,12 +27,62 @@ import okhttp3.Request
 object AndroidMapTileLoader {
   private val memoryCache = object : LruCache<String, ImageBitmap>(180) {}
   private val inFlight: MutableSet<String> = Collections.synchronizedSet(mutableSetOf())
-  private val client = com.example.network.NetworkProxyHelper.applyProxy(
-    OkHttpClient.Builder()
-      .connectTimeout(8, TimeUnit.SECONDS)
-      .readTimeout(10, TimeUnit.SECONDS),
-    externalOnly = true,
-  ).build()
+
+  @Volatile
+  private var cachedVersion: Long = Long.MIN_VALUE
+
+  @Volatile
+  private var cachedClient: OkHttpClient? = null
+
+  private val directClient: OkHttpClient by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+    com.example.network.NetworkProxyHelper.applyProxy(
+      OkHttpClient.Builder()
+        .connectTimeout(8, TimeUnit.SECONDS)
+        .readTimeout(10, TimeUnit.SECONDS),
+      externalOnly = true,
+      forceDirect = true,
+    ).build()
+  }
+
+  private fun activeClient(): OkHttpClient {
+    val ver = com.example.network.NetworkProxyHelper.configVersion
+    val existing = cachedClient
+    if (existing != null && cachedVersion == ver) return existing
+    return synchronized(this) {
+      val recheck = cachedClient
+      val latest = com.example.network.NetworkProxyHelper.configVersion
+      if (recheck != null && cachedVersion == latest) {
+        recheck
+      } else {
+        com.example.network.NetworkProxyHelper.applyProxy(
+          OkHttpClient.Builder()
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(10, TimeUnit.SECONDS),
+          externalOnly = true,
+        ).build().also { created ->
+          cachedVersion = latest
+          cachedClient = created
+        }
+      }
+    }
+  }
+
+  private fun executeBytes(request: Request): ByteArray? {
+    val primary = runCatching {
+      activeClient().newCall(request).execute().use { resp ->
+        if (!resp.isSuccessful) null else resp.body?.bytes()
+      }
+    }.getOrNull()
+    if (primary != null) return primary
+    if (com.example.network.NetworkProxyHelper.activeConfig.proxyMode == com.example.data.ProxyMode.DIRECT) {
+      return null
+    }
+    return runCatching {
+      directClient.newCall(request).execute().use { resp ->
+        if (!resp.isSuccessful) null else resp.body?.bytes()
+      }
+    }.getOrNull()
+  }
 
   fun getCached(key: String): ImageBitmap? = memoryCache.get(key)
 
@@ -68,15 +118,12 @@ object AndroidMapTileLoader {
           .build()
 
         runCatching {
-          client.newCall(request).execute().use { resp ->
-            if (!resp.isSuccessful) return@use null
-            val bytes = resp.body?.bytes() ?: return@use null
-            if (bytes.size < 100) return@use null
-            val decoded = decodeImageBitmap(bytes) ?: return@use null
-            runCatching { diskFile.writeBytes(bytes) }
-            memoryCache.put(key, decoded)
-            decoded
-          }
+          val bytes = executeBytes(request) ?: return@runCatching null
+          if (bytes.size < 100) return@runCatching null
+          val decoded = decodeImageBitmap(bytes) ?: return@runCatching null
+          runCatching { diskFile.writeBytes(bytes) }
+          memoryCache.put(key, decoded)
+          decoded
         }.getOrNull()
       }
     } finally {
@@ -98,14 +145,11 @@ object AndroidMapTileLoader {
           .header("Accept", "image/png,image/*")
           .build()
         runCatching {
-          client.newCall(request).execute().use { resp ->
-            if (!resp.isSuccessful) return@use null
-            val bytes = resp.body?.bytes() ?: return@use null
-            if (bytes.isEmpty()) return@use null
-            val decoded = decodeImageBitmap(bytes) ?: return@use null
-            memoryCache.put(cacheKey, decoded)
-            decoded
-          }
+          val bytes = executeBytes(request) ?: return@runCatching null
+          if (bytes.isEmpty()) return@runCatching null
+          val decoded = decodeImageBitmap(bytes) ?: return@runCatching null
+          memoryCache.put(cacheKey, decoded)
+          decoded
         }.getOrNull()
       }
     } finally {

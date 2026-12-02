@@ -143,7 +143,6 @@ fun MeteoTopToolbar(
   modifier: Modifier = Modifier,
 ) {
   val palette = LocalMeteoPalette.current
-  val isEn = LocalAppLanguage.current == AppLanguage.EN
   var stationMenuExpanded by remember { mutableStateOf(false) }
   var sourceMenuExpanded by remember { mutableStateOf(false) }
   var presetsMenuExpanded by remember { mutableStateOf(false) }
@@ -235,11 +234,12 @@ fun MeteoTopToolbar(
             }
             HorizontalDivider()
           }
+          val lang = LocalAppLanguage.current
           AirportCatalog.presets.filter { it.icao.startsWith("UT") }.forEach { preset ->
             DropdownMenuItem(
               text = {
                 Text(
-                  text = "${preset.icao} — ${preset.localizedCity(isEn)}",
+                  text = "${preset.icao} — ${preset.localizedCity(lang)}",
                   fontWeight = if (preset.icao == station.icao) FontWeight.Bold else FontWeight.Normal,
                 )
               },
@@ -311,8 +311,9 @@ fun MeteoTopToolbar(
               .clickable { sourceMenuExpanded = true }
               .padding(start = 8.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
           ) {
+            val lang = LocalAppLanguage.current
             Text(
-              text = activeMode.localizedShortLabel(isEn),
+              text = activeMode.localizedShortLabel(lang),
               color = palette.textPrimary,
               fontSize = 12.sp,
               fontWeight = FontWeight.Bold,
@@ -334,7 +335,7 @@ fun MeteoTopToolbar(
               DropdownMenuItem(
                 text = {
                   Text(
-                    text = mode.localizedDisplayName(isEn),
+                    text = mode.localizedDisplayName(lang),
                     fontWeight = if (mode == activeMode) FontWeight.Bold else FontWeight.Normal,
                   )
                 },
@@ -735,7 +736,8 @@ fun MeteoTopToolbar(
           onClick = onOpenExportDialog,
         )
 
-        val autoIntervalLabel = AutoRefreshInterval.fromMinutes(autoRefreshIntervalMinutes).localizedShortLabel(isEn)
+        val lang = LocalAppLanguage.current
+        val autoIntervalLabel = AutoRefreshInterval.fromMinutes(autoRefreshIntervalMinutes).localizedShortLabel(lang)
         Text(
           text = if (autoRefreshEnabled) tr("АВТО $autoIntervalLabel", "AUTO $autoIntervalLabel") else tr("РУЧН.", "MANUAL"),
           color = if (autoRefreshEnabled) palette.headwindPositive else palette.textMuted,
@@ -825,7 +827,7 @@ fun RunwayColumnPanel(
   modifier: Modifier = Modifier,
 ) {
   val palette = LocalMeteoPalette.current
-  val isEn = LocalAppLanguage.current == AppLanguage.EN
+  val lang = LocalAppLanguage.current
   var dropdownExpanded by remember { mutableStateOf(false) }
 
   Column(
@@ -886,7 +888,7 @@ fun RunwayColumnPanel(
             DropdownMenuItem(
               text = {
                 Text(
-                  text = "${preset.icao} — ${preset.localizedCity(isEn)}",
+                  text = "${preset.icao} — ${preset.localizedCity(lang)}",
                   fontWeight = if (preset.icao == station.icao) FontWeight.Bold else FontWeight.Normal,
                 )
               },

@@ -71,11 +71,18 @@ import kotlin.math.roundToInt
 enum class HistoryChartMetric(
   val label: String,
   val labelEn: String,
+  val labelTk: String,
 ) {
-  PRESSURE("Давление QNH", "Pressure QNH"),
-  TEMPERATURE("Температура T / DP", "Temperature T / DP");
+  PRESSURE("Давление QNH", "Pressure QNH", "QNH basyşy"),
+  TEMPERATURE("Температура T / DP", "Temperature T / DP", "Temperatura T / DP");
 
   fun localizedLabel(isEnglish: Boolean): String = if (isEnglish) labelEn else label
+
+  fun localizedLabel(language: AppLanguage): String = when (language) {
+    AppLanguage.RU -> label
+    AppLanguage.EN -> labelEn
+    AppLanguage.TK -> labelTk
+  }
 }
 
 private data class ChartSample(
@@ -100,7 +107,7 @@ fun QnhHistoryLineChart(
   modifier: Modifier = Modifier,
 ) {
   val palette = LocalMeteoPalette.current
-  val isEn = LocalAppLanguage.current == AppLanguage.EN
+  val lang = LocalAppLanguage.current
   val textMeasurer = rememberTextMeasurer()
   var activeMetric by remember(initialMetric) { mutableStateOf(initialMetric) }
 
@@ -182,18 +189,18 @@ fun QnhHistoryLineChart(
   }
   val latestStatText = formatDisplayValue(samples.lastOrNull()?.primaryValue)
 
-  val (deltaText, deltaValueNum) = remember(samples, trend, activeMetric, useImperial, isEn) {
+  val (deltaText, deltaValueNum) = remember(samples, trend, activeMetric, useImperial, lang) {
     if (samples.size < 2) {
       "—" to 0.0
     } else if (activeMetric == HistoryChartMetric.PRESSURE) {
       val dHpa = trend.delta24hHpa ?: 0
       if (!useImperial) {
         val sign = if (dHpa > 0) "+" else ""
-        "$sign$dHpa ${if (isEn) "hPa" else "гПа"}" to dHpa.toDouble()
+        "$sign$dHpa ${PressureUnit.HPA.localizedLabel(lang)}" to dHpa.toDouble()
       } else {
         val dInHg = samples.last().primaryValue - samples.first().primaryValue
         val sign = if (dInHg > 0.004) "+" else ""
-        "$sign${String.format(Locale.US, "%.2f", dInHg)} ${if (isEn) "inHg" else "дм"}" to dHpa.toDouble()
+        "$sign${String.format(Locale.US, "%.2f", dInHg)} ${PressureUnit.INHG.localizedLabel(lang)}" to dHpa.toDouble()
       }
     } else {
       val dC = trend.delta24hTempC ?: 0
@@ -335,7 +342,7 @@ fun QnhHistoryLineChart(
             modifier = Modifier.size(14.dp),
           )
           Text(
-            text = metric.localizedLabel(isEn),
+            text = metric.localizedLabel(lang),
             color = if (selected) palette.textPrimary else palette.textSecondary,
             fontSize = 11.sp,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,

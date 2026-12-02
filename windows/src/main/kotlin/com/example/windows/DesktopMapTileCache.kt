@@ -18,12 +18,61 @@ object DesktopMapTileCache {
   private const val MAX_MEMORY_TILES = 180
   private const val FAILURE_COOLDOWN_MS = 30_000L
 
-  private val client: OkHttpClient = com.example.network.NetworkProxyHelper.applyProxy(
-    OkHttpClient.Builder()
-      .connectTimeout(7, TimeUnit.SECONDS)
-      .readTimeout(10, TimeUnit.SECONDS),
-    externalOnly = true,
-  ).build()
+  @Volatile
+  private var cachedVersion: Long = Long.MIN_VALUE
+
+  @Volatile
+  private var cachedClient: OkHttpClient? = null
+
+  private val directClient: OkHttpClient by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+    com.example.network.NetworkProxyHelper.applyProxy(
+      OkHttpClient.Builder()
+        .connectTimeout(7, TimeUnit.SECONDS)
+        .readTimeout(10, TimeUnit.SECONDS),
+      externalOnly = true,
+      forceDirect = true,
+    ).build()
+  }
+
+  private fun activeClient(): OkHttpClient {
+    val ver = com.example.network.NetworkProxyHelper.configVersion
+    val existing = cachedClient
+    if (existing != null && cachedVersion == ver) return existing
+    return synchronized(this) {
+      val recheck = cachedClient
+      val latest = com.example.network.NetworkProxyHelper.configVersion
+      if (recheck != null && cachedVersion == latest) {
+        recheck
+      } else {
+        com.example.network.NetworkProxyHelper.applyProxy(
+          OkHttpClient.Builder()
+            .connectTimeout(7, TimeUnit.SECONDS)
+            .readTimeout(10, TimeUnit.SECONDS),
+          externalOnly = true,
+        ).build().also { created ->
+          cachedVersion = latest
+          cachedClient = created
+        }
+      }
+    }
+  }
+
+  private fun executeBytes(req: Request, minBytes: Int): ByteArray? {
+    val primary = runCatching {
+      activeClient().newCall(req).execute().use { resp ->
+        if (!resp.isSuccessful) null else resp.body?.bytes()?.takeIf { it.size >= minBytes }
+      }
+    }.getOrNull()
+    if (primary != null) return primary
+    if (com.example.network.NetworkProxyHelper.activeConfig.proxyMode == com.example.data.ProxyMode.DIRECT) {
+      return null
+    }
+    return runCatching {
+      directClient.newCall(req).execute().use { resp ->
+        if (!resp.isSuccessful) null else resp.body?.bytes()?.takeIf { it.size >= minBytes }
+      }
+    }.getOrNull()
+  }
 
   private val memoryCache: MutableMap<String, BufferedImage> = Collections.synchronizedMap(
     object : LinkedHashMap<String, BufferedImage>(MAX_MEMORY_TILES, 0.75f, true) {
@@ -103,14 +152,10 @@ object DesktopMapTileCache {
       .header("Accept", "image/png,image/jpeg,image/*")
       .build()
 
-    client.newCall(req).execute().use { resp ->
-      if (!resp.isSuccessful) return null
-      val bytes = resp.body?.bytes() ?: return null
-      if (bytes.size < 100) return null
-      val decoded = runCatching { ImageIO.read(ByteArrayInputStream(bytes)) }.getOrNull() ?: return null
-      runCatching { tileFile.writeBytes(bytes) }
-      return decoded
-    }
+    val bytes = executeBytes(req, minBytes = 100) ?: return null
+    val decoded = runCatching { ImageIO.read(ByteArrayInputStream(bytes)) }.getOrNull() ?: return null
+    runCatching { tileFile.writeBytes(bytes) }
+    return decoded
   }
 
   fun getOrFetchUrl(
@@ -162,13 +207,9 @@ object DesktopMapTileCache {
       .header("User-Agent", "Meteotablo/1.0 (Aviation Weather Radar)")
       .header("Accept", "image/png,image/*")
       .build()
-    client.newCall(req).execute().use { resp ->
-      if (!resp.isSuccessful) return null
-      val bytes = resp.body?.bytes() ?: return null
-      if (bytes.size < 80) return null
-      val decoded = runCatching { ImageIO.read(ByteArrayInputStream(bytes)) }.getOrNull() ?: return null
-      runCatching { tileFile.writeBytes(bytes) }
-      return decoded
-    }
+    val bytes = executeBytes(req, minBytes = 80) ?: return null
+    val decoded = runCatching { ImageIO.read(ByteArrayInputStream(bytes)) }.getOrNull() ?: return null
+    runCatching { tileFile.writeBytes(bytes) }
+    return decoded
   }
 }

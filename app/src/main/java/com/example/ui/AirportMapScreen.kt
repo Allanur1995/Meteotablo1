@@ -118,7 +118,6 @@ fun AirportMapScreen(
   BackHandler(onBack = onBack)
 
   val palette = LocalMeteoPalette.current
-  val isEn = LocalAppLanguage.current == AppLanguage.EN
   var selectedIcao by remember(activeStationIcao) { mutableStateOf(activeStationIcao) }
   var regionPreset by remember {
     mutableStateOf(
@@ -237,10 +236,13 @@ fun AirportMapScreen(
             fontWeight = FontWeight.Bold,
           )
           val loadedCount = stations.count { weatherByIcao[it.icao] != null }
+          val lang = LocalAppLanguage.current
+          val layerText = layerStyle.localizedLabel(lang)
           Text(
             text = tr(
-              "${stations.size} аэродр. · погода: $loadedCount/${stations.size} · ${layerStyle.localizedLabel(false)}",
-              "${stations.size} airports · wx: $loadedCount/${stations.size} · ${layerStyle.localizedLabel(true)}",
+              "${stations.size} аэродр. · погода: $loadedCount/${stations.size} · $layerText",
+              "${stations.size} airports · wx: $loadedCount/${stations.size} · $layerText",
+              "${stations.size} aerodrom · howa: $loadedCount/${stations.size} · $layerText",
             ),
             color = palette.textSecondary,
             fontSize = 11.sp,
@@ -321,6 +323,7 @@ fun AirportMapScreen(
         )
       }
 
+      val lang = LocalAppLanguage.current
       MapLayerStyle.entries.forEach { style ->
         val active = style == layerStyle
         Row(
@@ -341,12 +344,12 @@ fun AirportMapScreen(
         ) {
           Icon(
             imageVector = Icons.Filled.Layers,
-            contentDescription = style.localizedLabel(isEn),
+            contentDescription = style.localizedLabel(lang),
             tint = if (active) palette.metarAmber else palette.textSecondary,
             modifier = Modifier.size(14.dp),
           )
           Text(
-            text = style.localizedLabel(isEn),
+            text = style.localizedLabel(lang),
             color = if (active) palette.metarAmber else palette.textPrimary,
             fontSize = 12.sp,
             fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
@@ -372,7 +375,7 @@ fun AirportMapScreen(
             .padding(horizontal = 10.dp, vertical = 6.dp),
         ) {
           Text(
-            text = preset.localizedLabel(isEn),
+            text = preset.localizedLabel(lang),
             color = if (active) palette.metarAmber else palette.textPrimary,
             fontSize = 12.sp,
             fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
@@ -407,7 +410,7 @@ fun AirportMapScreen(
             fontWeight = FontWeight.Bold,
           )
           Text(
-            text = st.city,
+            text = st.localizedCity(lang),
             color = palette.textSecondary,
             fontSize = 11.sp,
           )
