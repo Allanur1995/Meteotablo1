@@ -700,13 +700,14 @@ fun InlineQnhQfeConverterCard(
   val mmLabel = tr("мм", "mmHg", "mm sim.")
 
   Column(
-    verticalArrangement = Arrangement.spacedBy(8.dp),
+    verticalArrangement = Arrangement.spacedBy(10.dp),
     modifier = modifier
       .fillMaxWidth()
       .testTag("main_qnh_qfe_card")
-      .background(palette.panelSurface, RoundedCornerShape(4.dp))
-      .border(1.dp, palette.border, RoundedCornerShape(4.dp))
-      .padding(10.dp),
+      .clip(RoundedCornerShape(14.dp))
+      .background(palette.panelSurface, RoundedCornerShape(14.dp))
+      .border(1.dp, palette.border, RoundedCornerShape(14.dp))
+      .padding(14.dp),
   ) {
     // Header row
     Row(

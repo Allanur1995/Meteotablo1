@@ -72,12 +72,15 @@ import com.example.model.RunwayCalculation
 import com.example.model.UnitSystem
 import com.example.model.VisibilityUnit
 import com.example.model.WeatherAlertConfig
+import com.example.model.WeatherHistoryEntry
 import com.example.model.WindSpeedUnit
 import com.example.model.WindTrendSummary
 import com.example.ui.components.AviationTableTab
 import com.example.ui.components.AviationWeatherTable
 import com.example.ui.components.DualRunwayWindRosePanel
 import com.example.ui.components.QnhHistoryLineChart
+import com.example.ui.components.VoiceWeatherDictationBar
+import com.example.ui.components.WindComponentAnalysisGraphCard
 import com.example.ui.components.WindRoseCard
 import com.example.ui.theme.LocalAppLanguage
 import com.example.ui.theme.LocalMeteoPalette
@@ -118,6 +121,8 @@ fun MetarTableScreen(
   onOpenExportDialog: () -> Unit = {},
   onOpenDecoder: () -> Unit = {},
   onOpenPressureUtility: () -> Unit = {},
+  weatherHistory24h: List<WeatherHistoryEntry> = emptyList(),
+  onApplyCustomMetar: (String, String) -> Unit = { _, _ -> },
   metarFetchSeq: Long = 0L,
   modifier: Modifier = Modifier,
 ) {
@@ -568,6 +573,15 @@ fun MetarTableScreen(
         }
       }
 
+      // Voice Weather Dictation Bar for Rapid Table Entry
+      VoiceWeatherDictationBar(
+        stationIcao = station.icao,
+        baseMetar = weather.rawMetar,
+        baseTaf = weather.rawTaf,
+        preferredWindUnit = windUnit,
+        onApplyUpdatedMetar = onApplyCustomMetar,
+      )
+
       // Raw METAR Banner & Token Strip
       Column(
         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -729,6 +743,27 @@ fun MetarTableScreen(
           compactMode = true,
         )
       }
+
+      // Wind Component Analysis Graph (Headwind & Crosswind Trends)
+      WindComponentAnalysisGraphCard(
+        station = station,
+        selectedRunwayPairIndex = selectedRunwayPairIndex,
+        weather = weather,
+        windTrend = windTrend ?: WindTrendSummary(
+          icao = station.icao,
+          direction = com.example.model.WindTrendDirection.INSUFFICIENT,
+          deltaKt = 0,
+          currentSpeedKt = weather.wind.speedKt,
+          previousSpeedKt = null,
+          minSpeedKt = weather.wind.speedKt,
+          maxSpeedKt = weather.wind.speedKt,
+          entries = emptyList(),
+        ),
+        weatherHistory24h = weatherHistory24h,
+        windUnit = windUnit,
+        alertConfig = alertConfig,
+        onToggleWindUnit = onToggleWindUnit,
+      )
 
       // Reusable Aviation Weather Table (Parsed METAR + TAF Periods)
       AviationWeatherTable(

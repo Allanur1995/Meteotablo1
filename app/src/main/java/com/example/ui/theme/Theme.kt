@@ -5,6 +5,7 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import com.example.domain.LocalizationManager
@@ -12,6 +13,20 @@ import com.example.model.AppLanguage
 import com.example.model.CockpitThemeMode
 
 val LocalAppLanguage = staticCompositionLocalOf { AppLanguage.RU }
+
+data class CockpitThemeController(
+  val isNightMode: Boolean,
+  val themeMode: CockpitThemeMode,
+  val toggleCockpitMode: () -> Unit = {},
+  val setCockpitMode: (CockpitThemeMode) -> Unit = {},
+)
+
+val LocalCockpitTheme = staticCompositionLocalOf {
+  CockpitThemeController(
+    isNightMode = false,
+    themeMode = CockpitThemeMode.DAY,
+  )
+}
 
 @Composable
 fun tr(ru: String, en: String): String =
@@ -67,12 +82,23 @@ private val MeteoDarkBlueNightColorScheme =
   )
 
 @Composable
-fun MeteoTabloTheme(
+fun CockpitThemeProvider(
   isNightMode: Boolean = false,
   themeMode: CockpitThemeMode = if (isNightMode) CockpitThemeMode.NIGHT_RED else CockpitThemeMode.DAY,
   appLanguage: AppLanguage = AppLanguage.RU,
+  onToggleNight: () -> Unit = {},
+  onSelectThemeMode: (CockpitThemeMode) -> Unit = {},
   content: @Composable () -> Unit,
 ) {
+  val controller = remember(isNightMode, themeMode, onToggleNight, onSelectThemeMode) {
+    CockpitThemeController(
+      isNightMode = isNightMode,
+      themeMode = themeMode,
+      toggleCockpitMode = onToggleNight,
+      setCockpitMode = onSelectThemeMode,
+    )
+  }
+
   val palette = when (themeMode) {
     CockpitThemeMode.DAY -> DayMeteoPalette
     CockpitThemeMode.NIGHT_DARK_BLUE -> DarkBlueNightMeteoPalette
@@ -87,6 +113,7 @@ fun MeteoTabloTheme(
   CompositionLocalProvider(
     LocalMeteoPalette provides palette,
     LocalAppLanguage provides appLanguage,
+    LocalCockpitTheme provides controller,
   ) {
     MaterialTheme(
       colorScheme = colorScheme,
@@ -94,4 +121,23 @@ fun MeteoTabloTheme(
       content = content,
     )
   }
+}
+
+@Composable
+fun MeteoTabloTheme(
+  isNightMode: Boolean = false,
+  themeMode: CockpitThemeMode = if (isNightMode) CockpitThemeMode.NIGHT_RED else CockpitThemeMode.DAY,
+  appLanguage: AppLanguage = AppLanguage.RU,
+  onToggleNight: () -> Unit = {},
+  onSelectThemeMode: (CockpitThemeMode) -> Unit = {},
+  content: @Composable () -> Unit,
+) {
+  CockpitThemeProvider(
+    isNightMode = isNightMode,
+    themeMode = themeMode,
+    appLanguage = appLanguage,
+    onToggleNight = onToggleNight,
+    onSelectThemeMode = onSelectThemeMode,
+    content = content,
+  )
 }

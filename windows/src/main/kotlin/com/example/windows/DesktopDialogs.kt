@@ -14,6 +14,7 @@ import com.example.domain.GlossaryCategory
 import com.example.domain.LocalizationManager
 import com.example.domain.MetarTafDecoder
 import com.example.domain.UnitConverter
+import com.example.domain.VoiceWeatherDictationParser
 import com.example.domain.WeatherExportPayload
 import com.example.domain.WeatherReportFormatter
 import com.example.model.AircraftTypePreset
@@ -120,6 +121,158 @@ object DesktopDialogs {
       putClientProperty("preserveForeground", true)
     }
     foreground = fg
+  }
+
+  private fun createVoiceDictationPanel(
+    lang: AppLanguage,
+    stationIcaoProvider: () -> String,
+    baseMetarProvider: () -> String,
+    windUnitProvider: () -> WindSpeedUnit,
+    onApplyMetar: (String) -> Unit,
+  ): Pair<JPanel, (DesktopPalette, AppLanguage) -> Unit> {
+    val container = JPanel(BorderLayout(6, 6)).apply {
+      border = BorderFactory.createCompoundBorder(
+        BorderFactory.createLineBorder(Color(0x02, 0x84, 0xC7), 1),
+        BorderFactory.createEmptyBorder(6, 8, 6, 8),
+      )
+    }
+    val titleLbl = JLabel().apply { font = Font("Segoe UI", Font.BOLD, 12) }
+    val statusLbl = JLabel(" ").apply {
+      font = Font("Consolas", Font.PLAIN, 11)
+      putClientProperty("preserveForeground", true)
+    }
+    val phraseField = JTextField().apply {
+      font = Font("Consolas", Font.PLAIN, 12)
+      toolTipText = tr(
+        lang,
+        "Напр.: ветер 350 18 порывы 25 видимость 8000 давление 1016",
+        "E.g.: wind 350 18 gust 25 visibility 8000 BKN 020 QNH 1016",
+        "Mysal: şemal 350 18 öwüsgin 25 görüş 8000 basyş 1016",
+      )
+    }
+    val micBtn = JButton("🎤")
+    val applyBtn = JButton()
+    var activeLang = lang
+    var activePal: DesktopPalette = DayDesktopPalette
+
+    fun refreshPreview() {
+      val txt = phraseField.text
+      val res = VoiceWeatherDictationParser.parse(
+        transcript = txt,
+        baseMetar = baseMetarProvider(),
+        stationIcao = stationIcaoProvider(),
+        preferredWindUnit = windUnitProvider(),
+      )
+      applyBtn.isEnabled = res.hasAnyUpdate
+      if (res.hasAnyUpdate) {
+        statusLbl.foreground = activePal.headwindPositive
+        statusLbl.text = "${res.changes.joinToString(" · ") { it.localizedSummary(activeLang) }}  →  ${res.updatedMetar}"
+      } else if (txt.isBlank()) {
+        statusLbl.foreground = activePal.textSecondary
+        statusLbl.text = tr(
+          activeLang,
+          "Скажите или введите параметры (напр. «ветер 350 18 видимость 8000 QNH 1016»)",
+          "Speak or type parameters (e.g. \"wind 350 18 visibility 8000 QNH 1016\")",
+          "Sözlemi aýdyň ýa-da ýazyň (mysal: \"şemal 350 18 görüş 8000 basyş 1016\")",
+        )
+      } else {
+        statusLbl.foreground = activePal.metarAmber
+        statusLbl.text = tr(activeLang, "Ключевые параметры пока не распознаны", "No METAR tokens detected yet", "METAR parametrleri entek tapylmady")
+      }
+    }
+
+    phraseField.document.addDocumentListener(object : DocumentListener {
+      override fun insertUpdate(e: DocumentEvent?) = refreshPreview()
+      override fun removeUpdate(e: DocumentEvent?) = refreshPreview()
+      override fun changedUpdate(e: DocumentEvent?) = refreshPreview()
+    })
+
+    applyBtn.addActionListener {
+      val res = VoiceWeatherDictationParser.parse(
+        transcript = phraseField.text,
+        baseMetar = baseMetarProvider(),
+        stationIcao = stationIcaoProvider(),
+        preferredWindUnit = windUnitProvider(),
+      )
+      if (res.hasAnyUpdate) {
+        onApplyMetar(res.updatedMetar)
+      }
+    }
+
+    micBtn.addActionListener {
+      val isWindows = System.getProperty("os.name").lowercase(Locale.US).contains("win")
+      if (!isWindows) {
+        statusLbl.foreground = activePal.metarAmber
+        statusLbl.text = tr(
+          activeLang,
+          "Микрофон Windows Speech активен на ПК с Windows; введите фразу вручную.",
+          "Windows Speech Recognition runs on Windows; enter phrase manually here.",
+          "Windows mikrofon tanamagy diňe Windows-da işleýär; aşakda el bilen ýazyň.",
+        )
+        return@addActionListener
+      }
+      micBtn.isEnabled = false
+      statusLbl.foreground = activePal.accentCyan
+      statusLbl.text = tr(activeLang, "Слушаю микрофон (до 6 сек)…", "Listening on microphone (up to 6s)…", "Mikrofon diňlenýär…")
+      Thread {
+        try {
+          val ps = "Add-Type -AssemblyName System.Speech; \$r = New-Object System.Speech.Recognition.SpeechRecognitionEngine; \$r.SetInputToDefaultAudioDevice(); \$r.LoadGrammar((New-Object System.Speech.Recognition.DictationGrammar)); \$res = \$r.Recognize([TimeSpan]::FromSeconds(6)); if (\$res) { Write-Output \$res.Text }"
+          val proc = ProcessBuilder("powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps)
+            .redirectErrorStream(true)
+            .start()
+          val out = proc.inputStream.bufferedReader(StandardCharsets.UTF_8).readText().trim()
+          proc.waitFor()
+          SwingUtilities.invokeLater {
+            micBtn.isEnabled = true
+            if (out.isNotBlank() && !out.startsWith("Exception", ignoreCase = true)) {
+              phraseField.text = out
+              refreshPreview()
+            } else {
+              statusLbl.foreground = activePal.metarAmber
+              statusLbl.text = tr(activeLang, "Речь не распознана — уточните текст вручную.", "No speech detected — type phrase below.", "Ses tanalmady.")
+            }
+          }
+        } catch (_: Exception) {
+          SwingUtilities.invokeLater {
+            micBtn.isEnabled = true
+            statusLbl.foreground = activePal.metarAmber
+            statusLbl.text = tr(activeLang, "Микрофон недоступен — используйте ввод текста.", "Microphone unavailable — use text input.", "Mikrofon elýeterli däl.")
+          }
+        }
+      }.apply {
+        isDaemon = true
+        name = "WindowsSpeechDictation"
+        start()
+      }
+    }
+
+    val topRow = JPanel(BorderLayout(6, 4)).apply {
+      isOpaque = false
+      add(titleLbl, BorderLayout.CENTER)
+      add(
+        JPanel(FlowLayout(FlowLayout.RIGHT, 4, 0)).apply {
+          isOpaque = false
+          add(micBtn)
+          add(applyBtn)
+        },
+        BorderLayout.EAST,
+      )
+    }
+    container.add(topRow, BorderLayout.NORTH)
+    container.add(phraseField, BorderLayout.CENTER)
+    container.add(statusLbl, BorderLayout.SOUTH)
+
+    val updater: (DesktopPalette, AppLanguage) -> Unit = { pal, newLang ->
+      activePal = pal
+      activeLang = newLang
+      container.background = pal.panelSurface
+      titleLbl.text = tr(newLang, "Голосовая диктовка METAR (быстрое обновление)", "Voice Weather Dictation (Rapid Entry)", "Ses bilen METAR täzeleme")
+      micBtn.text = tr(newLang, "🎤 Диктовать", "🎤 Dictate", "🎤 Aýt")
+      applyBtn.text = tr(newLang, "Применить", "Apply", "Ulan")
+      refreshPreview()
+    }
+    updater(DayDesktopPalette, lang)
+    return container to updater
   }
 
   private fun windLabel(unit: WindSpeedUnit, lang: AppLanguage): String = unit.localizedLabel(lang)
@@ -338,8 +491,20 @@ object DesktopDialogs {
       wrapStyleWord = true
       font = Font("Consolas", Font.PLAIN, 13)
     }
+    val (voiceBarPanel, voiceBarUpdater) = createVoiceDictationPanel(
+      lang = lang,
+      stationIcaoProvider = { state.station.icao },
+      baseMetarProvider = { metarArea.text },
+      windUnitProvider = { state.windUnit },
+      onApplyMetar = { updated ->
+        metarArea.text = updated
+      },
+    )
+    voiceBarUpdater(palette, lang)
     val metarFields = JPanel().apply {
       layout = BoxLayout(this, BoxLayout.Y_AXIS)
+      add(voiceBarPanel)
+      add(Box.createVerticalStrut(8))
       add(JLabel(tr(lang, "Сырой METAR:", "Raw METAR:", "Çig METAR:")))
       add(Box.createVerticalStrut(4))
       add(JScrollPane(metarArea))
@@ -931,10 +1096,21 @@ object DesktopDialogs {
       horizontalScrollBarPolicy = JScrollPane.HORIZONTAL_SCROLLBAR_NEVER
       border = BorderFactory.createTitledBorder(tr(initLang, "Мои аэропорты", "My Airports", "Aerodromlarym"))
     }
+    val (tableVoiceBar, updateTableVoiceBar) = createVoiceDictationPanel(
+      lang = initLang,
+      stationIcaoProvider = { controller.state.station.icao },
+      baseMetarProvider = { controller.state.weather.rawMetar },
+      windUnitProvider = { controller.state.windUnit },
+      onApplyMetar = { updated ->
+        controller.applyCustomMetar(updated, controller.state.weather.rawTaf)
+      },
+    )
     val topStack = JPanel().apply {
       layout = BoxLayout(this, BoxLayout.Y_AXIS)
       add(headerBar)
       add(favScroll)
+      add(Box.createVerticalStrut(4))
+      add(tableVoiceBar)
     }
 
     val windRosePanel = WindRoseDetailPanel(onToggleUnit = { controller.toggleWindUnit() })
@@ -1105,6 +1281,7 @@ object DesktopDialogs {
       rawArea.foreground = pal.textPrimary
       rawArea.text = "${st.weather.rawMetar}\n${st.weather.rawTaf}"
       DesktopThemeHelper.applyThemeTree(root, pal)
+      updateTableVoiceBar(pal, lang)
       table.repaint()
     }
 
@@ -3518,4 +3695,123 @@ object DesktopDialogs {
       )
     }
   }
+
+  fun showShiftLogbookDialog(
+    owner: Frame,
+    controller: DesktopController,
+  ) {
+    val st = controller.state
+    val pal = st.palette
+    val lang = st.appLanguage
+    val dialog = JDialog(owner, tr(lang, "Журнал смены (Shift Logbook)", "Shift Logbook · Weather & METAR Log", "Smena žurnaly"), true)
+    dialog.defaultCloseOperation = JDialog.DISPOSE_ON_CLOSE
+    fitDialogToScreen(dialog, owner, 780, 520)
+
+    val contentColumn = ScrollableCardColumn(unitIncrementPx = 28).apply {
+      border = BorderFactory.createEmptyBorder(8, 10, 10, 10)
+    }
+
+    fun reloadLogs() {
+      contentColumn.removeAll()
+      val logs = controller.state.shiftLogs
+      if (logs.isEmpty()) {
+        contentColumn.add(
+          createWrappedCardText(
+            text = tr(lang, "Журнал смены пуст.", "Shift logbook is empty.", "Smena žurnaly boş."),
+            fontSpec = Font("Segoe UI", Font.PLAIN, 12.5f.toInt()),
+            fg = pal.textSecondary,
+            themeRole = "secondary",
+          ).apply { alignmentX = Component.LEFT_ALIGNMENT },
+        )
+      } else {
+        logs.reversed().forEach { entry ->
+          val accent = when (entry.severity) {
+            com.example.model.WeatherAlertSeverity.CRITICAL -> pal.tailwindNegative
+            com.example.model.WeatherAlertSeverity.WARNING -> pal.metarAmber
+            com.example.model.WeatherAlertSeverity.INFO -> pal.metarAmber
+          }
+          val card = JPanel().apply {
+            layout = BoxLayout(this, BoxLayout.Y_AXIS)
+            putClientProperty("preserveBackground", true)
+            background = pal.secondaryFieldBackground
+            border = BorderFactory.createCompoundBorder(
+              BorderFactory.createCompoundBorder(
+                BorderFactory.createLineBorder(accent, 1),
+                BorderFactory.createMatteBorder(0, 4, 0, 0, accent),
+              ),
+              BorderFactory.createEmptyBorder(7, 10, 7, 10),
+            )
+            alignmentX = Component.LEFT_ALIGNMENT
+          }
+          card.add(
+            createWrappedCardText(
+              text = "[${entry.timestampLocal}] ${entry.icao} · ${entry.eventType}",
+              fontSpec = Font("Consolas", Font.BOLD, 12),
+              fg = accent,
+            ).apply { alignmentX = Component.LEFT_ALIGNMENT },
+          )
+          card.add(Box.createVerticalStrut(3))
+          card.add(
+            createWrappedCardText(
+              text = entry.summary,
+              fontSpec = Font("Segoe UI", Font.BOLD, 12.5f.toInt()),
+              fg = pal.textPrimary,
+            ).apply { alignmentX = Component.LEFT_ALIGNMENT },
+          )
+          if (entry.rawPayload.isNotBlank()) {
+            card.add(Box.createVerticalStrut(2))
+            card.add(
+              createWrappedCardText(
+                text = entry.rawPayload,
+                fontSpec = Font("Consolas", Font.PLAIN, 11.5f.toInt()),
+                fg = pal.textSecondary,
+                themeRole = "secondary",
+              ).apply { alignmentX = Component.LEFT_ALIGNMENT },
+            )
+          }
+          contentColumn.add(card)
+          contentColumn.add(Box.createVerticalStrut(6))
+        }
+      }
+      contentColumn.revalidate()
+      contentColumn.repaint()
+    }
+
+    reloadLogs()
+
+    val copyBtn = JButton(tr(lang, "Копировать", "Copy", "Göçür")).apply {
+      addActionListener {
+        val text = st.shiftLogs.joinToString("\n\n") { "[${it.timestampLocal}] [${it.icao}] ${it.eventType}: ${it.summary}\n${it.rawPayload}" }
+        java.awt.Toolkit.getDefaultToolkit().systemClipboard.setContents(java.awt.datatransfer.StringSelection(text), null)
+      }
+    }
+    val clearBtn = JButton(tr(lang, "Очистить", "Clear", "Arassala")).apply {
+      addActionListener {
+        controller.clearShiftLogs()
+        reloadLogs()
+      }
+    }
+    val closeBtn = JButton(tr(lang, "Закрыть", "Close", "Ýap")).apply {
+      addActionListener { dialog.dispose() }
+    }
+
+    dialog.contentPane.layout = BorderLayout(8, 8)
+    dialog.contentPane.add(
+      JScrollPane(contentColumn).apply {
+        horizontalScrollBarPolicy = JScrollPane.HORIZONTAL_SCROLLBAR_NEVER
+      },
+      BorderLayout.CENTER,
+    )
+    dialog.contentPane.add(
+      JPanel(WrapFlowLayout(FlowLayout.RIGHT, 8, 6)).apply {
+        add(copyBtn)
+        add(clearBtn)
+        add(closeBtn)
+      },
+      BorderLayout.SOUTH,
+    )
+    DesktopThemeHelper.applyThemeTree(dialog.contentPane, pal)
+    dialog.isVisible = true
+  }
 }
+

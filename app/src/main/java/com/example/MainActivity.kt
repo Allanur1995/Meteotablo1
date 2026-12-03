@@ -55,6 +55,7 @@ class MainActivity : ComponentActivity() {
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
+    configureAppCheck(this, intent)
     CrashReporter.initialize(applicationContext)
     CrashReporter.setLaunchStage("main_activity_on_create")
     runCatching { enableEdgeToEdge() }
@@ -145,6 +146,8 @@ class MainActivity : ComponentActivity() {
         isNightMode = uiState.isNightMode,
         themeMode = uiState.themeMode,
         appLanguage = uiState.appLanguage,
+        onToggleNight = meteotabloViewModel::toggleNightMode,
+        onSelectThemeMode = meteotabloViewModel::setThemeMode,
       ) {
         MeteotabloAppHost(
           viewModel = meteotabloViewModel,

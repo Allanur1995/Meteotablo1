@@ -892,5 +892,124 @@ class NewFeaturesTest {
       }
     }
   }
+
+  @Test
+  fun `main board separates lower cards into Flight Ops Hub with native compass ATIS route and braking`() {
+    val vm = MeteoViewModel(
+      unitPreferencesStorage = InMemoryUnitPreferencesStorage(),
+      autoFetch = false,
+    )
+    vm.selectStation("UTAM")
+    vm.applyCustomMetar(
+      rawMetar = "METAR UTAM 031000Z 30014G22KT 8000 -RA BKN020 18/11 Q1015 R35L/290538",
+      rawTaf = "TAF UTAM 030900Z 0312/0412 31012KT 9999 SCT030",
+    )
+
+    composeTestRule.setContent {
+      MeteoTabloTheme(isNightMode = false) {
+        MeteoTabloScreen(viewModel = vm, onFullscreenChanged = {})
+      }
+    }
+    composeTestRule.waitForIdle()
+
+    // Main board should display switcher + gateway banner, and keep Flight Ops cards separated
+    composeTestRule.onNodeWithTag("main_section_switcher").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("open_flight_ops_hub_card").performScrollTo().assertIsDisplayed()
+    assertEquals(0, composeTestRule.onAllNodesWithTag("audio_atis_card").fetchSemanticsNodes().size)
+
+    // Navigate into separate Flight Ops Hub screen
+    composeTestRule.onNodeWithTag("switch_to_flight_ops_button").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+
+    composeTestRule.onNodeWithTag("flight_ops_hub_screen").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("ai_briefing_card").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("generate_ai_briefing_button").performScrollTo().performClick()
+    composeTestRule.waitUntil(timeoutMillis = 8000L) {
+      vm.uiState.value.aiSummaryText != null
+    }
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("ai_briefing_text").performScrollTo().assertIsDisplayed()
+
+    composeTestRule.onNodeWithTag("audio_atis_card").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("audio_atis_transcript").performScrollTo().assertTextContains("UTAM", substring = true)
+
+    composeTestRule.onNodeWithTag("route_weather_card").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("runway_braking_card").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("rwycc_badge").performScrollTo().assertTextContains("RWYCC 4", substring = true)
+
+    composeTestRule.onNodeWithTag("d3_wind_compass_card").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("d3_wind_rose_canvas_fallback").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("crosswind_headwind_calculator_card").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("wind_component_analysis_graph_card").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("wind_component_chart_canvas").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("aerodrome_performance_card").performScrollTo().assertIsDisplayed()
+
+    // Navigate back to Main METAR/TAF Board
+    composeTestRule.onNodeWithTag("ops_hub_back_button").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("main_section_switcher").assertIsDisplayed()
+  }
+
+  @Test
+  fun `voice weather dictation bar in MetarTableScreen parses spoken update and refreshes table`() {
+    val vm = MeteoViewModel(
+      unitPreferencesStorage = InMemoryUnitPreferencesStorage(),
+      autoFetch = false,
+    )
+    vm.selectStation("UTAM")
+    vm.applyCustomMetar(
+      rawMetar = "METAR UTAM 031000Z 24008KT 9999 SCT030 20/10 Q1015 NOSIG",
+      rawTaf = "TAF UTAM 030900Z 0312/0412 24010KT 9999",
+    )
+
+    composeTestRule.setContent {
+      MeteoTabloTheme(isNightMode = false) {
+        val state = vm.uiState.value
+        com.example.ui.MetarTableScreen(
+          station = state.station,
+          weather = state.weather,
+          windUnit = state.windUnit,
+          pressureUnit = state.pressureUnit,
+          favoriteIcaos = state.favoriteIcaos,
+          isCurrentFavorite = state.isCurrentStationFavorite,
+          isFullscreen = false,
+          windTrend = state.windTrend,
+          activeRunway = state.primaryRunwayCalc,
+          reciprocalRunway = state.reciprocalRunwayCalc,
+          selectedRunwayPairIndex = state.selectedRunwayPairIndex,
+          alertConfig = state.alertConfig,
+          qnhTrend24h = state.qnhTrend24h,
+          weatherHistory24h = state.weatherHistory24h,
+          onBack = {},
+          onEditRawMetar = {},
+          onToggleWindUnit = vm::toggleWindUnit,
+          onTogglePressureUnit = vm::togglePressureUnit,
+          onToggleFavorite = {},
+          onSelectFavoriteStation = {},
+          onAddFavorite = {},
+          onRemoveFavorite = {},
+          onApplyCustomMetar = vm::applyCustomMetar,
+        )
+      }
+    }
+    composeTestRule.waitForIdle()
+
+    composeTestRule.onNodeWithTag("voice_weather_dictation_bar").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("voice_dictation_mic_button").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("voice_dictation_transcript_input")
+      .performTextReplacement("wind 350 18 gust 25 visibility 8000 QNH 1018")
+    composeTestRule.waitForIdle()
+
+    composeTestRule.onNodeWithTag("voice_dictation_preview_metar")
+      .performScrollTo()
+      .assertTextContains("35018G25KT", substring = true)
+    composeTestRule.onNodeWithTag("voice_dictation_apply_button").performClick()
+    composeTestRule.waitForIdle()
+
+    assertTrue(vm.uiState.value.weather.rawMetar.contains("35018G25KT"))
+    assertEquals(1018, vm.uiState.value.weather.qnhHpa)
+    composeTestRule.onNodeWithTag("wind_component_analysis_graph_card").performScrollTo().assertIsDisplayed()
+  }
 }
+
 

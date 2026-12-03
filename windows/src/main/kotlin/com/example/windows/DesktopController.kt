@@ -32,6 +32,7 @@ import com.example.data.WindHistoryStorage
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.TimeZone
+import com.example.domain.AviationBriefingSynthesizer
 import com.example.domain.AviationWeatherParser
 import com.example.domain.LocalizationManager
 import com.example.domain.UnitConverter
@@ -50,10 +51,12 @@ import com.example.model.QnhTrendSummary
 import com.example.model.RunwayCalculation
 import com.example.model.RunwayPair
 import com.example.model.SavedWeatherPreset
+import com.example.model.ShiftLogEntry
 import com.example.model.SigmetAlert
 import com.example.model.UnitSystem
 import com.example.model.VisibilityUnit
 import com.example.model.WeatherAlertConfig
+import com.example.model.WeatherAlertSeverity
 import com.example.model.WeatherChangeAlert
 import com.example.model.WeatherHistoryEntry
 import com.example.model.WindHistoryEntry
@@ -113,12 +116,16 @@ data class DesktopUiState(
   val isOfflineCachedWeather: Boolean = false,
   val metarFetchSeq: Long = 0L,
   val isRefreshingMap: Boolean = false,
+  val isRouteLoading: Boolean = false,
+  val aiSummaryText: String? = null,
+  val isAiSummaryLoading: Boolean = false,
   val loadingMapIcao: String? = null,
   val mapStations: List<AirportStation> = AirportCatalog.presets,
   val mapWeatherByIcao: Map<String, DecodedWeather> = emptyMap(),
   val statusBanner: String? = null,
   val liveLocalClock: String = "--:--Z",
   val logs: List<LogEntry> = emptyList(),
+  val shiftLogs: List<ShiftLogEntry> = emptyList(),
 ) {
   val activeRunwayPair: RunwayPair
     get() = station.runways.getOrElse(selectedRunwayPairIndex) { station.runways.first() }
@@ -862,6 +869,7 @@ class DesktopController(
         historyStatusMessage = null,
         mapStations = buildMapStationList(station, cur.favoriteIcaos),
         liveLocalClock = AviationWeatherParser.currentUtcTimeString(),
+        aiSummaryText = null,
         statusBanner = null,
         logs = appendLog(cur.logs, "INFO", "Выбран аэропорт ${station.icao} (${station.name})", station),
       )
@@ -2056,5 +2064,81 @@ class DesktopController(
   ): List<LogEntry> {
     val ts = AviationWeatherParser.currentUtcTimeString()
     return (listOf(LogEntry(ts, level, message)) + existing).take(60)
+  }
+
+  fun generateAiBriefing() {
+    updateState { cur ->
+      val text = AviationBriefingSynthesizer.buildPilotBriefing(
+        station = cur.station,
+        weather = cur.weather,
+        runwayCalc = cur.primaryRunwayCalc,
+        language = cur.appLanguage,
+        windUnit = cur.windUnit,
+      )
+      cur.copy(
+        aiSummaryText = text,
+        isAiSummaryLoading = false,
+        logs = appendLog(cur.logs, "AI", "Сводка пилота обновлена для ${cur.station.icao}", cur.station),
+      )
+    }
+  }
+
+  fun fetchRouteWeather(
+    depIcaoInput: String,
+    destIcaoInput: String,
+    altIcaoInput: String? = null,
+  ) {
+    val icaos = listOfNotNull(depIcaoInput, destIcaoInput, altIcaoInput)
+      .map { it.trim().uppercase() }
+      .filter { it.length == 4 && it.all(Char::isLetterOrDigit) }
+      .distinct()
+    if (icaos.isEmpty()) return
+
+    if (!autoFetch) {
+      updateState { cur ->
+        cur.copy(
+          isRouteLoading = false,
+          logs = appendLog(cur.logs, "ROUTE", "Маршрут ${icaos.joinToString("→")}: использованы локальные данные", cur.station),
+        )
+      }
+      return
+    }
+
+    scope.launch {
+      updateState { it.copy(isRouteLoading = true) }
+      val serverCfg = state.serverConfig
+      val lang = state.appLanguage
+      val fetchedPairs = coroutineScope {
+        icaos.map { code ->
+          async {
+            val st = withCustomRunways(resolvedStationsByIcao[code] ?: AirportCatalog.findOrDefault(code))
+            code to repository.fetchLiveWeather(st, serverCfg, lang)
+          }
+        }.awaitAll()
+      }
+      val updatedMap = state.mapWeatherByIcao.toMutableMap()
+      var okCount = 0
+      fetchedPairs.forEach { (code, result) ->
+        result.onSuccess { res ->
+          okCount++
+          resolvedStationsByIcao[code] = res.resolvedStation
+          updatedMap[code] = res.weather
+          runCatching { weatherCacheRepository.saveWeather(res.resolvedStation, res.weather) }
+          recordWindObservation(code, res.weather)
+          recordWeatherHistory(code, res.weather)
+        }
+      }
+      updateState { cur ->
+        cur.copy(
+          isRouteLoading = false,
+          mapWeatherByIcao = updatedMap.toMap(),
+          logs = appendLog(cur.logs, "ROUTE", "Маршрут ${icaos.joinToString("→")}: загружено $okCount/${icaos.size}", cur.station),
+        )
+      }
+    }
+  }
+
+  fun clearShiftLogs() {
+    updateState { it.copy(shiftLogs = emptyList()) }
   }
 }

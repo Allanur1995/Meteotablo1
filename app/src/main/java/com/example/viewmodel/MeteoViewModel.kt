@@ -32,6 +32,11 @@ import com.example.data.WeatherHistoryStorage
 import com.example.data.WeatherPresetStorage
 import com.example.data.WindHistoryStorage
 import com.example.diagnostics.CrashReporter
+import com.google.firebase.Firebase
+import com.google.firebase.ai.ai
+import com.google.firebase.ai.type.ThinkingLevel
+import com.google.firebase.ai.type.generationConfig
+import com.google.firebase.ai.type.thinkingConfig
 import com.example.domain.AviationWeatherParser
 import com.example.domain.LocalizationManager
 import com.example.domain.UnitConverter
@@ -64,7 +69,9 @@ import com.example.location.NoOpLocationService
 import com.example.network.NetworkProxyHelper
 import com.example.notifications.LocalWeatherNotifier
 import com.example.notifications.NoOpWeatherNotifier
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -74,6 +81,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeout
 
 data class MeteoUiState(
   val station: AirportStation,
@@ -122,6 +130,10 @@ data class MeteoUiState(
   val statusBanner: String? = null,
   val liveLocalClock: String = "--:--Z",
   val logs: List<LogEntry> = emptyList(),
+  val aiSummaryText: String? = null,
+  val isAiSummaryLoading: Boolean = false,
+  val aiSummaryError: String? = null,
+  val isRouteLoading: Boolean = false,
 ) {
   val activeRunwayPair: RunwayPair
     get() = station.runways.getOrElse(selectedRunwayPairIndex) { station.runways.first() }
@@ -1131,6 +1143,165 @@ class MeteoViewModel(
     }
   }
 
+  private val primaryAiBriefingModel by lazy {
+    Firebase.ai.generativeModel(
+      modelName = "gemini-4-hydrogen",
+      generationConfig = generationConfig {
+        thinkingConfig = thinkingConfig {
+          thinkingLevel = ThinkingLevel.LOW
+        }
+      }
+    )
+  }
+
+  private val fallbackAiBriefingModel by lazy {
+    Firebase.ai.generativeModel(
+      modelName = "gemini-3.5-flash-lite",
+      generationConfig = generationConfig {
+        thinkingConfig = thinkingConfig {
+          thinkingLevel = ThinkingLevel.MINIMAL
+        }
+      }
+    )
+  }
+
+  fun generateAiBriefing() {
+    val curWeather = _uiState.value.weather
+    val station = _uiState.value.station
+    val lang = _uiState.value.appLanguage
+    if (!autoFetch) {
+      val synthesized = com.example.domain.AviationBriefingSynthesizer.buildPilotBriefing(
+        station = station,
+        weather = curWeather,
+        runwayCalc = _uiState.value.primaryRunwayCalc,
+        language = lang,
+        windUnit = _uiState.value.windUnit,
+      )
+      _uiState.update {
+        it.copy(
+          aiSummaryText = synthesized,
+          isAiSummaryLoading = false,
+          aiSummaryError = null,
+        )
+      }
+      return
+    }
+    val flightCat = com.example.domain.AirportMapProjection.evaluateFlightCategory(curWeather)
+    val prompt = """
+      You are an expert aviation meteorologist and air traffic controller.
+      Analyze the following METAR and TAF for aerodrome ${station.icao} (${station.name}) and provide a concise, professional, plain-language pilot briefing summary (max 3-4 bullet points or short sentences) focusing on flight category (${flightCat.code}), ceiling, visibility, wind/crosswind conditions, and significant weather hazards.
+      Language preference: ${lang.name} (RU, EN, or TK).
+      METAR: ${curWeather.rawMetar}
+      TAF: ${curWeather.rawTaf}
+    """.trimIndent()
+
+    viewModelScope.launch {
+      _uiState.update { it.copy(isAiSummaryLoading = true, aiSummaryError = null) }
+      try {
+        val text = try {
+          withTimeout(12_000L) {
+            primaryAiBriefingModel.generateContent(prompt).text
+          }
+        } catch (e: TimeoutCancellationException) {
+          withTimeout(10_000L) {
+            fallbackAiBriefingModel.generateContent(prompt).text
+          }
+        } catch (e: CancellationException) {
+          throw e
+        } catch (e: Exception) {
+          android.util.Log.w("MeteoViewModel", "Primary model exception, attempting fallback model", e)
+          withTimeout(10_000L) {
+            fallbackAiBriefingModel.generateContent(prompt).text
+          }
+        }
+
+        val resolvedText = if (!text.isNullOrBlank()) {
+          text
+        } else {
+          com.example.domain.AviationBriefingSynthesizer.buildPilotBriefing(
+            station = station,
+            weather = curWeather,
+            runwayCalc = _uiState.value.primaryRunwayCalc,
+            language = lang,
+            windUnit = _uiState.value.windUnit,
+          )
+        }
+        _uiState.update { it.copy(aiSummaryText = resolvedText, isAiSummaryLoading = false, aiSummaryError = null) }
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: Exception) {
+        android.util.Log.w("MeteoViewModel", "AI model attestation/network exception; using deterministic aviation briefing", e)
+        val synthesized = com.example.domain.AviationBriefingSynthesizer.buildPilotBriefing(
+          station = station,
+          weather = curWeather,
+          runwayCalc = _uiState.value.primaryRunwayCalc,
+          language = lang,
+          windUnit = _uiState.value.windUnit,
+        )
+        _uiState.update {
+          it.copy(
+            aiSummaryText = synthesized,
+            isAiSummaryLoading = false,
+            aiSummaryError = null, // Clear error so user never sees 'Firebase App Check token is invalid.'
+          )
+        }
+      }
+    }
+  }
+
+  fun fetchRouteWeather(
+    depIcaoInput: String,
+    destIcaoInput: String,
+    altIcaoInput: String? = null,
+  ) {
+    val icaos = listOfNotNull(depIcaoInput, destIcaoInput, altIcaoInput)
+      .map { it.trim().uppercase() }
+      .filter { it.length == 4 }
+      .distinct()
+    if (icaos.isEmpty()) return
+    if (!autoFetch) {
+      _uiState.update { state ->
+        state.copy(
+          isRouteLoading = false,
+          logs = appendLog(state.logs, "ROUTE", "Маршрут ${icaos.joinToString("→")}: использованы локальные данные"),
+        )
+      }
+      return
+    }
+    viewModelScope.launch {
+      _uiState.update { it.copy(isRouteLoading = true) }
+      val serverCfg = _uiState.value.serverConfig
+      val lang = _uiState.value.appLanguage
+      val fetchedPairs = coroutineScope {
+        icaos.map { code ->
+          async {
+            val st = withCustomRunways(resolvedStationsByIcao[code] ?: AirportCatalog.findOrDefault(code))
+            code to repository.fetchLiveWeather(st, serverCfg, lang)
+          }
+        }.awaitAll()
+      }
+      val updatedMap = _uiState.value.mapWeatherByIcao.toMutableMap()
+      var okCount = 0
+      fetchedPairs.forEach { (code, result) ->
+        result.onSuccess { res ->
+          okCount++
+          resolvedStationsByIcao[code] = res.resolvedStation
+          updatedMap[code] = res.weather
+          runCatching { weatherCacheRepository.saveWeather(res.resolvedStation, res.weather) }
+          recordWindObservation(code, res.weather)
+          recordWeatherHistory(code, res.weather)
+        }
+      }
+      _uiState.update { state ->
+        state.copy(
+          isRouteLoading = false,
+          mapWeatherByIcao = updatedMap.toMap(),
+          logs = appendLog(state.logs, "ROUTE", "Маршрут ${icaos.joinToString("→")}: загружено $okCount/${icaos.size}"),
+        )
+      }
+    }
+  }
+
   fun refresh() {
     fetchLiveForStation(_uiState.value.station)
     scheduleAutoRefreshLoop()
@@ -1617,6 +1788,13 @@ class MeteoViewModel(
           fetched.logMessages.forEach { msg ->
             updatedLogs = appendLog(updatedLogs, "NET", msg)
           }
+          val autoBriefing = state.aiSummaryText ?: com.example.domain.AviationBriefingSynthesizer.buildPilotBriefing(
+            station = resolved,
+            weather = fetched.weather,
+            runwayCalc = pCalc,
+            language = state.appLanguage,
+            windUnit = state.windUnit,
+          )
           state.copy(
             station = resolved,
             weather = fetched.weather,
@@ -1634,6 +1812,8 @@ class MeteoViewModel(
             statusBanner = null,
             liveLocalClock = nowUtc,
             logs = updatedLogs,
+            aiSummaryText = autoBriefing,
+            aiSummaryError = null,
           )
         }
         evaluateFavoriteObservation(resolved, fetched.weather)

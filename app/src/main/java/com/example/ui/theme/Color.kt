@@ -26,6 +26,7 @@ data class MeteoPalette(
   val runwayStroke: Color,
   val compassStroke: Color,
   val statusBarBg: Color,
+  val accentCyan: Color = Color(0xFF0284C7),
 )
 
 val DayMeteoPalette =
@@ -50,6 +51,7 @@ val DayMeteoPalette =
     runwayStroke = Color(0xFF1E293B),
     compassStroke = Color(0xFF1E293B),
     statusBarBg = Color(0xFFE8ECF1),
+    accentCyan = Color(0xFF0284C7),
   )
 
 val NightMeteoPalette =
@@ -74,6 +76,7 @@ val NightMeteoPalette =
     runwayStroke = Color(0xFFD67878),
     compassStroke = Color(0xFF8E4148),
     statusBarBg = Color(0xFF0B0405),
+    accentCyan = Color(0xFFFF7A59),
   )
 
 val DarkBlueNightMeteoPalette =
@@ -98,6 +101,7 @@ val DarkBlueNightMeteoPalette =
     runwayStroke = Color(0xFF94A3B8),
     compassStroke = Color(0xFF64748B),
     statusBarBg = Color(0xFF0C131E),
+    accentCyan = Color(0xFF38BDF8),
   )
 
 val LocalMeteoPalette = staticCompositionLocalOf { DayMeteoPalette }

@@ -70,6 +70,7 @@ enum class DesktopCenterView {
   RADAR,
   TRENDS,
   MY_AIRPORTS,
+  FLIGHT_OPS,
 }
 
 class MeteoDesktopFrame(
@@ -79,17 +80,11 @@ class MeteoDesktopFrame(
   private var suppressingEvents = false
   private var currentCenterView = DesktopCenterView.BOARD
   private var lastSourceComboLang: AppLanguage? = null
-  private var lastConverterSyncedIcao: String? = null
-  private var lastConverterSyncedQnh: Int? = null
-  private var converterAutoSync: Boolean = true
-  private var converterFromQnhToQfe: Boolean = true
-  private var converterUnit: PressureUnit = PressureUnit.HPA
-  private var converterElevFeetMode: Boolean = false
 
   // Toolbar controls
   private val rootPanel = JPanel(BorderLayout(8, 8))
   private val toolbarPanel = JPanel(BorderLayout(8, 6))
-  private val toolsStripPanel = JPanel(FlowLayout(FlowLayout.LEFT, 5, 2))
+  private val toolsStripPanel = JPanel(WrapFlowLayout(FlowLayout.LEFT, 5, 2))
   private val titleButton = JButton(AuthorBrand.APP_TITLE)
   private val stationCombo = JComboBox<String>()
   private val favoriteButton = JButton("☆")
@@ -110,6 +105,7 @@ class MeteoDesktopFrame(
   private val mapButton = JButton("Карта")
   private val radarButton = JButton("Радар")
   private val trendsButton = JButton("Графики 24ч")
+  private val flightOpsButton = JButton("Инструменты и AI")
   private val runwaysButton = JButton("ВПП")
   private val dualRoseButton = JButton("ВПП Роза")
   private val crosswindButton = JButton("Бок. ветер")
@@ -181,25 +177,12 @@ class MeteoDesktopFrame(
   private val briefingTextLabel = JLabel("--")
   private val briefingRunwaysBtn = JButton("ВПП")
   private val briefingSigmetBtn = JButton("SIGMET")
+  private val briefingOpsBtn = JButton("AI / Маршрут / АТИС →")
   private val boardPanel = JPanel(GridBagLayout())
-  private val lowerParityPanel = JPanel(GridBagLayout())
-  private val inlineConverterCard = JPanel(BorderLayout(6, 6))
-  private val convTitleLabel = JLabel("Конвертер QNH ↔ QFE")
-  private val convDirectionBtn = JButton("QNH → QFE")
-  private val convUnitBtn = JButton("гПа")
-  private val convElevUnitBtn = JButton("м")
-  private val convSyncBtn = JButton("METAR")
-  private val convStdBtn = JButton("STD 1013.25")
-  private val convFullBtn = JButton("⊞")
-  private val convElevLabel = JLabel("Превыш.:")
-  private val convPressLabel = JLabel("Давление:")
-  private val convElevField = JTextField("222", 6)
-  private val convPressField = JTextField("1013", 7)
-  private val convQnhResultLabel = JLabel("QNH: --")
-  private val convQfeResultLabel = JLabel("QFE: --")
-  private val convPaResultLabel = JLabel("PA: --")
-  private val convOffsetResultLabel = JLabel("Δ: --")
-  private val windVectorCompassPanel = WindVectorCompassPanel { controller.toggleWindUnit() }
+  private val flightOpsGatewayCard = JPanel(BorderLayout(10, 4))
+  private val flightOpsGatewayTitle = JLabel("Авиационные инструменты, Маршрут, АТИС и AI")
+  private val flightOpsGatewaySub = JLabel("AI-сводка · Голосовой АТИС · Коридор маршрута · Сцепление ВПП · Боковой ветер · QNH↔QFE")
+  private val flightOpsGatewayBtn = JButton("Открыть раздел →")
   private var boardScrollPane: JScrollPane? = null
   private val mapPanel = AirportMapDesktopPanel(
     onBackToBoard = { setCenterView(DesktopCenterView.BOARD) },
@@ -224,6 +207,18 @@ class MeteoDesktopFrame(
     onRefreshHistory = { icao -> controller.load24hHistoryForIcao(icao, force = true) },
     onSelectUnitSystem = { sys -> controller.applyUnitSystem(sys) },
     onOpenExport = { DesktopDialogs.showExportDialog(this, controller) },
+  )
+  private val flightOpsPanel = FlightOpsDesktopPanel(
+    onBackToBoard = { setCenterView(DesktopCenterView.BOARD) },
+    onOpenRunways = { DesktopDialogs.showRunwaysDialog(this, controller) },
+    onOpenSigmets = {
+      controller.refreshSigmets(targetStation = controller.state.station, force = true)
+      DesktopDialogs.showSigmetsAndBriefingDialog(this, controller)
+    },
+    onOpenFullPressure = { DesktopDialogs.showPressureConverterDialog(this, controller) },
+    onGenerateAiBriefing = { controller.generateAiBriefing() },
+    onFetchRouteWeather = { dep, dest, alt -> controller.fetchRouteWeather(dep, dest, alt) },
+    onToggleWindUnit = { controller.toggleWindUnit() },
   )
   private val leftRunwayHeader = JLabel("", SwingConstants.CENTER)
   private val leftRunwayCombo = JComboBox<String>()
@@ -296,6 +291,7 @@ class MeteoDesktopFrame(
 
     addWindowListener(object : WindowAdapter() {
       override fun windowClosing(e: WindowEvent?) {
+        flightOpsPanel.dispose()
         controller.shutdown()
       }
     })
@@ -350,6 +346,7 @@ class MeteoDesktopFrame(
     toolsStripPanel.add(mapButton)
     toolsStripPanel.add(radarButton)
     toolsStripPanel.add(trendsButton)
+    toolsStripPanel.add(flightOpsButton)
     toolsStripPanel.add(runwaysButton)
     toolsStripPanel.add(dualRoseButton)
     toolsStripPanel.add(crosswindButton)
@@ -584,74 +581,29 @@ class MeteoDesktopFrame(
       isOpaque = false
       add(briefingRunwaysBtn)
       add(briefingSigmetBtn)
+      add(briefingOpsBtn)
     }
     dispatcherBriefingPanel.border = BorderFactory.createEmptyBorder(5, 10, 5, 10)
     dispatcherBriefingPanel.add(briefLeft, BorderLayout.CENTER)
     dispatcherBriefingPanel.add(briefRight, BorderLayout.EAST)
 
-    // Inline QNH <-> QFE Altimeter Converter Card
-    convTitleLabel.font = Font("Segoe UI", Font.BOLD, 13)
-    convElevField.font = Font("Consolas", Font.BOLD, 13)
-    convPressField.font = Font("Consolas", Font.BOLD, 13)
-    listOf(convQnhResultLabel, convQfeResultLabel, convPaResultLabel, convOffsetResultLabel).forEach {
-      it.font = Font("Consolas", Font.BOLD, 12)
-    }
-    val convHeaderLeft = JPanel(FlowLayout(FlowLayout.LEFT, 6, 0)).apply {
+    // Compact Gateway Banner to dedicated Flight Ops & AI Hub (off the Main Board)
+    flightOpsGatewayTitle.font = Font("Segoe UI", Font.BOLD, 13)
+    flightOpsGatewaySub.font = Font("Segoe UI", Font.PLAIN, 11)
+    flightOpsGatewaySub.putClientProperty("themeRole", "secondary")
+    val gatewayTextCol = JPanel(GridLayout(2, 1, 0, 2)).apply {
       isOpaque = false
-      add(convTitleLabel)
+      add(flightOpsGatewayTitle)
+      add(flightOpsGatewaySub)
     }
-    val convHeaderRight = JPanel(FlowLayout(FlowLayout.RIGHT, 4, 0)).apply {
-      isOpaque = false
-      add(convDirectionBtn)
-      add(convUnitBtn)
-      add(convElevUnitBtn)
-      add(convSyncBtn)
-      add(convStdBtn)
-      add(convFullBtn)
-    }
-    val convHeader = JPanel(BorderLayout(6, 2)).apply {
-      isOpaque = false
-      add(convHeaderLeft, BorderLayout.WEST)
-      add(convHeaderRight, BorderLayout.EAST)
-    }
-    val convInputRow = JPanel(FlowLayout(FlowLayout.LEFT, 8, 4)).apply {
-      isOpaque = false
-      convElevLabel.putClientProperty("themeRole", "secondary")
-      convPressLabel.putClientProperty("themeRole", "secondary")
-      add(convElevLabel)
-      add(convElevField)
-      add(convPressLabel)
-      add(convPressField)
-    }
-    val convResultsGrid = JPanel(GridLayout(2, 2, 8, 6)).apply {
-      isOpaque = false
-      border = BorderFactory.createEmptyBorder(4, 4, 4, 4)
-      add(convQnhResultLabel)
-      add(convQfeResultLabel)
-      add(convPaResultLabel)
-      add(convOffsetResultLabel)
-    }
-    inlineConverterCard.border = BorderFactory.createEmptyBorder(8, 10, 8, 10)
-    inlineConverterCard.add(convHeader, BorderLayout.NORTH)
-    inlineConverterCard.add(convInputRow, BorderLayout.CENTER)
-    inlineConverterCard.add(convResultsGrid, BorderLayout.SOUTH)
-
-    // Lower Parity Strip (Inline QNH/QFE Converter + D3 Wind Vector Compass Rose)
-    val lowGbc = GridBagConstraints().apply {
-      fill = GridBagConstraints.BOTH
-      weighty = 1.0
-      insets = Insets(4, 4, 4, 4)
-    }
-    lowerParityPanel.isOpaque = false
-    lowGbc.gridx = 0; lowGbc.weightx = 0.56
-    lowerParityPanel.add(inlineConverterCard, lowGbc)
-    lowGbc.gridx = 1; lowGbc.weightx = 0.44
-    lowerParityPanel.add(windVectorCompassPanel, lowGbc)
+    flightOpsGatewayCard.border = BorderFactory.createEmptyBorder(8, 12, 8, 12)
+    flightOpsGatewayCard.add(gatewayTextCol, BorderLayout.CENTER)
+    flightOpsGatewayCard.add(flightOpsGatewayBtn, BorderLayout.EAST)
 
     boardRootContainer.isOpaque = false
     boardRootContainer.add(dispatcherBriefingPanel, BorderLayout.NORTH)
     boardRootContainer.add(boardPanel, BorderLayout.CENTER)
-    boardRootContainer.add(lowerParityPanel, BorderLayout.SOUTH)
+    boardRootContainer.add(flightOpsGatewayCard, BorderLayout.SOUTH)
 
     val scroll = JScrollPane(
       boardRootContainer,
@@ -669,6 +621,7 @@ class MeteoDesktopFrame(
     centerDeckPanel.add(radarPanel, DesktopCenterView.RADAR.name)
     centerDeckPanel.add(trendsPanel, DesktopCenterView.TRENDS.name)
     centerDeckPanel.add(myAirportsViewPanel, DesktopCenterView.MY_AIRPORTS.name)
+    centerDeckPanel.add(flightOpsPanel, DesktopCenterView.FLIGHT_OPS.name)
     centerCardLayout.show(centerDeckPanel, DesktopCenterView.BOARD.name)
     rootPanel.add(centerDeckPanel, BorderLayout.CENTER)
 
@@ -845,6 +798,14 @@ class MeteoDesktopFrame(
         controller.load24hHistoryForIcao(trendIcao, force = false)
       }
     }
+    flightOpsButton.addActionListener {
+      setCenterView(
+        if (currentCenterView == DesktopCenterView.FLIGHT_OPS) DesktopCenterView.BOARD
+        else DesktopCenterView.FLIGHT_OPS,
+      )
+    }
+    briefingOpsBtn.addActionListener { setCenterView(DesktopCenterView.FLIGHT_OPS) }
+    flightOpsGatewayBtn.addActionListener { setCenterView(DesktopCenterView.FLIGHT_OPS) }
     runwaysButton.addActionListener { DesktopDialogs.showRunwaysDialog(this, controller) }
     dualRoseButton.addActionListener { DesktopDialogs.showDualWindRoseDialog(this, controller) }
     crosswindButton.addActionListener { DesktopDialogs.showCrosswindCalculatorDialog(this, controller) }
@@ -893,49 +854,6 @@ class MeteoDesktopFrame(
       controller.refreshSigmets(targetStation = controller.state.station, force = true)
       DesktopDialogs.showSigmetsAndBriefingDialog(this, controller)
     }
-
-    convDirectionBtn.addActionListener {
-      converterFromQnhToQfe = !converterFromQnhToQfe
-      syncInlineConverterFromState(controller.state, force = true)
-      recalculateInlineConverter(controller.state)
-    }
-    convUnitBtn.addActionListener {
-      converterUnit = UnitConverter.cyclePressureUnit(converterUnit)
-      syncInlineConverterFromState(controller.state, force = true)
-      recalculateInlineConverter(controller.state)
-    }
-    convElevUnitBtn.addActionListener {
-      val currentElevM = parseElevMeters() ?: controller.state.station.elevationMeters
-      converterElevFeetMode = !converterElevFeetMode
-      suppressingEvents = true
-      convElevField.text = if (converterElevFeetMode) {
-        UnitConverter.metersToFeet(currentElevM).toString()
-      } else {
-        currentElevM.toString()
-      }
-      suppressingEvents = false
-      recalculateInlineConverter(controller.state)
-    }
-    convSyncBtn.addActionListener {
-      converterAutoSync = true
-      syncInlineConverterFromState(controller.state, force = true)
-      recalculateInlineConverter(controller.state)
-    }
-    convStdBtn.addActionListener {
-      converterAutoSync = false
-      suppressingEvents = true
-      convPressField.text = if (converterUnit == PressureUnit.HPA) "1013.25" else "29.92"
-      suppressingEvents = false
-      recalculateInlineConverter(controller.state)
-    }
-    convFullBtn.addActionListener { DesktopDialogs.showPressureConverterDialog(this, controller) }
-    val convDocListener = object : DocumentListener {
-      override fun insertUpdate(e: DocumentEvent?) = onInlineConverterTyped()
-      override fun removeUpdate(e: DocumentEvent?) = onInlineConverterTyped()
-      override fun changedUpdate(e: DocumentEvent?) = onInlineConverterTyped()
-    }
-    convElevField.document.addDocumentListener(convDocListener)
-    convPressField.document.addDocumentListener(convDocListener)
 
     coordToggleBtn.addActionListener {
       coordEntryPanel.isVisible = !coordEntryPanel.isVisible
@@ -1027,6 +945,7 @@ class MeteoDesktopFrame(
       DesktopCenterView.RADAR -> radarPanel.onShown(controller.state)
       DesktopCenterView.TRENDS -> trendsPanel.applyState(controller.state)
       DesktopCenterView.MY_AIRPORTS -> rebuildMyAirportsBar(controller.state)
+      DesktopCenterView.FLIGHT_OPS -> flightOpsPanel.applyState(controller.state)
     }
   }
 
@@ -1253,7 +1172,7 @@ class MeteoDesktopFrame(
         BorderFactory.createLineBorder(pal.border, 1),
         BorderFactory.createEmptyBorder(5, 10, 5, 10),
       )
-      listOf(searchField, latField, lonField, convElevField, convPressField).forEach { tf ->
+      listOf(searchField, latField, lonField).forEach { tf ->
         tf.background = pal.fieldBackground
         tf.foreground = pal.textPrimary
         tf.caretColor = pal.textPrimary
@@ -1289,10 +1208,10 @@ class MeteoDesktopFrame(
         padding = Insets(5, 10, 5, 10),
       )
       DesktopThemeHelper.styleCard(
-        panel = inlineConverterCard,
+        panel = flightOpsGatewayCard,
         pal = pal,
-        topAccent = pal.metarAmber,
-        padding = Insets(8, 10, 8, 10),
+        topAccent = pal.accentCyan,
+        padding = Insets(8, 12, 8, 12),
       )
       footerPanel.background = pal.panelSurface
       footerPanel.border = BorderFactory.createCompoundBorder(
@@ -1493,6 +1412,7 @@ class MeteoDesktopFrame(
       mapButton.text = LocalizationManager.pick(lang, "Карта", "Map", "Karta")
       radarButton.text = LocalizationManager.pick(lang, "Радар", "Radar", "Radar")
       trendsButton.text = LocalizationManager.pick(lang, "Графики 24ч", "24h Charts", "24 sag grafik")
+      flightOpsButton.text = LocalizationManager.pick(lang, "Инструменты и AI", "Ops & AI", "Uçuş we AI")
       runwaysButton.text = LocalizationManager.pick(lang, "ВПП", "Runways", "Zolaklar")
       dualRoseButton.text = LocalizationManager.pick(lang, "ВПП Роза", "Dual Rose", "Zolak güli")
       crosswindButton.text = LocalizationManager.pick(lang, "Бок. ветер", "Crosswind", "Gapdal şemal")
@@ -1684,24 +1604,28 @@ class MeteoDesktopFrame(
       briefingTextLabel.foreground = if (briefing.hazards.isEmpty()) pal.textPrimary else pal.metarAmber
       briefingRunwaysBtn.text = LocalizationManager.pick(lang, "ВПП (${state.station.runways.size})", "Runways (${state.station.runways.size})", "Zolaklar (${state.station.runways.size})")
       briefingSigmetBtn.text = if (state.activeSigmets.isNotEmpty()) "SIGMET (${state.activeSigmets.size})" else "SIGMET"
-
-      // Lower Parity Strip: Inline QNH<->QFE Converter + D3 Wind Vector Compass Rose
-      syncInlineConverterFromState(state, force = false)
-      recalculateInlineConverter(state)
-      windVectorCompassPanel.updateData(
-        calculation = state.primaryRunwayCalc,
-        wind = w.wind,
-        windUnit = state.windUnit,
-        palette = pal,
-        maxCrosswindKt = state.alertConfig.maxCrosswindKt,
-        language = lang,
+      briefingOpsBtn.text = LocalizationManager.pick(lang, "AI / Маршрут / АТИС →", "AI / Route / ATIS →", "AI / Ugur / ATIS →")
+      flightOpsGatewayTitle.text = LocalizationManager.pick(
+        lang,
+        "Авиационные инструменты, Маршрут, АТИС и AI",
+        "Flight Ops, Route Weather, Audio ATIS & AI Hub",
+        "Uçuş gurallary, Ugur, Sesli ATIS we AI bölümi",
       )
+      flightOpsGatewayTitle.putClientProperty("preserveForeground", true)
+      flightOpsGatewayTitle.foreground = pal.textPrimary
+      flightOpsGatewaySub.text = LocalizationManager.pick(
+        lang,
+        "AI-сводка · Голосовой АТИС · Коридор маршрута · Сцепление ВПП · Боковой ветер · Конвертер QNH↔QFE",
+        "AI Pilot Briefing · Audio ATIS · Enroute Corridor · Runway Braking · Crosswind Rose · QNH↔QFE",
+        "AI Beýan · Sesli ATIS · Ugur geçelgesi · UGZ tormozlanma · Gapdal şemal · QNH↔QFE",
+      )
+      flightOpsGatewayBtn.text = LocalizationManager.pick(lang, "Открыть раздел →", "Open Hub →", "Bölümi aç →")
 
       // Full recursive contrast sync before re-applying button & field overrides
       DesktopThemeHelper.applyThemeTree(
         rootPanel,
         pal,
-        skipComponents = setOf(leftWindRose, rightWindRose, windTrendPanel, windVectorCompassPanel, mapPanel, radarPanel, trendsPanel),
+        skipComponents = setOf(leftWindRose, rightWindRose, windTrendPanel, mapPanel, radarPanel, trendsPanel, flightOpsPanel),
       )
       rootPanel.background = pal.bezelSurface
       boardPanel.background = pal.bezelSurface
@@ -1738,6 +1662,7 @@ class MeteoDesktopFrame(
       mapPanel.applyState(state)
       radarPanel.applyState(state)
       trendsPanel.applyState(state)
+      flightOpsPanel.applyState(state)
     } finally {
       suppressingEvents = false
     }
@@ -1748,11 +1673,11 @@ class MeteoDesktopFrame(
     val standardButtons = listOf(
       titleButton, favoriteButton, autoRefreshBadgeButton, refreshButton, nightButton, langButton,
       unitSystemButton, windUnitButton, pressureUnitButton, cloudUnitButton, visUnitButton,
-      myAirportsButton, mapButton, radarButton, trendsButton,
+      myAirportsButton, mapButton, radarButton, trendsButton, flightOpsButton,
       runwaysButton, dualRoseButton, crosswindButton, sigmetButton, decoderButton, abbreviationsButton, pressureConvButton,
       tableButton, shareButton, exportButton, alertsButton, logButton, presetsButton, serverButton,
-      coordToggleBtn, coordFetchBtn, crosswindBannerCalcBtn, briefingRunwaysBtn, briefingSigmetBtn,
-      convDirectionBtn, convUnitBtn, convElevUnitBtn, convSyncBtn, convStdBtn, convFullBtn,
+      coordToggleBtn, coordFetchBtn, crosswindBannerCalcBtn, briefingRunwaysBtn, briefingSigmetBtn, briefingOpsBtn,
+      flightOpsGatewayBtn,
       searchClearBtn, recentSearchesClearBtn, alertBannerOpenBtn, alertBannerOkBtn, bannerOkBtn,
       myAirportsBackBtn, myAirportsOpenMapBtn, myAirportsToggleCurrentBtn, myAirportsAddFavBtn,
     )
@@ -1791,6 +1716,16 @@ class MeteoDesktopFrame(
     if (currentCenterView == DesktopCenterView.MY_AIRPORTS) {
       DesktopThemeHelper.styleButton(myAirportsButton, pal, isActive = true, accentBorder = pal.accentCyan, padding = Insets(4, 8, 4, 8))
     }
+    if (currentCenterView == DesktopCenterView.FLIGHT_OPS) {
+      DesktopThemeHelper.styleButton(flightOpsButton, pal, isActive = true, accentBorder = pal.accentCyan, padding = Insets(4, 8, 4, 8))
+    }
+    DesktopThemeHelper.styleAccentButton(
+      btn = flightOpsGatewayBtn,
+      bg = pal.accentCyan,
+      fg = Color.WHITE,
+      padding = Insets(6, 14, 6, 14),
+    )
+    DesktopThemeHelper.styleButton(briefingOpsBtn, pal, isActive = true, accentBorder = pal.accentCyan, padding = Insets(4, 8, 4, 8))
     if (coordEntryPanel.isVisible) {
       coordToggleBtn.putClientProperty("preserveForeground", true)
       coordToggleBtn.foreground = pal.accentCyan
@@ -1802,109 +1737,6 @@ class MeteoDesktopFrame(
       fg = Color.WHITE,
       padding = Insets(5, 12, 5, 12),
     )
-  }
-
-  private fun parseElevMeters(): Int? {
-    val rawVal = convElevField.text.trim().replace(',', '.').toDoubleOrNull() ?: return null
-    return if (converterElevFeetMode) UnitConverter.feetToMeters(rawVal.toInt()) else rawVal.toInt()
-  }
-
-  private fun onInlineConverterTyped() {
-    if (suppressingEvents) return
-    converterAutoSync = false
-    recalculateInlineConverter(controller.state)
-  }
-
-  private fun syncInlineConverterFromState(state: DesktopUiState, force: Boolean) {
-    val qnhVal = state.weather.qnhHpa
-    val stationChanged = lastConverterSyncedIcao != state.station.icao
-    val qnhChanged = lastConverterSyncedQnh != qnhVal
-    if (!force && !converterAutoSync && !stationChanged) return
-    if (!force && !stationChanged && !qnhChanged) return
-
-    lastConverterSyncedIcao = state.station.icao
-    lastConverterSyncedQnh = qnhVal
-    if (stationChanged) {
-      converterAutoSync = true
-    }
-
-    val wasSuppressing = suppressingEvents
-    suppressingEvents = true
-    try {
-      convElevField.text = if (converterElevFeetMode) {
-        UnitConverter.metersToFeet(state.station.elevationMeters).toString()
-      } else {
-        state.station.elevationMeters.toString()
-      }
-      val targetHpa = if (converterFromQnhToQfe) {
-        (qnhVal?.toDouble() ?: 1013.25)
-      } else {
-        (state.weather.qfeHpa?.toDouble() ?: UnitConverter.computeQfeFromQnhHpa(qnhVal?.toDouble() ?: 1013.25, state.station.elevationMeters))
-      }
-      convPressField.text = if (converterUnit == PressureUnit.HPA) {
-        String.format(Locale.US, "%.1f", targetHpa)
-      } else {
-        String.format(Locale.US, "%.2f", UnitConverter.convertHpaToInHg(targetHpa))
-      }
-    } finally {
-      suppressingEvents = wasSuppressing
-    }
-  }
-
-  private fun recalculateInlineConverter(state: DesktopUiState) {
-    val lang = state.appLanguage
-    val pal = state.palette
-    convTitleLabel.text = LocalizationManager.pick(lang, "Конвертер QNH ↔ QFE", "QNH ↔ QFE Converter", "QNH ↔ QFE Öwüriji")
-    convTitleLabel.putClientProperty("preserveForeground", true)
-    convTitleLabel.foreground = pal.textPrimary
-    convDirectionBtn.text = if (converterFromQnhToQfe) "QNH → QFE" else "QFE → QNH"
-    convUnitBtn.text = converterUnit.localizedLabel(lang)
-    convElevUnitBtn.text = if (converterElevFeetMode) "ft" else (if (lang == AppLanguage.RU) "м" else "m")
-    convSyncBtn.text = "METAR"
-    convStdBtn.text = "STD 1013.25"
-    convElevLabel.text = "${LocalizationManager.pick(lang, "Превыш.", "Elev.", "Beýik.")} (${if (converterElevFeetMode) "ft" else if (lang == AppLanguage.RU) "м" else "m"}):"
-    convPressLabel.text = "${LocalizationManager.pick(lang, if (converterFromQnhToQfe) "QNH" else "QFE", if (converterFromQnhToQfe) "QNH" else "QFE", if (converterFromQnhToQfe) "QNH" else "QFE")} (${converterUnit.localizedLabel(lang)}):"
-
-    val elevM = parseElevMeters()
-    val pressVal = convPressField.text.trim().replace(',', '.').toDoubleOrNull()
-    val validPress = pressVal != null && (
-      (converterUnit == PressureUnit.HPA && pressVal in 500.0..1150.0) ||
-        (converterUnit == PressureUnit.INHG && pressVal in 15.0..35.0)
-      )
-
-    if (elevM == null || !validPress) {
-      val errMsg = LocalizationManager.pick(lang, "Введите корректное давление", "Enter valid pressure", "Dogry basyşy giriziň")
-      convQnhResultLabel.text = "QNH: --"
-      convQfeResultLabel.text = "QFE: --"
-      convPaResultLabel.text = errMsg
-      convOffsetResultLabel.text = "Δ: --"
-      convPaResultLabel.putClientProperty("preserveForeground", true)
-      convPaResultLabel.foreground = pal.tailwindNegative
-      return
-    }
-
-    val res = UnitConverter.convertQnhQfe(
-      pressureValue = pressVal!!,
-      unit = converterUnit,
-      elevationMeters = elevM,
-      fromQnhToQfe = converterFromQnhToQfe,
-    )
-    val hpaU = PressureUnit.HPA.localizedLabel(lang)
-    val inU = PressureUnit.INHG.localizedLabel(lang)
-    val mmU = if (lang == AppLanguage.RU) "мм" else "mmHg"
-    convQnhResultLabel.text = String.format(Locale.US, "QNH: %.1f %s · %d %s · %.2f %s", res.qnhHpa, hpaU, res.qnhMmHg, mmU, res.qnhInHg, inU)
-    convQfeResultLabel.text = String.format(Locale.US, "QFE: %.1f %s · %d %s · %.2f %s", res.qfeHpa, hpaU, res.qfeMmHg, mmU, res.qfeInHg, inU)
-    convPaResultLabel.text = "PA: ${res.pressureAltitudeFeet} ft (${UnitConverter.feetToMeters(res.pressureAltitudeFeet)} ${if (lang == AppLanguage.RU) "м" else "m"})"
-    convOffsetResultLabel.text = String.format(Locale.US, "Δ (QNH−QFE): %+.1f %s", res.baricOffsetHpa, hpaU)
-
-    convQnhResultLabel.putClientProperty("preserveForeground", true)
-    convQnhResultLabel.foreground = pal.accentCyan
-    convQfeResultLabel.putClientProperty("preserveForeground", true)
-    convQfeResultLabel.foreground = pal.metarAmber
-    convPaResultLabel.putClientProperty("preserveForeground", true)
-    convPaResultLabel.foreground = pal.textPrimary
-    convOffsetResultLabel.putClientProperty("preserveForeground", true)
-    convOffsetResultLabel.foreground = pal.textSecondary
   }
 
   private fun updateRunwayPanel(
@@ -1976,7 +1808,7 @@ class MeteoDesktopFrame(
         comp !== detectedLocationLabel
       ) {
         comp.foreground = pal.textSecondary
-      } else if (comp is java.awt.Container && comp !== mapPanel && comp !== radarPanel && comp !== trendsPanel) {
+      } else if (comp is java.awt.Container && comp !== mapPanel && comp !== radarPanel && comp !== trendsPanel && comp !== flightOpsPanel) {
         applyLabelTheme(comp, pal)
       }
     }

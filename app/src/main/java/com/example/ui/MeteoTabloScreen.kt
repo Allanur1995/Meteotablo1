@@ -23,6 +23,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.filled.AltRoute
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -57,11 +61,9 @@ import com.example.model.WindSpeedUnit
 import com.example.ui.components.AirportSearchBar
 import com.example.ui.components.CenterWeatherPanel
 import com.example.ui.components.CrosswindCalculatorDialog
-import com.example.ui.components.D3WindCompassRoseCard
-import com.example.ui.components.DispatcherBriefingCard
 import com.example.ui.components.DualRunwayWindRosePanel
 import com.example.ui.components.ExportWeatherDialog
-import com.example.ui.components.InlineQnhQfeConverterCard
+import com.example.ui.components.FlightOpsHubScreen
 import com.example.ui.components.LogViewerDialog
 import com.example.ui.components.MetarTafFooter
 import com.example.ui.components.MeteoTopToolbar
@@ -142,6 +144,8 @@ fun MeteoTabloScreen(
     onRemoveRunwayPair = viewModel::removeRunwayPair,
     onResetRunwaysToDefault = viewModel::resetRunwaysToDefault,
     onRefreshSigmets = { viewModel.refreshSigmets() },
+    onGenerateAiBriefing = viewModel::generateAiBriefing,
+    onFetchRouteWeather = viewModel::fetchRouteWeather,
     modifier = modifier,
   )
 }
@@ -199,6 +203,8 @@ fun MeteoTabloContent(
   onRemoveRunwayPair: (Int) -> Unit = {},
   onResetRunwaysToDefault: () -> Unit = {},
   onRefreshSigmets: () -> Unit = {},
+  onGenerateAiBriefing: () -> Unit = {},
+  onFetchRouteWeather: (String, String, String?) -> Unit = { _, _, _ -> },
   modifier: Modifier = Modifier,
 ) {
   val palette = LocalMeteoPalette.current
@@ -223,6 +229,7 @@ fun MeteoTabloContent(
   var showRunwayManagerDialog by remember { mutableStateOf(false) }
   var showSigmetDialog by remember { mutableStateOf(false) }
   var showAbbreviationsScreen by remember { mutableStateOf(false) }
+  var showFlightOpsHub by remember { mutableStateOf(false) }
 
   fun launchWeatherShareSheet() {
     val payload = WeatherExportPayload(
@@ -429,6 +436,8 @@ fun MeteoTabloContent(
       onOpenExportDialog = { showExportDialog = true },
       onOpenDecoder = { showDecoderScreen = true },
       onOpenPressureUtility = { showPressureUtility = true },
+      weatherHistory24h = uiState.weatherHistory24h,
+      onApplyCustomMetar = onApplyCustomMetar,
       metarFetchSeq = uiState.metarFetchSeq,
       modifier = modifier,
     )
@@ -538,6 +547,22 @@ fun MeteoTabloContent(
       onBack = { showD3TrendsScreen = false },
       modifier = modifier,
     )
+  } else if (showFlightOpsHub) {
+    FlightOpsHubScreen(
+      uiState = uiState,
+      onBackToBoard = { showFlightOpsHub = false },
+      onGenerateAiBriefing = onGenerateAiBriefing,
+      onOpenSigmetDialog = {
+        showSigmetDialog = true
+        onRefreshSigmets()
+      },
+      onOpenManageRunways = { showRunwayManagerDialog = true },
+      onSelectRunwayPair = onSelectRunwayPair,
+      onToggleWindUnit = onToggleWindUnit,
+      onOpenFullPressureUtility = { showPressureUtility = true },
+      onFetchRouteWeather = onFetchRouteWeather,
+      modifier = modifier,
+    )
   } else {
 
   val safeModifier = if (uiState.isFullscreen) {
@@ -645,6 +670,54 @@ fun MeteoTabloContent(
           onToggleDualWindRose = { showDualWindRose = !showDualWindRose },
           compactMode = isCompactHeight,
         )
+
+        // Primary Section Switcher: Main METAR/TAF Board vs Separate Flight Ops Hub
+        Row(
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+          modifier = Modifier
+            .fillMaxWidth()
+            .testTag("main_section_switcher"),
+        ) {
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center,
+            modifier = Modifier
+              .weight(1f)
+              .background(palette.buttonActiveBackground, RoundedCornerShape(8.dp))
+              .border(1.dp, palette.metarAmber, RoundedCornerShape(8.dp))
+              .padding(horizontal = 10.dp, vertical = 8.dp),
+          ) {
+            Icon(Icons.Filled.Dashboard, contentDescription = null, tint = palette.metarAmber, modifier = Modifier.padding(end = 6.dp))
+            Text(
+              text = tr("Табло METAR / TAF", "METAR / TAF Board", "METAR / TAF Tablo"),
+              color = palette.textPrimary,
+              fontSize = 12.sp,
+              fontWeight = FontWeight.Bold,
+              maxLines = 1,
+            )
+          }
+
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center,
+            modifier = Modifier
+              .weight(1f)
+              .testTag("switch_to_flight_ops_button")
+              .background(palette.panelSurface, RoundedCornerShape(8.dp))
+              .border(1.dp, palette.accentCyan, RoundedCornerShape(8.dp))
+              .clickable { showFlightOpsHub = true }
+              .padding(horizontal = 10.dp, vertical = 8.dp),
+          ) {
+            Icon(Icons.Filled.AutoAwesome, contentDescription = null, tint = palette.accentCyan, modifier = Modifier.padding(end = 6.dp))
+            Text(
+              text = tr("Flight Ops · AI · Маршрут", "Flight Ops · AI · Route", "Uçuş gurallary · AI"),
+              color = palette.accentCyan,
+              fontSize = 12.sp,
+              fontWeight = FontWeight.Bold,
+              maxLines = 1,
+            )
+          }
+        }
 
         AirportSearchBar(
           currentIcao = uiState.station.icao,
@@ -979,63 +1052,50 @@ fun MeteoTabloContent(
             compactMode = isCompactHeight,
           )
 
-          DispatcherBriefingCard(
-            station = uiState.station,
-            weather = uiState.weather,
-            windUnit = uiState.windUnit,
-            pressureUnit = uiState.pressureUnit,
-            alertConfig = uiState.alertConfig,
-            activeSigmets = uiState.activeSigmets,
-            isLoadingSigmets = uiState.isLoadingSigmets,
-            onOpenSigmetDialog = {
-              showSigmetDialog = true
-              onRefreshSigmets()
-            },
-            onOpenManageRunways = { showRunwayManagerDialog = true },
-            onSelectRunwayPair = onSelectRunwayPair,
-          )
-
-          if (isWideLayout) {
+          // Sleek gateway banner opening the dedicated Flight Ops Hub section
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+            modifier = Modifier
+              .fillMaxWidth()
+              .testTag("open_flight_ops_hub_card")
+              .background(palette.secondaryFieldBackground, RoundedCornerShape(10.dp))
+              .border(1.dp, palette.accentCyan.copy(alpha = 0.6f), RoundedCornerShape(10.dp))
+              .clickable { showFlightOpsHub = true }
+              .padding(horizontal = 12.dp, vertical = 10.dp),
+          ) {
             Row(
+              verticalAlignment = Alignment.CenterVertically,
               horizontalArrangement = Arrangement.spacedBy(10.dp),
-              verticalAlignment = Alignment.Top,
-              modifier = Modifier.fillMaxWidth(),
+              modifier = Modifier.weight(1f),
             ) {
-              D3WindCompassRoseCard(
-                station = uiState.station,
-                primaryCalc = uiState.primaryRunwayCalc,
-                reciprocalCalc = uiState.reciprocalRunwayCalc,
-                wind = uiState.weather.wind,
-                windUnit = uiState.windUnit,
-                alertConfig = uiState.alertConfig,
-                themeMode = uiState.themeMode,
-                onToggleWindUnit = onToggleWindUnit,
-                modifier = Modifier.weight(1f),
-              )
-              InlineQnhQfeConverterCard(
-                station = uiState.station,
-                weather = uiState.weather,
-                boardPressureUnit = uiState.pressureUnit,
-                onOpenFullCalculator = { showPressureUtility = true },
-                modifier = Modifier.weight(1f),
-              )
+              Icon(Icons.Filled.AltRoute, contentDescription = null, tint = palette.accentCyan)
+              Column {
+                Text(
+                  text = tr(
+                    "Оперативный раздел: AI · АТИС · Маршрут · Сцепление ВПП · Ветер",
+                    "Flight Ops Hub: AI Briefing · Audio ATIS · Route · Braking · Wind",
+                    "Uçuş bölümi: AI · Sesli ATIS · Ugur · Tormozlanma · Şemal",
+                  ),
+                  color = palette.textPrimary,
+                  fontSize = 12.sp,
+                  fontWeight = FontWeight.Bold,
+                )
+                Text(
+                  text = tr(
+                    "Нажмите, чтобы открыть калькуляторы, голосовой АТИС и маршрутную погоду",
+                    "Tap to open Flight Ops tools, Audio ATIS, Route Weather & Braking panel",
+                    "Hasaplaýjylary, sesli ATIS we ugur howasyny açmak üçin basyň",
+                  ),
+                  color = palette.textSecondary,
+                  fontSize = 10.5.sp,
+                )
+              }
             }
-          } else {
-            D3WindCompassRoseCard(
-              station = uiState.station,
-              primaryCalc = uiState.primaryRunwayCalc,
-              reciprocalCalc = uiState.reciprocalRunwayCalc,
-              wind = uiState.weather.wind,
-              windUnit = uiState.windUnit,
-              alertConfig = uiState.alertConfig,
-              themeMode = uiState.themeMode,
-              onToggleWindUnit = onToggleWindUnit,
-            )
-            InlineQnhQfeConverterCard(
-              station = uiState.station,
-              weather = uiState.weather,
-              boardPressureUnit = uiState.pressureUnit,
-              onOpenFullCalculator = { showPressureUtility = true },
+            Icon(
+              imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+              contentDescription = null,
+              tint = palette.accentCyan,
             )
           }
         }

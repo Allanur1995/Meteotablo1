@@ -468,6 +468,16 @@ fun StationAndMetarDialog(
             }
           }
         } else if (selectedTab == 1) {
+          VoiceWeatherDictationBar(
+            stationIcao = currentStation.icao,
+            baseMetar = metarInput,
+            baseTaf = tafInput,
+            preferredWindUnit = windUnit,
+            onApplyUpdatedMetar = { updated, _ ->
+              metarInput = updated
+            },
+          )
+          Spacer(modifier = Modifier.height(8.dp))
           OutlinedTextField(
             value = metarInput,
             onValueChange = { metarInput = it },

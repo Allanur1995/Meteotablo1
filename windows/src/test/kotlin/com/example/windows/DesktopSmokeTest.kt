@@ -1123,7 +1123,132 @@ class DesktopSmokeTest {
       }
     }
   }
+
+  @Test
+  fun `desktop flight ops hub renders cards generates AI briefing fetches cached route and speaks cleanly`() {
+    val controller = DesktopController(autoFetch = false)
+    try {
+      controller.selectStation("UTAM")
+      controller.applyCustomMetar(
+        rawMetar = "METAR UTAM 031000Z 35016G24KT 5000 -RA BKN015 16/12 Q1012 R35L/290538",
+        rawTaf = "TAF UTAM 030900Z 0312/0412 35014KT 6000 TEMPO 0312/0318 -RA",
+      )
+      controller.generateAiBriefing()
+      assertTrue(controller.state.aiSummaryText?.contains("35L") == true)
+
+      controller.fetchRouteWeather("UTAM", "UTAA", "UTAK")
+      assertFalse(controller.state.isRouteLoading)
+      assertTrue(controller.state.logs.any { it.message.contains("UTAM→UTAA") })
+
+      val opsPanel = FlightOpsDesktopPanel(
+        onBackToBoard = {},
+        onOpenRunways = {},
+        onOpenSigmets = {},
+        onOpenFullPressure = {},
+        onGenerateAiBriefing = { controller.generateAiBriefing() },
+        onFetchRouteWeather = { dep, dest, alt -> controller.fetchRouteWeather(dep, dest, alt) },
+        onToggleWindUnit = { controller.toggleWindUnit() },
+      )
+      try {
+        com.example.model.CockpitThemeMode.entries.forEach { themeMode ->
+          controller.setThemeMode(themeMode)
+          com.example.model.AppLanguage.entries.forEach { lang ->
+            controller.setAppLanguage(lang)
+            opsPanel.applyState(controller.state)
+            opsPanel.setSize(1150, 900)
+            opsPanel.doLayout()
+            val img = java.awt.image.BufferedImage(1150, 900, java.awt.image.BufferedImage.TYPE_INT_ARGB)
+            val g2 = img.createGraphics()
+            try {
+              opsPanel.paint(g2)
+            } finally {
+              g2.dispose()
+            }
+          }
+        }
+
+        // Paint custom route corridor & friction gauge panels explicitly
+        val routeGraphic = RouteCorridorGraphicPanel()
+        val sampleReport = com.example.domain.RouteWeatherAnalyzer.analyze(
+          depStation = controller.state.station,
+          depWeather = controller.state.weather,
+          destStation = com.example.data.AirportCatalog.findOrDefault("UTAA"),
+          destWeather = controller.state.weather,
+          altStation = com.example.data.AirportCatalog.findOrDefault("UTAK"),
+          altWeather = controller.state.weather,
+          language = com.example.model.AppLanguage.EN,
+        )
+        routeGraphic.updateData(
+          dep = sampleReport.departure,
+          dest = sampleReport.destination,
+          alt = sampleReport.alternate,
+          distanceNm = sampleReport.distanceNm,
+          courseDeg = sampleReport.trueCourseDeg,
+          eteMinutes = sampleReport.estimatedFlightMinutes,
+          palette = controller.state.palette,
+        )
+        routeGraphic.setSize(520, 120)
+
+        val frictionGauge = FrictionGaugePanel()
+        val brakingReport = com.example.domain.RunwayBrakingAnalyzer.analyze(
+          weather = controller.state.weather,
+          primaryRunwayDesignator = "35L",
+          language = com.example.model.AppLanguage.EN,
+        )
+        frictionGauge.updateData(
+          frictionCoeff = brakingReport.primaryState.frictionCoeff,
+          quality = brakingReport.primaryState.quality,
+          palette = controller.state.palette,
+        )
+        frictionGauge.setSize(420, 62)
+
+        val windTrendCanvas = WindComponentTrendCanvasPanel()
+        val windSeries = com.example.domain.WindComponentAnalysisBuilder.build(
+          station = controller.state.station,
+          runwayDesignator = controller.state.primaryRunwayCalc.designator,
+          runwayHeadingDeg = controller.state.primaryRunwayCalc.headingDeg,
+          windTrend = controller.state.windTrend,
+          weatherHistory24h = controller.state.weatherHistory24h,
+          liveWeather = controller.state.weather,
+          windUnit = controller.state.windUnit,
+          alertConfig = controller.state.alertConfig,
+        )
+        windTrendCanvas.updateData(windSeries, controller.state.palette, com.example.model.AppLanguage.TK)
+        windTrendCanvas.setSize(520, 200)
+
+        listOf(
+          routeGraphic to (520 to 120),
+          frictionGauge to (420 to 62),
+          windTrendCanvas to (520 to 200),
+        ).forEach { (panel, sz) ->
+          val img = java.awt.image.BufferedImage(sz.first, sz.second, java.awt.image.BufferedImage.TYPE_INT_ARGB)
+          val g2 = img.createGraphics()
+          try {
+            panel.paint(g2)
+          } finally {
+            g2.dispose()
+          }
+        }
+
+        // Verify rapid dictation parser works with Windows controller state
+        val dictated = com.example.domain.VoiceWeatherDictationParser.parse(
+          transcript = "ветер 350 20 порывы 28 давление 1019",
+          baseMetar = controller.state.weather.rawMetar,
+          stationIcao = controller.state.station.icao,
+        )
+        assertTrue(dictated.hasAnyUpdate)
+        controller.applyCustomMetar(dictated.updatedMetar, controller.state.weather.rawTaf)
+        assertEquals(20, controller.state.weather.wind.speedKt)
+        assertEquals(1019, controller.state.weather.qnhHpa)
+      } finally {
+        opsPanel.dispose()
+      }
+    } finally {
+      controller.shutdown()
+    }
+  }
 }
+
 
 
 
