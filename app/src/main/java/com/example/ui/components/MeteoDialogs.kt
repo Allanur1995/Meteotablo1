@@ -61,6 +61,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.AirportCatalog
+import com.example.data.AutoRefreshInterval
 import com.example.data.CustomMeteoServerClient
 import com.example.data.DataSourceMode
 import com.example.data.ProxyMode
@@ -107,6 +108,10 @@ fun StationAndMetarDialog(
   onSaveServerConfig: (ServerConfig) -> Unit,
   onDismiss: () -> Unit,
   initialTab: Int = 0,
+  autoRefreshEnabled: Boolean = true,
+  autoRefreshIntervalMinutes: Int = AutoRefreshInterval.ONE_MIN.minutes,
+  onToggleAutoRefresh: (Boolean) -> Unit = {},
+  onSelectAutoRefreshInterval: (Int) -> Unit = {},
 ) {
   val palette = LocalMeteoPalette.current
   val context = LocalContext.current
@@ -525,6 +530,69 @@ fun StationAndMetarDialog(
                   .clickable { sourceMode = mode }
                   .padding(vertical = 6.dp, horizontal = 8.dp),
               )
+            }
+          }
+          Spacer(modifier = Modifier.height(10.dp))
+          val dialogLang = LocalAppLanguage.current
+          Column(
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier
+              .fillMaxWidth()
+              .clip(RoundedCornerShape(4.dp))
+              .background(palette.secondaryFieldBackground)
+              .border(1.dp, palette.border, RoundedCornerShape(4.dp))
+              .padding(horizontal = 10.dp, vertical = 8.dp)
+              .testTag("dialog_auto_refresh_section"),
+          ) {
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.SpaceBetween,
+              modifier = Modifier.fillMaxWidth(),
+            ) {
+              Text(
+                text = tr("Автообновление METAR/TAF:", "METAR/TAF Auto-Refresh:", "METAR/TAF awtotäzeleme:"),
+                color = palette.textPrimary,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.weight(1f),
+              )
+              Switch(
+                checked = autoRefreshEnabled,
+                onCheckedChange = onToggleAutoRefresh,
+                modifier = Modifier.testTag("dialog_auto_refresh_switch"),
+              )
+            }
+            FlowRow(
+              horizontalArrangement = Arrangement.spacedBy(6.dp),
+              verticalArrangement = Arrangement.spacedBy(6.dp),
+              modifier = Modifier.fillMaxWidth(),
+            ) {
+              AutoRefreshInterval.entries.forEach { interval ->
+                val selected = interval.minutes == autoRefreshIntervalMinutes
+                Text(
+                  text = interval.localizedLabel(dialogLang),
+                  color = if (selected && autoRefreshEnabled) palette.metarAmber else palette.textPrimary,
+                  fontSize = 11.5.sp,
+                  fontFamily = FontFamily.Monospace,
+                  fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                  modifier = Modifier
+                    .testTag("dialog_auto_refresh_interval_${interval.minutes}")
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(if (selected) palette.buttonActiveBackground else palette.fieldBackground)
+                    .border(
+                      1.dp,
+                      if (selected && autoRefreshEnabled) palette.metarAmber else palette.border,
+                      RoundedCornerShape(4.dp),
+                    )
+                    .clickable {
+                      onSelectAutoRefreshInterval(interval.minutes)
+                      if (!autoRefreshEnabled) {
+                        onToggleAutoRefresh(true)
+                      }
+                    }
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                )
+              }
             }
           }
           Spacer(modifier = Modifier.height(10.dp))

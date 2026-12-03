@@ -554,6 +554,21 @@ class DesktopSmokeTest {
     try {
       assertEquals(1, com.example.data.AutoRefreshInterval.ONE_MIN.minutes)
       assertEquals(1, controller.state.autoRefreshIntervalMinutes)
+      assertTrue(controller.state.nextAutoRefreshEpochMs != null)
+      val baseNow = 1_700_000_000_000L
+      assertEquals("05:00", com.example.data.AutoRefreshInterval.formatCountdown(baseNow + 300_000L, true, com.example.model.AppLanguage.EN, baseNow))
+      assertEquals("MANUAL", com.example.data.AutoRefreshInterval.formatCountdown(null, false, com.example.model.AppLanguage.EN, baseNow))
+      assertEquals("ELKI", com.example.data.AutoRefreshInterval.formatCountdown(null, false, com.example.model.AppLanguage.TK, baseNow))
+
+      controller.setAutoRefreshInterval(15)
+      assertEquals(15, controller.state.autoRefreshIntervalMinutes)
+      assertTrue(controller.state.nextAutoRefreshEpochMs != null)
+      controller.setAutoRefreshEnabled(false)
+      assertFalse(controller.state.autoRefreshEnabled)
+      assertEquals(null, controller.state.nextAutoRefreshEpochMs)
+      controller.setAutoRefreshEnabled(true)
+      controller.setAutoRefreshInterval(1)
+
       assertEquals(35, com.example.model.AircraftTypePreset.B737.defaultMaxCrosswindKt)
       assertEquals(36, com.example.model.AircraftTypePreset.B738.defaultMaxCrosswindKt)
       assertEquals(38, com.example.model.AircraftTypePreset.B773.defaultMaxCrosswindKt)

@@ -60,6 +60,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.AutoRefreshInterval
 import com.example.domain.AviationWeatherParser
 import com.example.domain.UnitConverter
 import com.example.model.AirportStation
@@ -75,6 +76,7 @@ import com.example.model.WeatherAlertConfig
 import com.example.model.WeatherHistoryEntry
 import com.example.model.WindSpeedUnit
 import com.example.model.WindTrendSummary
+import com.example.ui.components.AutoRefreshControlBar
 import com.example.ui.components.AviationTableTab
 import com.example.ui.components.AviationWeatherTable
 import com.example.ui.components.DualRunwayWindRosePanel
@@ -124,6 +126,14 @@ fun MetarTableScreen(
   weatherHistory24h: List<WeatherHistoryEntry> = emptyList(),
   onApplyCustomMetar: (String, String) -> Unit = { _, _ -> },
   metarFetchSeq: Long = 0L,
+  autoRefreshEnabled: Boolean = true,
+  autoRefreshIntervalMinutes: Int = AutoRefreshInterval.ONE_MIN.minutes,
+  nextAutoRefreshEpochMs: Long? = null,
+  lastAutoRefreshUtc: String? = null,
+  isLoading: Boolean = false,
+  onToggleAutoRefresh: (Boolean) -> Unit = {},
+  onSelectAutoRefreshInterval: (Int) -> Unit = {},
+  onRefreshNow: () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   BackHandler(onBack = onBack)
@@ -572,6 +582,18 @@ fun MetarTableScreen(
           )
         }
       }
+
+      // Configurable Auto-Refresh Control Bar (60s / 5 / 15 / 30 min) for METAR/TAF tables
+      AutoRefreshControlBar(
+        autoRefreshEnabled = autoRefreshEnabled,
+        autoRefreshIntervalMinutes = autoRefreshIntervalMinutes,
+        nextAutoRefreshEpochMs = nextAutoRefreshEpochMs,
+        lastAutoRefreshUtc = lastAutoRefreshUtc,
+        isLoading = isLoading,
+        onToggleAutoRefresh = onToggleAutoRefresh,
+        onSelectAutoRefreshInterval = onSelectAutoRefreshInterval,
+        onRefreshNow = onRefreshNow,
+      )
 
       // Voice Weather Dictation Bar for Rapid Table Entry
       VoiceWeatherDictationBar(

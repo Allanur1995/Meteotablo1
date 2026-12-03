@@ -380,6 +380,10 @@ fun MeteoTabloContent(
         onSaveServerConfig = onSaveServerConfig,
         onDismiss = { showStationDialog = false },
         initialTab = stationDialogInitialTab,
+        autoRefreshEnabled = uiState.autoRefreshEnabled,
+        autoRefreshIntervalMinutes = uiState.autoRefreshIntervalMinutes,
+        onToggleAutoRefresh = onToggleAutoRefresh,
+        onSelectAutoRefreshInterval = onSelectAutoRefreshInterval,
       )
     }
     if (showAlertsDialog) {
@@ -439,6 +443,14 @@ fun MeteoTabloContent(
       weatherHistory24h = uiState.weatherHistory24h,
       onApplyCustomMetar = onApplyCustomMetar,
       metarFetchSeq = uiState.metarFetchSeq,
+      autoRefreshEnabled = uiState.autoRefreshEnabled,
+      autoRefreshIntervalMinutes = uiState.autoRefreshIntervalMinutes,
+      nextAutoRefreshEpochMs = uiState.nextAutoRefreshEpochMs,
+      lastAutoRefreshUtc = uiState.lastAutoRefreshUtc,
+      isLoading = uiState.isLoading,
+      onToggleAutoRefresh = onToggleAutoRefresh,
+      onSelectAutoRefreshInterval = onSelectAutoRefreshInterval,
+      onRefreshNow = onRefresh,
       modifier = modifier,
     )
     if (showStationDialog) {
@@ -462,6 +474,10 @@ fun MeteoTabloContent(
         onToggleFavorite = onToggleFavorite,
         onSaveServerConfig = onSaveServerConfig,
         onDismiss = { showStationDialog = false },
+        autoRefreshEnabled = uiState.autoRefreshEnabled,
+        autoRefreshIntervalMinutes = uiState.autoRefreshIntervalMinutes,
+        onToggleAutoRefresh = onToggleAutoRefresh,
+        onSelectAutoRefreshInterval = onSelectAutoRefreshInterval,
       )
     }
   } else if (showMapScreen) {
@@ -608,6 +624,9 @@ fun MeteoTabloContent(
           visibilityUnit = uiState.visibilityUnit,
           autoRefreshEnabled = uiState.autoRefreshEnabled,
           autoRefreshIntervalMinutes = uiState.autoRefreshIntervalMinutes,
+          nextAutoRefreshEpochMs = uiState.nextAutoRefreshEpochMs,
+          onToggleAutoRefresh = onToggleAutoRefresh,
+          onSelectAutoRefreshInterval = onSelectAutoRefreshInterval,
           savedPresets = uiState.savedPresets,
           unreadAlertCount = uiState.unreadAlertCount,
           alertsEnabled = uiState.alertConfig.enabled,
@@ -1125,6 +1144,10 @@ fun MeteoTabloContent(
       onSaveServerConfig = onSaveServerConfig,
       onDismiss = { showStationDialog = false },
       initialTab = stationDialogInitialTab,
+      autoRefreshEnabled = uiState.autoRefreshEnabled,
+      autoRefreshIntervalMinutes = uiState.autoRefreshIntervalMinutes,
+      onToggleAutoRefresh = onToggleAutoRefresh,
+      onSelectAutoRefreshInterval = onSelectAutoRefreshInterval,
     )
   }
 

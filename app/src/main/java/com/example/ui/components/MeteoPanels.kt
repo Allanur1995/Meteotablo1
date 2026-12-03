@@ -24,6 +24,7 @@ import androidx.compose.material.icons.filled.Air
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Bookmarks
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Compress
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Description
@@ -41,6 +42,7 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.TableChart
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material.icons.outlined.StarBorder
@@ -51,10 +53,13 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -101,6 +106,9 @@ fun MeteoTopToolbar(
   visibilityUnit: VisibilityUnit = VisibilityUnit.METERS,
   autoRefreshEnabled: Boolean = true,
   autoRefreshIntervalMinutes: Int = AutoRefreshInterval.ONE_MIN.minutes,
+  nextAutoRefreshEpochMs: Long? = null,
+  onToggleAutoRefresh: (Boolean) -> Unit = {},
+  onSelectAutoRefreshInterval: (Int) -> Unit = {},
   onRefresh: () -> Unit,
   onToggleNight: () -> Unit,
   onOpenLog: () -> Unit,
@@ -146,6 +154,7 @@ fun MeteoTopToolbar(
   var stationMenuExpanded by remember { mutableStateOf(false) }
   var sourceMenuExpanded by remember { mutableStateOf(false) }
   var presetsMenuExpanded by remember { mutableStateOf(false) }
+  var autoRefreshMenuExpanded by remember { mutableStateOf(false) }
   val activeMode = serverConfig.resolvedMode()
 
   Row(
@@ -737,24 +746,151 @@ fun MeteoTopToolbar(
         )
 
         val autoIntervalLabel = AutoRefreshInterval.fromMinutes(autoRefreshIntervalMinutes).localizedShortLabel(lang)
-        Text(
-          text = if (autoRefreshEnabled) tr("АВТО $autoIntervalLabel", "AUTO $autoIntervalLabel") else tr("РУЧН.", "MANUAL"),
-          color = if (autoRefreshEnabled) palette.headwindPositive else palette.textMuted,
-          fontSize = 10.5.sp,
-          fontFamily = FontFamily.Monospace,
-          fontWeight = FontWeight.Bold,
-          modifier = Modifier
-            .testTag("toolbar_auto_refresh_badge")
-            .clip(RoundedCornerShape(3.dp))
-            .background(palette.secondaryFieldBackground)
-            .border(
-              0.8.dp,
-              if (autoRefreshEnabled) palette.borderStrong else palette.border,
-              RoundedCornerShape(3.dp),
+        Box {
+          Text(
+            text = if (autoRefreshEnabled) tr("АВТО $autoIntervalLabel", "AUTO $autoIntervalLabel", "AWTO $autoIntervalLabel") else tr("РУЧН.", "MANUAL", "ELKI"),
+            color = if (autoRefreshEnabled) palette.headwindPositive else palette.textMuted,
+            fontSize = 10.5.sp,
+            fontFamily = FontFamily.Monospace,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier
+              .testTag("toolbar_auto_refresh_badge")
+              .clip(RoundedCornerShape(3.dp))
+              .background(palette.secondaryFieldBackground)
+              .border(
+                0.8.dp,
+                if (autoRefreshEnabled) palette.borderStrong else palette.border,
+                RoundedCornerShape(3.dp),
+              )
+              .clickable { autoRefreshMenuExpanded = true }
+              .padding(horizontal = 6.dp, vertical = 4.dp),
+          )
+
+          DropdownMenu(
+            expanded = autoRefreshMenuExpanded,
+            onDismissRequest = { autoRefreshMenuExpanded = false },
+            modifier = Modifier.testTag("toolbar_auto_refresh_menu"),
+          ) {
+            var nowMs by remember(autoRefreshMenuExpanded, nextAutoRefreshEpochMs) {
+              mutableLongStateOf(System.currentTimeMillis())
+            }
+            LaunchedEffect(autoRefreshMenuExpanded, nextAutoRefreshEpochMs, autoRefreshEnabled) {
+              if (autoRefreshMenuExpanded && autoRefreshEnabled && nextAutoRefreshEpochMs != null) {
+                while (true) {
+                  nowMs = System.currentTimeMillis()
+                  delay(1_000L)
+                }
+              }
+            }
+            val countdown = AutoRefreshInterval.formatCountdown(
+              nextRefreshEpochMs = nextAutoRefreshEpochMs,
+              enabled = autoRefreshEnabled,
+              language = lang,
+              nowMs = nowMs,
             )
-            .clickable(onClick = onOpenSettings)
-            .padding(horizontal = 6.dp, vertical = 4.dp),
-        )
+
+            DropdownMenuItem(
+              text = {
+                Column {
+                  Text(
+                    text = if (autoRefreshEnabled) {
+                      tr("Автообновление: ВКЛ", "Auto-Refresh: ON", "Awtotäzeleme: AÇYK")
+                    } else {
+                      tr("Автообновление: ВЫКЛ", "Auto-Refresh: OFF", "Awtotäzeleme: ÖÇÜK")
+                    },
+                    fontWeight = FontWeight.Bold,
+                    color = if (autoRefreshEnabled) palette.headwindPositive else palette.textPrimary,
+                  )
+                  Text(
+                    text = if (autoRefreshEnabled && nextAutoRefreshEpochMs != null) {
+                      tr("След. обновление через $countdown", "Next update in $countdown", "Indiki täzeleme: $countdown")
+                    } else {
+                      tr("Нажмите для включения", "Tap to enable", "Açmak üçin basyň")
+                    },
+                    fontSize = 11.sp,
+                    color = palette.textSecondary,
+                  )
+                }
+              },
+              leadingIcon = {
+                Icon(
+                  imageVector = Icons.Filled.Sync,
+                  contentDescription = null,
+                  tint = if (autoRefreshEnabled) palette.headwindPositive else palette.textMuted,
+                )
+              },
+              onClick = {
+                onToggleAutoRefresh(!autoRefreshEnabled)
+              },
+              modifier = Modifier.testTag("toolbar_auto_refresh_menu_toggle"),
+            )
+
+            HorizontalDivider()
+
+            AutoRefreshInterval.entries.forEach { interval ->
+              val isSelected = interval.minutes == autoRefreshIntervalMinutes
+              DropdownMenuItem(
+                text = {
+                  Text(
+                    text = interval.localizedLabel(lang),
+                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                    color = if (isSelected) palette.metarAmber else palette.textPrimary,
+                  )
+                },
+                trailingIcon = {
+                  if (isSelected) {
+                    Icon(
+                      imageVector = Icons.Filled.Check,
+                      contentDescription = null,
+                      tint = palette.metarAmber,
+                    )
+                  }
+                },
+                onClick = {
+                  onSelectAutoRefreshInterval(interval.minutes)
+                  if (!autoRefreshEnabled) {
+                    onToggleAutoRefresh(true)
+                  }
+                  autoRefreshMenuExpanded = false
+                },
+                modifier = Modifier.testTag("toolbar_auto_refresh_menu_interval_${interval.minutes}"),
+              )
+            }
+
+            HorizontalDivider()
+
+            DropdownMenuItem(
+              text = {
+                Text(
+                  text = tr("Обновить METAR/TAF сейчас", "Refresh METAR/TAF Now", "METAR/TAF häzir täzele"),
+                  fontWeight = FontWeight.SemiBold,
+                )
+              },
+              leadingIcon = {
+                Icon(imageVector = Icons.Filled.Refresh, contentDescription = null, tint = palette.metarAmber)
+              },
+              onClick = {
+                autoRefreshMenuExpanded = false
+                onRefresh()
+              },
+              modifier = Modifier.testTag("toolbar_auto_refresh_menu_refresh"),
+            )
+
+            DropdownMenuItem(
+              text = {
+                Text(tr("Все настройки...", "All Settings...", "Ähli sazlamalar..."))
+              },
+              leadingIcon = {
+                Icon(imageVector = Icons.Filled.Settings, contentDescription = null)
+              },
+              onClick = {
+                autoRefreshMenuExpanded = false
+                onOpenSettings()
+              },
+              modifier = Modifier.testTag("toolbar_auto_refresh_menu_settings"),
+            )
+          }
+        }
       }
     }
   }

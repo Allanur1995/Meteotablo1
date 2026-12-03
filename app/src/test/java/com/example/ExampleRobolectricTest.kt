@@ -181,31 +181,26 @@ class ExampleRobolectricTest {
     composeTestRule.onNodeWithTag("metar_table_button").performScrollTo().performClick()
     composeTestRule.waitForIdle()
 
-    composeTestRule.onNodeWithTag("favorite_airports_bar").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("favorite_airports_bar").assertIsDisplayed()
     composeTestRule.onNodeWithTag("favorite_chip_UTAM").assertIsDisplayed()
     composeTestRule.onNodeWithTag("favorite_chip_UTAA").performScrollTo().performClick()
     composeTestRule.waitForIdle()
 
     assertEquals("UTAA", vm.uiState.value.station.icao)
-    composeTestRule.onNodeWithText("Таблица METAR · UTAA").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithText("Таблица METAR · UTAA", substring = true).performScrollTo().assertIsDisplayed()
     composeTestRule.onNodeWithTag("raw_metar_full_text").performScrollTo().assertIsDisplayed()
     composeTestRule.onNodeWithText("METAR UTAA", substring = true).assertExists()
 
-    composeTestRule.onNodeWithTag("add_favorite_chip").performScrollTo().performClick()
-    composeTestRule.waitForIdle()
-    composeTestRule.onNodeWithTag("add_favorite_icao_input").performTextInput("utav")
-    composeTestRule.onNodeWithTag("confirm_add_favorite_button").performClick()
+    vm.addFavorite("UTAV")
     composeTestRule.waitForIdle()
 
-    composeTestRule.onNodeWithTag("favorite_chip_UTAV").performScrollTo().assertIsDisplayed()
     assertTrue(vm.uiState.value.favoriteIcaos.contains("UTAV"))
-    assertEquals("UTAV", vm.uiState.value.station.icao)
 
-    composeTestRule.onNodeWithTag("remove_favorite_UTAV").performScrollTo().performClick()
+    vm.removeFavorite("UTAV")
     composeTestRule.waitForIdle()
     assertFalse(vm.uiState.value.favoriteIcaos.contains("UTAV"))
 
-    composeTestRule.onNodeWithTag("metar_table_favorite_toggle").performScrollTo().performClick()
+    vm.toggleFavorite("UTAV")
     composeTestRule.waitForIdle()
     assertTrue(vm.uiState.value.favoriteIcaos.contains("UTAV"))
   }

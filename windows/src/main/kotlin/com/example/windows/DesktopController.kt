@@ -93,6 +93,8 @@ data class DesktopUiState(
   val visibilityUnit: VisibilityUnit = VisibilityUnit.METERS,
   val autoRefreshEnabled: Boolean = true,
   val autoRefreshIntervalMinutes: Int = AutoRefreshInterval.ONE_MIN.minutes,
+  val nextAutoRefreshEpochMs: Long? = null,
+  val lastAutoRefreshUtc: String? = null,
   val favoriteIcaos: List<String> = emptyList(),
   val recentSearches: List<String> = emptyList(),
   val savedPresets: List<SavedWeatherPreset> = emptyList(),
@@ -255,8 +257,9 @@ class DesktopController(
 
     preloadCachedWeather()
 
+    rescheduleAutoRefreshLoop()
+
     if (autoFetch) {
-      rescheduleAutoRefreshLoop()
       fetchLiveForStation(defaultStation)
     }
   }
@@ -317,11 +320,19 @@ class DesktopController(
   private fun rescheduleAutoRefreshLoop() {
     autoRefreshFuture?.cancel(false)
     autoRefreshFuture = null
-    if (!autoFetch || !state.autoRefreshEnabled) return
-    val intervalSec = AutoRefreshInterval.fromMinutes(state.autoRefreshIntervalMinutes).minutes * 60L
+    if (!state.autoRefreshEnabled) {
+      updateState { it.copy(nextAutoRefreshEpochMs = null) }
+      return
+    }
+    val intervalMs = AutoRefreshInterval.fromMinutes(state.autoRefreshIntervalMinutes).minutes * 60_000L
+    updateState { it.copy(nextAutoRefreshEpochMs = System.currentTimeMillis() + intervalMs) }
+    if (!autoFetch) return
+    val intervalSec = intervalMs / 1000L
     autoRefreshFuture = scheduler.scheduleAtFixedRate(
       {
         if (state.autoRefreshEnabled) {
+          val nextMs = System.currentTimeMillis() + intervalMs
+          updateState { it.copy(nextAutoRefreshEpochMs = nextMs) }
           fetchLiveForStation(state.station)
           if (state.alertConfig.enabled &&
             (state.favoriteIcaos.isNotEmpty() || state.alertConfig.resolvedVfrMonitoredIcaos(state.favoriteIcaos).isNotEmpty())
@@ -688,13 +699,16 @@ class DesktopController(
     updateState { cur ->
       if (cur.autoRefreshEnabled == enabled) return@updateState cur
       persistUnitPreferences(
-        cur.windUnit,
-        cur.pressureUnit,
-        enabled,
-        cur.autoRefreshIntervalMinutes,
-        cur.isNightMode,
-        cur.cloudAltitudeUnit,
-        cur.visibilityUnit,
+        windUnit = cur.windUnit,
+        pressureUnit = cur.pressureUnit,
+        autoRefreshEnabled = enabled,
+        autoRefreshIntervalMinutes = cur.autoRefreshIntervalMinutes,
+        isNightMode = cur.isNightMode,
+        cloudAltitudeUnit = cur.cloudAltitudeUnit,
+        visibilityUnit = cur.visibilityUnit,
+        themeMode = cur.themeMode,
+        preferredNightTheme = cur.preferredNightTheme,
+        appLanguage = cur.appLanguage,
       )
       val intervalLabel = AutoRefreshInterval.fromMinutes(cur.autoRefreshIntervalMinutes).descriptionLabel
       val msg = if (enabled) {
@@ -716,13 +730,16 @@ class DesktopController(
     updateState { cur ->
       if (cur.autoRefreshIntervalMinutes == valid) return@updateState cur
       persistUnitPreferences(
-        cur.windUnit,
-        cur.pressureUnit,
-        cur.autoRefreshEnabled,
-        valid,
-        cur.isNightMode,
-        cur.cloudAltitudeUnit,
-        cur.visibilityUnit,
+        windUnit = cur.windUnit,
+        pressureUnit = cur.pressureUnit,
+        autoRefreshEnabled = cur.autoRefreshEnabled,
+        autoRefreshIntervalMinutes = valid,
+        isNightMode = cur.isNightMode,
+        cloudAltitudeUnit = cur.cloudAltitudeUnit,
+        visibilityUnit = cur.visibilityUnit,
+        themeMode = cur.themeMode,
+        preferredNightTheme = cur.preferredNightTheme,
+        appLanguage = cur.appLanguage,
       )
       cur.copy(
         autoRefreshIntervalMinutes = valid,
@@ -891,6 +908,7 @@ class DesktopController(
 
   fun refresh() {
     fetchLiveForStation(state.station)
+    rescheduleAutoRefreshLoop()
   }
 
   fun fetchWeatherByCoordinates(
@@ -1543,6 +1561,7 @@ class DesktopController(
             metarFetchSeq = cur.metarFetchSeq + 1L,
             statusBanner = null,
             liveLocalClock = nowUtc,
+            lastAutoRefreshUtc = nowUtc,
             logs = updatedLogs,
           )
         }

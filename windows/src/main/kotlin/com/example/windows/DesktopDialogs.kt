@@ -1105,10 +1105,49 @@ object DesktopDialogs {
         controller.applyCustomMetar(updated, controller.state.weather.rawTaf)
       },
     )
+
+    // Auto-Refresh interval bar (60s / 5m / 15m / 30m) + live countdown right above table
+    val autoRefreshCheck = JCheckBox(
+      tr(initLang, "Автообновление METAR/TAF", "METAR/TAF Auto-Refresh", "METAR/TAF awtotäzeleme"),
+      controller.state.autoRefreshEnabled,
+    ).apply {
+      isOpaque = false
+      font = Font("Segoe UI", Font.BOLD, 11.5f.toInt())
+      addActionListener { controller.setAutoRefreshEnabled(isSelected) }
+    }
+    val intervalButtons = AutoRefreshInterval.entries.map { interval ->
+      interval to JButton(interval.localizedLabel(initLang)).apply {
+        font = Font("Consolas", Font.BOLD, 11)
+        margin = Insets(3, 8, 3, 8)
+        addActionListener {
+          controller.setAutoRefreshInterval(interval.minutes)
+          if (!controller.state.autoRefreshEnabled) {
+            controller.setAutoRefreshEnabled(true)
+          }
+        }
+      }
+    }
+    val tableCountdownLabel = JLabel().apply {
+      font = Font("Consolas", Font.BOLD, 11.5f.toInt())
+    }
+    val tableRefreshNowBtn = JButton(tr(initLang, "↻ Обновить", "↻ Refresh", "↻ Täzele")).apply {
+      font = Font("Segoe UI", Font.BOLD, 11)
+      margin = Insets(3, 8, 3, 8)
+      addActionListener { controller.refresh() }
+    }
+    val tableAutoRefreshBar = JPanel(WrapFlowLayout(FlowLayout.LEFT, 6, 3)).apply {
+      add(autoRefreshCheck)
+      intervalButtons.forEach { (_, btn) -> add(btn) }
+      add(tableCountdownLabel)
+      add(tableRefreshNowBtn)
+    }
+
     val topStack = JPanel().apply {
       layout = BoxLayout(this, BoxLayout.Y_AXIS)
       add(headerBar)
       add(favScroll)
+      add(Box.createVerticalStrut(4))
+      add(tableAutoRefreshBar)
       add(Box.createVerticalStrut(4))
       add(tableVoiceBar)
     }
@@ -1280,14 +1319,74 @@ object DesktopDialogs {
       rawArea.background = pal.fieldBackground
       rawArea.foreground = pal.textPrimary
       rawArea.text = "${st.weather.rawMetar}\n${st.weather.rawTaf}"
+
+      autoRefreshCheck.isSelected = st.autoRefreshEnabled
+      autoRefreshCheck.text = tr(lang, "Автообновление METAR/TAF", "METAR/TAF Auto-Refresh", "METAR/TAF awtotäzeleme")
+      tableRefreshNowBtn.text = if (st.isLoading) {
+        tr(lang, "Загрузка...", "Loading...", "Ýüklenýär...")
+      } else {
+        tr(lang, "↻ Обновить", "↻ Refresh", "↻ Täzele")
+      }
+      tableRefreshNowBtn.isEnabled = !st.isLoading
+      tableAutoRefreshBar.border = BorderFactory.createCompoundBorder(
+        BorderFactory.createLineBorder(if (st.autoRefreshEnabled) pal.borderStrong else pal.border, 1),
+        BorderFactory.createEmptyBorder(3, 6, 3, 6),
+      )
+
+      val cdStr = AutoRefreshInterval.formatCountdown(
+        nextRefreshEpochMs = st.nextAutoRefreshEpochMs,
+        enabled = st.autoRefreshEnabled,
+        language = lang,
+      )
+      val syncSuffix = st.lastAutoRefreshUtc?.let { " ($it)" }.orEmpty()
+      tableCountdownLabel.text = if (st.autoRefreshEnabled && st.nextAutoRefreshEpochMs != null) {
+        "${tr(lang, "След:", "Next:", "Indiki:")} $cdStr$syncSuffix"
+      } else {
+        "$cdStr$syncSuffix"
+      }
+      tableCountdownLabel.putClientProperty("preserveForeground", true)
+      tableCountdownLabel.foreground = if (st.autoRefreshEnabled) pal.headwindPositive else pal.textMuted
+
       DesktopThemeHelper.applyThemeTree(root, pal)
+      tableAutoRefreshBar.background = pal.panelSurface
+      intervalButtons.forEach { (interval, btn) ->
+        btn.text = interval.localizedLabel(lang)
+        val isSel = interval.minutes == st.autoRefreshIntervalMinutes
+        btn.putClientProperty("preserveBackground", true)
+        btn.putClientProperty("preserveForeground", true)
+        btn.background = if (isSel && st.autoRefreshEnabled) pal.buttonActiveBackground else pal.buttonBackground
+        btn.foreground = if (isSel && st.autoRefreshEnabled) pal.metarAmber else pal.textPrimary
+        btn.border = BorderFactory.createCompoundBorder(
+          BorderFactory.createLineBorder(if (isSel) pal.metarAmber else pal.border, if (isSel) 2 else 1),
+          BorderFactory.createEmptyBorder(3, 8, 3, 8),
+        )
+      }
       updateTableVoiceBar(pal, lang)
       table.repaint()
     }
 
+    val countdownTimer = javax.swing.Timer(1000) {
+      val st = controller.state
+      val lang = st.appLanguage
+      val pal = st.palette
+      val cdStr = AutoRefreshInterval.formatCountdown(
+        nextRefreshEpochMs = st.nextAutoRefreshEpochMs,
+        enabled = st.autoRefreshEnabled,
+        language = lang,
+      )
+      val syncSuffix = st.lastAutoRefreshUtc?.let { " ($it)" }.orEmpty()
+      tableCountdownLabel.text = if (st.autoRefreshEnabled && st.nextAutoRefreshEpochMs != null) {
+        "${tr(lang, "След:", "Next:", "Indiki:")} $cdStr$syncSuffix"
+      } else {
+        "$cdStr$syncSuffix"
+      }
+      tableCountdownLabel.foreground = if (st.autoRefreshEnabled) pal.headwindPositive else pal.textMuted
+    }.apply { start() }
+
     controller.addListener(listener)
     dialog.addWindowListener(object : WindowAdapter() {
       override fun windowClosed(e: WindowEvent?) {
+        countdownTimer.stop()
         controller.removeListener(listener)
       }
     })

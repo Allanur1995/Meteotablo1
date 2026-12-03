@@ -1010,6 +1010,118 @@ class NewFeaturesTest {
     assertEquals(1018, vm.uiState.value.weather.qnhHpa)
     composeTestRule.onNodeWithTag("wind_component_analysis_graph_card").performScrollTo().assertIsDisplayed()
   }
+
+  @Test
+  fun `toolbar auto refresh badge opens quick menu and updates METAR TAF refresh intervals`() {
+    val vm = MeteoViewModel(
+      unitPreferencesStorage = InMemoryUnitPreferencesStorage(),
+      autoFetch = false,
+    )
+    composeTestRule.setContent {
+      MeteoTabloTheme(isNightMode = false) {
+        MeteoTabloScreen(viewModel = vm, onFullscreenChanged = {})
+      }
+    }
+    composeTestRule.waitForIdle()
+
+    // Initial state: 60s enabled with active deadline
+    assertEquals(1, vm.uiState.value.autoRefreshIntervalMinutes)
+    assertTrue(vm.uiState.value.autoRefreshEnabled)
+    assertTrue(vm.uiState.value.nextAutoRefreshEpochMs != null)
+
+    composeTestRule.onNodeWithTag("toolbar_auto_refresh_badge").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("toolbar_auto_refresh_menu_interval_15").performClick()
+    composeTestRule.waitForIdle()
+    assertEquals(15, vm.uiState.value.autoRefreshIntervalMinutes)
+    composeTestRule.onNodeWithTag("toolbar_auto_refresh_badge").performScrollTo().assertTextContains("АВТО 15м")
+
+    // Toggle OFF via quick menu
+    composeTestRule.onNodeWithTag("toolbar_auto_refresh_badge").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("toolbar_auto_refresh_menu_toggle").performClick()
+    composeTestRule.waitForIdle()
+    assertFalse(vm.uiState.value.autoRefreshEnabled)
+    assertEquals(null, vm.uiState.value.nextAutoRefreshEpochMs)
+    composeTestRule.onNodeWithTag("toolbar_auto_refresh_badge").performScrollTo().assertTextContains("РУЧН.")
+
+    // Picking 30 min in menu auto-enables auto-refresh and schedules 30 min deadline
+    composeTestRule.onNodeWithTag("toolbar_auto_refresh_menu_interval_30").performClick()
+    composeTestRule.waitForIdle()
+    assertTrue(vm.uiState.value.autoRefreshEnabled)
+    assertEquals(30, vm.uiState.value.autoRefreshIntervalMinutes)
+    assertTrue(vm.uiState.value.nextAutoRefreshEpochMs != null)
+  }
+
+  @Test
+  fun `metar table auto refresh control bar configures 60s 5 15 30 min intervals and countdown`() {
+    val vm = MeteoViewModel(
+      unitPreferencesStorage = InMemoryUnitPreferencesStorage(),
+      autoFetch = false,
+    )
+    composeTestRule.setContent {
+      val state by vm.uiState.collectAsState()
+      MeteoTabloTheme(isNightMode = false) {
+        com.example.ui.MetarTableScreen(
+          station = state.station,
+          weather = state.weather,
+          windUnit = state.windUnit,
+          pressureUnit = state.pressureUnit,
+          favoriteIcaos = state.favoriteIcaos,
+          isCurrentFavorite = state.isCurrentStationFavorite,
+          isFullscreen = false,
+          windTrend = state.windTrend,
+          activeRunway = state.primaryRunwayCalc,
+          reciprocalRunway = state.reciprocalRunwayCalc,
+          selectedRunwayPairIndex = state.selectedRunwayPairIndex,
+          alertConfig = state.alertConfig,
+          qnhTrend24h = state.qnhTrend24h,
+          weatherHistory24h = state.weatherHistory24h,
+          onBack = {},
+          onEditRawMetar = {},
+          onToggleWindUnit = vm::toggleWindUnit,
+          onTogglePressureUnit = vm::togglePressureUnit,
+          onToggleFavorite = {},
+          onSelectFavoriteStation = {},
+          onAddFavorite = {},
+          onRemoveFavorite = {},
+          onApplyCustomMetar = vm::applyCustomMetar,
+          autoRefreshEnabled = state.autoRefreshEnabled,
+          autoRefreshIntervalMinutes = state.autoRefreshIntervalMinutes,
+          nextAutoRefreshEpochMs = state.nextAutoRefreshEpochMs,
+          lastAutoRefreshUtc = state.lastAutoRefreshUtc,
+          isLoading = state.isLoading,
+          onToggleAutoRefresh = vm::setAutoRefreshEnabled,
+          onSelectAutoRefreshInterval = vm::setAutoRefreshInterval,
+          onRefreshNow = vm::refresh,
+        )
+      }
+    }
+    composeTestRule.waitForIdle()
+
+    composeTestRule.onNodeWithTag("metar_table_auto_refresh_bar").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("metar_table_auto_refresh_countdown").assertIsDisplayed()
+
+    composeTestRule.onNodeWithTag("metar_table_auto_refresh_interval_5").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    assertEquals(5, vm.uiState.value.autoRefreshIntervalMinutes)
+
+    composeTestRule.onNodeWithTag("metar_table_auto_refresh_interval_30").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    assertEquals(30, vm.uiState.value.autoRefreshIntervalMinutes)
+
+    composeTestRule.onNodeWithTag("metar_table_auto_refresh_switch").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    assertFalse(vm.uiState.value.autoRefreshEnabled)
+    assertEquals(null, vm.uiState.value.nextAutoRefreshEpochMs)
+
+    // Picking 1 min (60s) re-enables auto-refresh cleanly
+    composeTestRule.onNodeWithTag("metar_table_auto_refresh_interval_1").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    assertTrue(vm.uiState.value.autoRefreshEnabled)
+    assertEquals(1, vm.uiState.value.autoRefreshIntervalMinutes)
+    assertTrue(vm.uiState.value.nextAutoRefreshEpochMs != null)
+  }
 }
 
 

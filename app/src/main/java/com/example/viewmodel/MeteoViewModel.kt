@@ -100,6 +100,8 @@ data class MeteoUiState(
   val visibilityUnit: VisibilityUnit = VisibilityUnit.METERS,
   val autoRefreshEnabled: Boolean = true,
   val autoRefreshIntervalMinutes: Int = AutoRefreshInterval.ONE_MIN.minutes,
+  val nextAutoRefreshEpochMs: Long? = null,
+  val lastAutoRefreshUtc: String? = null,
   val favoriteIcaos: List<String> = emptyList(),
   val recentSearches: List<String> = emptyList(),
   val savedPresets: List<SavedWeatherPreset> = emptyList(),
@@ -266,9 +268,9 @@ class MeteoViewModel(
 
     startClockTicker()
     preloadCachedWeather()
+    scheduleAutoRefreshLoop()
     if (autoFetch) {
       fetchLiveForStation(defaultStation)
-      scheduleAutoRefreshLoop()
       startFavoriteMonitorLoop()
     }
   }
@@ -327,13 +329,28 @@ class MeteoViewModel(
 
   private fun scheduleAutoRefreshLoop() {
     autoRefreshJob?.cancel()
-    if (!autoFetch || !_uiState.value.autoRefreshEnabled) return
+    val stateSnapshot = _uiState.value
+    if (!stateSnapshot.autoRefreshEnabled) {
+      _uiState.update { it.copy(nextAutoRefreshEpochMs = null) }
+      return
+    }
+    val initialMin = AutoRefreshInterval.fromMinutes(stateSnapshot.autoRefreshIntervalMinutes).minutes
+    val initialDeadline = System.currentTimeMillis() + initialMin * 60_000L
+    _uiState.update { it.copy(nextAutoRefreshEpochMs = initialDeadline) }
+    if (!autoFetch) return
     autoRefreshJob = viewModelScope.launch {
       while (true) {
         val intervalMin = AutoRefreshInterval.fromMinutes(_uiState.value.autoRefreshIntervalMinutes).minutes
-        delay(intervalMin * 60_000L)
+        val delayMs = intervalMin * 60_000L
+        _uiState.update { it.copy(nextAutoRefreshEpochMs = System.currentTimeMillis() + delayMs) }
+        delay(delayMs)
         if (_uiState.value.autoRefreshEnabled) {
           fetchLiveForStation(_uiState.value.station)
+          if (_uiState.value.favoriteIcaos.isNotEmpty() ||
+            _uiState.value.alertConfig.resolvedVfrMonitoredIcaos(_uiState.value.favoriteIcaos).isNotEmpty()
+          ) {
+            checkFavoritesWeatherNow()
+          }
         }
       }
     }
@@ -686,13 +703,16 @@ class MeteoViewModel(
     _uiState.update { state ->
       if (state.autoRefreshEnabled == enabled) return@update state
       persistPreferences(
-        state.windUnit,
-        state.pressureUnit,
-        enabled,
-        state.autoRefreshIntervalMinutes,
-        state.isNightMode,
-        state.cloudAltitudeUnit,
-        state.visibilityUnit,
+        windUnit = state.windUnit,
+        pressureUnit = state.pressureUnit,
+        autoRefreshEnabled = enabled,
+        autoRefreshIntervalMinutes = state.autoRefreshIntervalMinutes,
+        isNightMode = state.isNightMode,
+        cloudAltitudeUnit = state.cloudAltitudeUnit,
+        visibilityUnit = state.visibilityUnit,
+        themeMode = state.themeMode,
+        preferredNightTheme = state.preferredNightTheme,
+        appLanguage = state.appLanguage,
       )
       val intervalLabel = AutoRefreshInterval.fromMinutes(state.autoRefreshIntervalMinutes).descriptionLabel
       val msg = if (enabled) {
@@ -714,13 +734,16 @@ class MeteoViewModel(
     _uiState.update { state ->
       if (state.autoRefreshIntervalMinutes == valid) return@update state
       persistPreferences(
-        state.windUnit,
-        state.pressureUnit,
-        state.autoRefreshEnabled,
-        valid,
-        state.isNightMode,
-        state.cloudAltitudeUnit,
-        state.visibilityUnit,
+        windUnit = state.windUnit,
+        pressureUnit = state.pressureUnit,
+        autoRefreshEnabled = state.autoRefreshEnabled,
+        autoRefreshIntervalMinutes = valid,
+        isNightMode = state.isNightMode,
+        cloudAltitudeUnit = state.cloudAltitudeUnit,
+        visibilityUnit = state.visibilityUnit,
+        themeMode = state.themeMode,
+        preferredNightTheme = state.preferredNightTheme,
+        appLanguage = state.appLanguage,
       )
       state.copy(
         autoRefreshIntervalMinutes = valid,
@@ -1811,6 +1834,7 @@ class MeteoViewModel(
             metarFetchSeq = state.metarFetchSeq + 1L,
             statusBanner = null,
             liveLocalClock = nowUtc,
+            lastAutoRefreshUtc = nowUtc,
             logs = updatedLogs,
             aiSummaryText = autoBriefing,
             aiSummaryError = null,

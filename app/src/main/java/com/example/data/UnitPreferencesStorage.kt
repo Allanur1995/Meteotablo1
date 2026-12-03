@@ -52,6 +52,25 @@ enum class AutoRefreshInterval(
   companion object {
     fun fromMinutes(minutes: Int): AutoRefreshInterval =
       entries.firstOrNull { it.minutes == minutes } ?: ONE_MIN
+
+    fun formatCountdown(
+      nextRefreshEpochMs: Long?,
+      enabled: Boolean,
+      language: AppLanguage,
+      nowMs: Long = System.currentTimeMillis(),
+    ): String {
+      if (!enabled || nextRefreshEpochMs == null) {
+        return when (language) {
+          AppLanguage.RU -> "РУЧН."
+          AppLanguage.EN -> "MANUAL"
+          AppLanguage.TK -> "ELKI"
+        }
+      }
+      val remainingSec = ((nextRefreshEpochMs - nowMs) / 1000L).coerceAtLeast(0L)
+      val mins = remainingSec / 60L
+      val secs = remainingSec % 60L
+      return String.format(java.util.Locale.US, "%02d:%02d", mins, secs)
+    }
   }
 }
 

@@ -52,12 +52,14 @@ import javax.swing.BorderFactory
 import javax.swing.Box
 import javax.swing.BoxLayout
 import javax.swing.JButton
+import javax.swing.JCheckBoxMenuItem
 import javax.swing.JComboBox
 import javax.swing.JFrame
 import javax.swing.JLabel
 import javax.swing.JMenuItem
 import javax.swing.JPanel
 import javax.swing.JPopupMenu
+import javax.swing.JSeparator
 import javax.swing.JScrollPane
 import javax.swing.JTextField
 import javax.swing.SwingConstants
@@ -718,7 +720,80 @@ class MeteoDesktopFrame(
       }
     }
     autoRefreshBadgeButton.addActionListener {
-      DesktopDialogs.showStationAndServerDialog(this, controller, initialTab = 2)
+      val menu = JPopupMenu()
+      val st = controller.state
+      val lang = st.appLanguage
+      val countdown = AutoRefreshInterval.formatCountdown(
+        nextRefreshEpochMs = st.nextAutoRefreshEpochMs,
+        enabled = st.autoRefreshEnabled,
+        language = lang,
+      )
+      menu.add(
+        JCheckBoxMenuItem(
+          if (st.autoRefreshEnabled) {
+            LocalizationManager.pick(
+              lang,
+              "Автообновление: ВКЛ (след. $countdown)",
+              "Auto-Refresh: ON (next $countdown)",
+              "Awtotäzeleme: AÇYK (indiki $countdown)",
+            )
+          } else {
+            LocalizationManager.pick(
+              lang,
+              "Автообновление: ВЫКЛ",
+              "Auto-Refresh: OFF",
+              "Awtotäzeleme: ÖÇÜK",
+            )
+          },
+          st.autoRefreshEnabled,
+        ).apply {
+          addActionListener { controller.setAutoRefreshEnabled(!st.autoRefreshEnabled) }
+        },
+      )
+      menu.add(JSeparator())
+      AutoRefreshInterval.entries.forEach { interval ->
+        val selected = interval.minutes == st.autoRefreshIntervalMinutes
+        val prefix = if (selected) "✓ " else "   "
+        val label = interval.localizedLabel(lang)
+        menu.add(
+          JMenuItem("$prefix$label").apply {
+            addActionListener {
+              controller.setAutoRefreshInterval(interval.minutes)
+              if (!controller.state.autoRefreshEnabled) {
+                controller.setAutoRefreshEnabled(true)
+              }
+            }
+          },
+        )
+      }
+      menu.add(JSeparator())
+      menu.add(
+        JMenuItem(
+          LocalizationManager.pick(
+            lang,
+            "↻ Обновить METAR/TAF сейчас",
+            "↻ Refresh METAR/TAF Now",
+            "↻ METAR/TAF häzir täzele",
+          ),
+        ).apply {
+          addActionListener { controller.refresh() }
+        },
+      )
+      menu.add(
+        JMenuItem(
+          LocalizationManager.pick(
+            lang,
+            "Настройки сервера, прокси и интервала...",
+            "Server, Proxy & Interval Settings...",
+            "Serwer, proksi we interwal sazlamalary...",
+          ),
+        ).apply {
+          addActionListener {
+            DesktopDialogs.showStationAndServerDialog(this@MeteoDesktopFrame, controller, initialTab = 2)
+          }
+        },
+      )
+      menu.show(autoRefreshBadgeButton, 0, autoRefreshBadgeButton.height)
     }
     leftRunwayCombo.addActionListener {
       if (suppressingEvents) return@addActionListener
