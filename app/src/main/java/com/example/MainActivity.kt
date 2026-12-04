@@ -34,6 +34,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.data.SharedPreferencesAirportRunwaysStorage
 import com.example.data.SharedPreferencesFavoriteStorage
 import com.example.data.SharedPreferencesRecentSearchesStorage
+import com.example.data.SharedPreferencesSchemaMigrator
 import com.example.data.SharedPreferencesServerConfigStorage
 import com.example.data.SharedPreferencesUnitPreferencesStorage
 import com.example.data.SharedPreferencesWeatherAlertStorage
@@ -68,6 +69,7 @@ class MainActivity : ComponentActivity() {
         factory = object : ViewModelProvider.Factory {
           @Suppress("UNCHECKED_CAST")
           override fun <T : ViewModel> create(modelClass: Class<T>): T {
+            val clearV1Caches = SharedPreferencesSchemaMigrator(applicationContext).consumePendingV1CacheCleanup()
             return MeteoViewModel(
               favoriteStorage = SharedPreferencesFavoriteStorage(applicationContext),
               serverConfigStorage = SharedPreferencesServerConfigStorage(applicationContext),

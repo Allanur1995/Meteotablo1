@@ -286,12 +286,18 @@ object DesktopDialogs {
   private fun autoRefreshLabel(interval: AutoRefreshInterval, lang: AppLanguage): String = when (lang) {
     AppLanguage.RU -> interval.label
     AppLanguage.EN -> when (interval) {
+      AutoRefreshInterval.TEN_SEC -> "Every 10 sec"
+      AutoRefreshInterval.TWENTY_SEC -> "Every 20 sec"
+      AutoRefreshInterval.THIRTY_SEC -> "Every 30 sec"
       AutoRefreshInterval.ONE_MIN -> "Every 60 sec (1 min)"
       AutoRefreshInterval.FIVE_MIN -> "Every 5 min"
       AutoRefreshInterval.FIFTEEN_MIN -> "Every 15 min"
       AutoRefreshInterval.THIRTY_MIN -> "Every 30 min"
     }
     AppLanguage.TK -> when (interval) {
+      AutoRefreshInterval.TEN_SEC -> "Her 10 sek"
+      AutoRefreshInterval.TWENTY_SEC -> "Her 20 sek"
+      AutoRefreshInterval.THIRTY_SEC -> "Her 30 sek"
       AutoRefreshInterval.ONE_MIN -> "Her 60 sek (1 min)"
       AutoRefreshInterval.FIVE_MIN -> "Her 5 min"
       AutoRefreshInterval.FIFTEEN_MIN -> "Her 15 min"
@@ -975,7 +981,6 @@ object DesktopDialogs {
           ),
         )
         appendLine("Email: ${AuthorBrand.AUTHOR_EMAIL}")
-        appendLine("GitHub: ${AuthorBrand.AUTHOR_URL}")
         appendLine(
           tr(
             lang,

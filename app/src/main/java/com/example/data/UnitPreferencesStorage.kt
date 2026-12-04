@@ -8,27 +8,37 @@ import com.example.model.VisibilityUnit
 import com.example.model.WindSpeedUnit
 
 enum class AutoRefreshInterval(
+  val seconds: Int,
   val minutes: Int,
   val label: String,
 ) {
-  ONE_MIN(1, "60 сек"),
-  FIVE_MIN(5, "5 мин"),
-  FIFTEEN_MIN(15, "15 мин"),
-  THIRTY_MIN(30, "30 мин");
+  TEN_SEC(10, 0, "10 сек"),
+  TWENTY_SEC(20, 0, "20 сек"),
+  THIRTY_SEC(30, 0, "30 сек"),
+  ONE_MIN(60, 1, "60 сек"),
+  FIVE_MIN(300, 5, "5 мин"),
+  FIFTEEN_MIN(900, 15, "15 мин"),
+  THIRTY_MIN(1800, 30, "30 мин");
+
+  val millis: Long
+    get() = seconds * 1000L
+
+  val tagKey: String
+    get() = if (minutes >= 1) minutes.toString() else "${seconds}s"
 
   val shortLabel: String
-    get() = if (minutes == 1) "60с" else "${minutes}м"
+    get() = if (minutes <= 1) "${seconds}с" else "${minutes}м"
 
   val descriptionLabel: String
-    get() = if (minutes == 1) "60 сек" else "$minutes мин"
+    get() = if (minutes <= 1) "$seconds сек" else "$minutes мин"
 
   fun localizedLabel(isEnglish: Boolean): String =
     localizedLabel(if (isEnglish) AppLanguage.EN else AppLanguage.RU)
 
   fun localizedLabel(language: AppLanguage): String = when (language) {
     AppLanguage.RU -> label
-    AppLanguage.EN -> if (minutes == 1) "60 sec" else "$minutes min"
-    AppLanguage.TK -> if (minutes == 1) "60 sek" else "$minutes min"
+    AppLanguage.EN -> if (minutes <= 1) "$seconds sec" else "$minutes min"
+    AppLanguage.TK -> if (minutes <= 1) "$seconds sek" else "$minutes min"
   }
 
   fun localizedShortLabel(isEnglish: Boolean): String =
@@ -36,8 +46,8 @@ enum class AutoRefreshInterval(
 
   fun localizedShortLabel(language: AppLanguage): String = when (language) {
     AppLanguage.RU -> shortLabel
-    AppLanguage.EN -> if (minutes == 1) "60s" else "${minutes}m"
-    AppLanguage.TK -> if (minutes == 1) "60s" else "${minutes}m"
+    AppLanguage.EN -> if (minutes <= 1) "${seconds}s" else "${minutes}m"
+    AppLanguage.TK -> if (minutes <= 1) "${seconds}s" else "${minutes}m"
   }
 
   fun localizedDescriptionLabel(isEnglish: Boolean): String =
@@ -45,13 +55,25 @@ enum class AutoRefreshInterval(
 
   fun localizedDescriptionLabel(language: AppLanguage): String = when (language) {
     AppLanguage.RU -> descriptionLabel
-    AppLanguage.EN -> if (minutes == 1) "60 sec" else "$minutes min"
-    AppLanguage.TK -> if (minutes == 1) "60 sek" else "$minutes min"
+    AppLanguage.EN -> if (minutes <= 1) "$seconds sec" else "$minutes min"
+    AppLanguage.TK -> if (minutes <= 1) "$seconds sek" else "$minutes min"
   }
 
   companion object {
-    fun fromMinutes(minutes: Int): AutoRefreshInterval =
-      entries.firstOrNull { it.minutes == minutes } ?: ONE_MIN
+    fun fromMinutes(minutes: Int): AutoRefreshInterval = when {
+      minutes < 0 -> fromSeconds(-minutes)
+      minutes == 0 -> ONE_MIN
+      else -> entries.firstOrNull { it.minutes == minutes && it.seconds >= 60 } ?: ONE_MIN
+    }
+
+    fun fromSeconds(seconds: Int): AutoRefreshInterval =
+      entries.firstOrNull { it.seconds == seconds } ?: ONE_MIN
+
+    fun resolve(seconds: Int?, minutes: Int?): AutoRefreshInterval {
+      if (seconds != null && seconds > 0) return fromSeconds(seconds)
+      if (minutes != null && minutes < 0) return fromSeconds(-minutes)
+      return fromMinutes(minutes ?: ONE_MIN.minutes)
+    }
 
     fun formatCountdown(
       nextRefreshEpochMs: Long?,
@@ -85,7 +107,11 @@ data class UnitPreferences(
   val themeMode: CockpitThemeMode = if (isNightMode) CockpitThemeMode.NIGHT_RED else CockpitThemeMode.DAY,
   val preferredNightTheme: CockpitThemeMode = CockpitThemeMode.NIGHT_RED,
   val appLanguage: AppLanguage = AppLanguage.RU,
+  val autoRefreshIntervalSeconds: Int = 0,
 ) {
+  fun resolvedAutoRefreshInterval(): AutoRefreshInterval =
+    AutoRefreshInterval.resolve(autoRefreshIntervalSeconds, autoRefreshIntervalMinutes)
+
   fun resolvedThemeMode(): CockpitThemeMode =
     if (isNightMode && !themeMode.isNight) preferredNightTheme else themeMode
 }

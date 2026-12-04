@@ -1817,6 +1817,7 @@ fun MetarTafFooter(
           .weight(1f)
           .background(palette.fieldBackground)
           .border(1.dp, palette.border)
+          .horizontalScroll(rememberScrollState())
           .padding(horizontal = 8.dp, vertical = boxPadV),
       ) {
         Text(
@@ -1825,8 +1826,7 @@ fun MetarTafFooter(
           fontSize = textFontSize,
           fontFamily = FontFamily.Monospace,
           lineHeight = textLineHeight,
-          maxLines = if (compactMode) 3 else 5,
-          overflow = TextOverflow.Ellipsis,
+          maxLines = 1,
         )
       }
     }
@@ -1854,6 +1854,7 @@ fun MetarTafFooter(
           .weight(1f)
           .background(palette.fieldBackground)
           .border(1.dp, palette.border)
+          .horizontalScroll(rememberScrollState())
           .padding(horizontal = 8.dp, vertical = boxPadV),
       ) {
         Text(
@@ -1862,8 +1863,7 @@ fun MetarTafFooter(
           fontSize = textFontSize,
           fontFamily = FontFamily.Monospace,
           lineHeight = textLineHeight,
-          maxLines = if (compactMode) 3 else 4,
-          overflow = TextOverflow.Ellipsis,
+          maxLines = 1,
         )
       }
     }

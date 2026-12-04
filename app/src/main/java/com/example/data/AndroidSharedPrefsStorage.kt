@@ -237,11 +237,12 @@ class SharedPreferencesUnitPreferencesStorage(
         com.example.model.VisibilityUnit.METERS
       }
     val autoRefreshEnabled = prefs.getBoolean(KEY_AUTO_REFRESH_ENABLED, true)
+    val rawSeconds = prefs.getInt(KEY_AUTO_REFRESH_INTERVAL_SECONDS, 0)
     val rawInterval = prefs.getInt(
       KEY_AUTO_REFRESH_INTERVAL_MINUTES,
       AutoRefreshInterval.ONE_MIN.minutes,
     )
-    val autoRefreshInterval = AutoRefreshInterval.fromMinutes(rawInterval).minutes
+    val resolvedInterval = AutoRefreshInterval.resolve(rawSeconds, rawInterval)
     val isNightMode = prefs.getBoolean(KEY_IS_NIGHT_MODE, false)
     val preferredNightRaw = prefs.getString(KEY_PREFERRED_NIGHT_THEME, null)
     val preferredNight = com.example.model.CockpitThemeMode.fromId(preferredNightRaw, fallbackNight = true)
@@ -259,18 +260,19 @@ class SharedPreferencesUnitPreferencesStorage(
       windUnit = wind,
       pressureUnit = pressure,
       autoRefreshEnabled = autoRefreshEnabled,
-      autoRefreshIntervalMinutes = autoRefreshInterval,
+      autoRefreshIntervalMinutes = resolvedInterval.minutes,
       isNightMode = themeMode.isNight,
       cloudAltitudeUnit = cloudAlt,
       visibilityUnit = vis,
       themeMode = themeMode,
       preferredNightTheme = preferredNight,
       appLanguage = appLanguage,
+      autoRefreshIntervalSeconds = resolvedInterval.seconds,
     )
   }
 
   override fun savePreferences(preferences: UnitPreferences) {
-    val validInterval = AutoRefreshInterval.fromMinutes(preferences.autoRefreshIntervalMinutes).minutes
+    val validInterval = preferences.resolvedAutoRefreshInterval()
     val resolvedTheme = preferences.resolvedThemeMode()
     val resolvedNightPref = if (resolvedTheme.isNight) {
       resolvedTheme
@@ -285,7 +287,8 @@ class SharedPreferencesUnitPreferencesStorage(
       .putString(KEY_CLOUD_ALTITUDE_UNIT, preferences.cloudAltitudeUnit.name)
       .putString(KEY_VISIBILITY_UNIT, preferences.visibilityUnit.name)
       .putBoolean(KEY_AUTO_REFRESH_ENABLED, preferences.autoRefreshEnabled)
-      .putInt(KEY_AUTO_REFRESH_INTERVAL_MINUTES, validInterval)
+      .putInt(KEY_AUTO_REFRESH_INTERVAL_MINUTES, validInterval.minutes)
+      .putInt(KEY_AUTO_REFRESH_INTERVAL_SECONDS, validInterval.seconds)
       .putBoolean(KEY_IS_NIGHT_MODE, resolvedTheme.isNight)
       .putString(KEY_THEME_MODE, resolvedTheme.id)
       .putString(KEY_PREFERRED_NIGHT_THEME, resolvedNightPref.id)
@@ -301,10 +304,49 @@ class SharedPreferencesUnitPreferencesStorage(
     const val KEY_VISIBILITY_UNIT = "preferred_visibility_unit"
     const val KEY_AUTO_REFRESH_ENABLED = "auto_refresh_enabled"
     const val KEY_AUTO_REFRESH_INTERVAL_MINUTES = "auto_refresh_interval_minutes"
+    const val KEY_AUTO_REFRESH_INTERVAL_SECONDS = "auto_refresh_interval_seconds"
     const val KEY_IS_NIGHT_MODE = "is_night_mode"
     const val KEY_THEME_MODE = "cockpit_theme_mode"
     const val KEY_PREFERRED_NIGHT_THEME = "preferred_night_theme_mode"
     const val KEY_APP_LANGUAGE = "app_language_code"
+  }
+}
+
+class SharedPreferencesSchemaMigrator(
+  context: Context,
+) {
+  private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+  /**
+   * Detects an upgrade from v1 (schema < [com.example.model.AuthorBrand.SCHEMA_VERSION]) and
+   * marks stale v1 weather/wind caches for one-time cleanup while strictly preserving
+   * server credentials, proxy configuration, favorites, and user preferences.
+   */
+  fun consumePendingV1CacheCleanup(): Boolean {
+    val recorded = prefs.getInt(KEY_SCHEMA_VERSION, 0)
+    if (recorded < com.example.model.AuthorBrand.SCHEMA_VERSION) {
+      val allKeys = prefs.all.keys
+      val hasPriorV1Data = allKeys.any { it != KEY_SCHEMA_VERSION && it != KEY_PENDING_V2_CLEANUP }
+      val editor = prefs.edit().putInt(KEY_SCHEMA_VERSION, com.example.model.AuthorBrand.SCHEMA_VERSION)
+      if (hasPriorV1Data) {
+        editor
+          .remove("wind_history_by_icao_json")
+          .remove("weather_history_24h_by_icao_json")
+          .putBoolean(KEY_PENDING_V2_CLEANUP, true)
+      }
+      editor.apply()
+    }
+    val pending = prefs.getBoolean(KEY_PENDING_V2_CLEANUP, false)
+    if (pending) {
+      prefs.edit().putBoolean(KEY_PENDING_V2_CLEANUP, false).apply()
+    }
+    return pending
+  }
+
+  private companion object {
+    const val PREFS_NAME = "meteotablo_prefs"
+    const val KEY_SCHEMA_VERSION = "app_schema_version"
+    const val KEY_PENDING_V2_CLEANUP = "pending_v2_cache_cleanup"
   }
 }
 

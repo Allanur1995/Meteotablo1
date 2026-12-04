@@ -402,4 +402,85 @@ object UnitConverter {
       }
     }
   }
+
+  enum class LengthUnit(val label: String, val ruLabel: String, val tkLabel: String) {
+    METERS("м", "Метры", "Metr"),
+    FEET("ft", "Футы", "Fut"),
+    KILOMETERS("km", "Километры", "Kilometr"),
+    NAUTICAL_MILES("NM", "Морские мили", "Deňiz mili"),
+    STATUTE_MILES("SM", "Сухопутные мили", "Gury ýer mili");
+
+    fun localizedLabel(lang: com.example.model.AppLanguage): String = when (lang) {
+      com.example.model.AppLanguage.RU -> ruLabel
+      com.example.model.AppLanguage.EN -> label
+      com.example.model.AppLanguage.TK -> tkLabel
+    }
+  }
+
+  enum class AngleUnit(val label: String, val ruLabel: String, val tkLabel: String) {
+    DEGREES("°", "Градусы", "Gradus"),
+    RADIANS("rad", "Радианы", "Radian");
+
+    fun localizedLabel(lang: com.example.model.AppLanguage): String = when (lang) {
+      com.example.model.AppLanguage.RU -> ruLabel
+      com.example.model.AppLanguage.EN -> label
+      com.example.model.AppLanguage.TK -> tkLabel
+    }
+  }
+
+  enum class SpeedCalcUnit(val label: String, val ruLabel: String, val tkLabel: String) {
+    KNOTS("kt", "Узлы", "Uzyl"),
+    MPS("m/s", "м/с", "m/s"),
+    KPH("km/h", "км/ч", "km/sag"),
+    MPH("mph", "миль/ч", "mil/sag");
+
+    fun localizedLabel(lang: com.example.model.AppLanguage): String = when (lang) {
+      com.example.model.AppLanguage.RU -> ruLabel
+      com.example.model.AppLanguage.EN -> label
+      com.example.model.AppLanguage.TK -> tkLabel
+    }
+  }
+
+  fun convertLength(value: Double, from: LengthUnit, to: LengthUnit): Double {
+    if (from == to) return value
+    val meters = when (from) {
+      LengthUnit.METERS -> value
+      LengthUnit.FEET -> value * 0.3048
+      LengthUnit.KILOMETERS -> value * 1000.0
+      LengthUnit.NAUTICAL_MILES -> value * 1852.0
+      LengthUnit.STATUTE_MILES -> value * 1609.344
+    }
+    return when (to) {
+      LengthUnit.METERS -> meters
+      LengthUnit.FEET -> meters / 0.3048
+      LengthUnit.KILOMETERS -> meters / 1000.0
+      LengthUnit.NAUTICAL_MILES -> meters / 1852.0
+      LengthUnit.STATUTE_MILES -> meters / 1609.344
+    }
+  }
+
+  fun convertAngle(value: Double, from: AngleUnit, to: AngleUnit): Double {
+    if (from == to) return value
+    return if (from == AngleUnit.DEGREES) {
+      value * (kotlin.math.PI / 180.0)
+    } else {
+      value * (180.0 / kotlin.math.PI)
+    }
+  }
+
+  fun convertSpeedAdvanced(value: Double, from: SpeedCalcUnit, to: SpeedCalcUnit): Double {
+    if (from == to) return value
+    val knots = when (from) {
+      SpeedCalcUnit.KNOTS -> value
+      SpeedCalcUnit.MPS -> value * 1.94384449
+      SpeedCalcUnit.KPH -> value / 1.852
+      SpeedCalcUnit.MPH -> value / 1.150779
+    }
+    return when (to) {
+      SpeedCalcUnit.KNOTS -> knots
+      SpeedCalcUnit.MPS -> knots / 1.94384449
+      SpeedCalcUnit.KPH -> knots * 1.852
+      SpeedCalcUnit.MPH -> knots * 1.150779
+    }
+  }
 }

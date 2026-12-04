@@ -372,13 +372,15 @@ DataSourceMode.AUTO_IP_FIRST -> {
     language: AppLanguage = AppLanguage.RU,
   ): Pair<FetchResult?, String?> {
     return try {
-      val response = publicNetworkManager.fetchLatestWeather(
-        icao = icao,
-        useAviationWeatherGov = serverConfig.useAviationWeatherGov,
-        useNoaaTgftp = serverConfig.useNoaaTgftp,
-        useVatsimMetar = serverConfig.useVatsimMetar,
-        logs = logs,
-      ) ?: return null to "Нет актуального METAR для $icao на интернет-сайтах"
+      val response = kotlinx.coroutines.withTimeout(12_000L) {
+        publicNetworkManager.fetchLatestWeather(
+          icao = icao,
+          useAviationWeatherGov = serverConfig.useAviationWeatherGov,
+          useNoaaTgftp = serverConfig.useNoaaTgftp,
+          useVatsimMetar = serverConfig.useVatsimMetar,
+          logs = logs,
+        )
+      } ?: return null to "Нет актуального METAR для $icao на интернет-сайтах"
 
       var resolvedStation = station
       if (response.resolvedLat != null &&
@@ -403,6 +405,13 @@ DataSourceMode.AUTO_IP_FIRST -> {
       )
       logs.add("Успешно декодирован $icao с ${response.sourceLabel} (${decoded.observationTimeUtc})")
       FetchResult(decoded, resolvedStation, logs) to null
+    } catch (e: kotlinx.coroutines.CancellationException) {
+      if (e is kotlinx.coroutines.TimeoutCancellationException) {
+        logs.add("Таймаут интернет-источников (12с)")
+        null to "Превышено время ожидания интернет-сайтов"
+      } else {
+        throw e
+      }
     } catch (e: Exception) {
       val msg = e.message ?: e::class.simpleName ?: "Ошибка интернет-источников"
       logs.add("Ошибка интернет-источников: $msg")

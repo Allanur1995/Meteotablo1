@@ -841,7 +841,10 @@ class CustomMeteoServerClient {
     val body = readBody(resp)
     val resolvedUrl = resp.raw().request.url
     logs.add("WDR HTTP ${resp.code()} (${body.length} символов)")
-    if (!resp.isSuccessful || body.isBlank() || isLoginFormHtml(body)) {
+    if (!resp.isSuccessful || body.isBlank() || isLoginFormHtml(body) ||
+      body.contains("cgi-lib.pl", ignoreCase = true) ||
+      body.contains("Unknown Content-type", ignoreCase = true)
+    ) {
       return null
     }
     return resolvedUrl to body

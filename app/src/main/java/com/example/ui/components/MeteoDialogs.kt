@@ -66,6 +66,8 @@ import com.example.data.CustomMeteoServerClient
 import com.example.data.DataSourceMode
 import com.example.data.ProxyMode
 import com.example.data.ServerConfig
+import com.example.domain.UnitConverter
+import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -934,11 +936,6 @@ fun StationAndMetarDialog(
               fontSize = 12.sp,
             )
             Text(
-              text = "GitHub: ${AuthorBrand.AUTHOR_URL}",
-              color = palette.textSecondary,
-              fontSize = 12.sp,
-            )
-            Text(
               text = AuthorBrand.OWNERSHIP_NOTICE,
               color = palette.textSecondary,
               fontSize = 11.sp,
@@ -1542,4 +1539,326 @@ fun WeatherAlertsDialog(
     },
   )
 }
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun UniversalCalculatorDialog(
+  onDismiss: () -> Unit,
+) {
+  val palette = LocalMeteoPalette.current
+  val lang = LocalAppLanguage.current
+  var activeCategory by remember { mutableStateOf(0) } // 0: Length, 1: Speed, 2: Pressure, 3: Angle
+  var inputValue by remember { mutableStateOf("100") }
+  
+  // Length state
+  var lenFrom by remember { mutableStateOf(UnitConverter.LengthUnit.METERS) }
+  var lenTo by remember { mutableStateOf(UnitConverter.LengthUnit.FEET) }
+
+  // Speed state
+  var spdFrom by remember { mutableStateOf(UnitConverter.SpeedCalcUnit.KNOTS) }
+  var spdTo by remember { mutableStateOf(UnitConverter.SpeedCalcUnit.MPS) }
+
+  // Pressure state
+  var prsFrom by remember { mutableStateOf(UnitConverter.PressureCalcUnit.HPA) }
+  var prsTo by remember { mutableStateOf(UnitConverter.PressureCalcUnit.INHG) }
+
+  // Angle state
+  var angFrom by remember { mutableStateOf(UnitConverter.AngleUnit.DEGREES) }
+  var angTo by remember { mutableStateOf(UnitConverter.AngleUnit.RADIANS) }
+
+  val numVal = inputValue.replace(',', '.').toDoubleOrNull() ?: 0.0
+
+  val convertedResult = when (activeCategory) {
+    0 -> UnitConverter.convertLength(numVal, lenFrom, lenTo)
+    1 -> UnitConverter.convertSpeedAdvanced(numVal, spdFrom, spdTo)
+    2 -> UnitConverter.convertPressureCalc(numVal, prsFrom, prsTo)
+    else -> UnitConverter.convertAngle(numVal, angFrom, angTo)
+  }
+
+  AlertDialog(
+    onDismissRequest = onDismiss,
+    title = {
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+        modifier = Modifier.fillMaxWidth(),
+      ) {
+        Text(
+          text = tr("Универсальный калькулятор-конвертер", "Universal Unit Calculator", "Ähli taraplaýyn öwrüji kalkulýator"),
+          fontSize = 16.sp,
+          fontWeight = FontWeight.Bold,
+        )
+      }
+    },
+    text = {
+      Column(
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier
+          .fillMaxWidth()
+          .heightIn(max = 440.dp)
+          .verticalScroll(rememberScrollState())
+          .testTag("universal_calculator_dialog"),
+      ) {
+        // Category tabs
+        Row(
+          horizontalArrangement = Arrangement.spacedBy(4.dp),
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          val catNames = listOf(
+            tr("Дистанция", "Length", "Uzaklyk"),
+            tr("Скорость", "Speed", "Tizlik"),
+            tr("Давление", "Pressure", "Basyş"),
+            tr("Угол / Градус", "Angle", "Gradus"),
+          )
+          catNames.forEachIndexed { idx, name ->
+            val isSel = activeCategory == idx
+            Box(
+              contentAlignment = Alignment.Center,
+              modifier = Modifier
+                .weight(1f)
+                .testTag("calc_cat_$idx")
+                .clip(RoundedCornerShape(4.dp))
+                .background(if (isSel) palette.buttonActiveBackground else palette.secondaryFieldBackground)
+                .border(
+                  width = if (isSel) 1.5.dp else 1.dp,
+                  color = if (isSel) palette.accentCyan else palette.border,
+                  shape = RoundedCornerShape(4.dp),
+                )
+                .clickable { activeCategory = idx }
+                .padding(vertical = 8.dp, horizontal = 4.dp),
+            ) {
+              Text(
+                text = name,
+                color = if (isSel) palette.textPrimary else palette.textSecondary,
+                fontSize = 11.sp,
+                fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
+                maxLines = 1,
+              )
+            }
+          }
+        }
+
+        Spacer(modifier = Modifier.height(2.dp))
+
+        // From / To Unit Pickers
+        Row(
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          Column(modifier = Modifier.weight(1f)) {
+            Text(tr("Из единицы:", "From unit:"), color = palette.textSecondary, fontSize = 10.5.sp)
+            Spacer(modifier = Modifier.height(2.dp))
+            FlowRow(
+              horizontalArrangement = Arrangement.spacedBy(4.dp),
+              verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+              when (activeCategory) {
+                0 -> UnitConverter.LengthUnit.entries.forEach { u ->
+                  val sel = u == lenFrom
+                  Text(
+                    text = u.localizedLabel(lang),
+                    color = palette.textPrimary,
+                    fontSize = 10.sp,
+                    fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal,
+                    modifier = Modifier
+                      .clip(RoundedCornerShape(3.dp))
+                      .background(if (sel) palette.buttonActiveBackground else palette.fieldBackground)
+                      .border(1.dp, if (sel) palette.borderStrong else palette.border, RoundedCornerShape(3.dp))
+                      .clickable { lenFrom = u }
+                      .padding(horizontal = 6.dp, vertical = 4.dp),
+                  )
+                }
+                1 -> UnitConverter.SpeedCalcUnit.entries.forEach { u ->
+                  val sel = u == spdFrom
+                  Text(
+                    text = u.localizedLabel(lang),
+                    color = palette.textPrimary,
+                    fontSize = 10.sp,
+                    fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal,
+                    modifier = Modifier
+                      .clip(RoundedCornerShape(3.dp))
+                      .background(if (sel) palette.buttonActiveBackground else palette.fieldBackground)
+                      .border(1.dp, if (sel) palette.borderStrong else palette.border, RoundedCornerShape(3.dp))
+                      .clickable { spdFrom = u }
+                      .padding(horizontal = 6.dp, vertical = 4.dp),
+                  )
+                }
+                2 -> UnitConverter.PressureCalcUnit.entries.forEach { u ->
+                  val sel = u == prsFrom
+                  Text(
+                    text = u.localizedLabel(lang),
+                    color = palette.textPrimary,
+                    fontSize = 10.sp,
+                    fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal,
+                    modifier = Modifier
+                      .clip(RoundedCornerShape(3.dp))
+                      .background(if (sel) palette.buttonActiveBackground else palette.fieldBackground)
+                      .border(1.dp, if (sel) palette.borderStrong else palette.border, RoundedCornerShape(3.dp))
+                      .clickable { prsFrom = u }
+                      .padding(horizontal = 6.dp, vertical = 4.dp),
+                  )
+                }
+                else -> UnitConverter.AngleUnit.entries.forEach { u ->
+                  val sel = u == angFrom
+                  Text(
+                    text = u.localizedLabel(lang),
+                    color = palette.textPrimary,
+                    fontSize = 10.sp,
+                    fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal,
+                    modifier = Modifier
+                      .clip(RoundedCornerShape(3.dp))
+                      .background(if (sel) palette.buttonActiveBackground else palette.fieldBackground)
+                      .border(1.dp, if (sel) palette.borderStrong else palette.border, RoundedCornerShape(3.dp))
+                      .clickable { angFrom = u }
+                      .padding(horizontal = 6.dp, vertical = 4.dp),
+                  )
+                }
+              }
+            }
+          }
+
+          Column(modifier = Modifier.weight(1f)) {
+            Text(tr("В единицу:", "To unit:"), color = palette.textSecondary, fontSize = 10.5.sp)
+            Spacer(modifier = Modifier.height(2.dp))
+            FlowRow(
+              horizontalArrangement = Arrangement.spacedBy(4.dp),
+              verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+              when (activeCategory) {
+                0 -> UnitConverter.LengthUnit.entries.forEach { u ->
+                  val sel = u == lenTo
+                  Text(
+                    text = u.localizedLabel(lang),
+                    color = palette.textPrimary,
+                    fontSize = 10.sp,
+                    fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal,
+                    modifier = Modifier
+                      .clip(RoundedCornerShape(3.dp))
+                      .background(if (sel) palette.buttonActiveBackground else palette.fieldBackground)
+                      .border(1.dp, if (sel) palette.borderStrong else palette.border, RoundedCornerShape(3.dp))
+                      .clickable { lenTo = u }
+                      .padding(horizontal = 6.dp, vertical = 4.dp),
+                  )
+                }
+                1 -> UnitConverter.SpeedCalcUnit.entries.forEach { u ->
+                  val sel = u == spdTo
+                  Text(
+                    text = u.localizedLabel(lang),
+                    color = palette.textPrimary,
+                    fontSize = 10.sp,
+                    fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal,
+                    modifier = Modifier
+                      .clip(RoundedCornerShape(3.dp))
+                      .background(if (sel) palette.buttonActiveBackground else palette.fieldBackground)
+                      .border(1.dp, if (sel) palette.borderStrong else palette.border, RoundedCornerShape(3.dp))
+                      .clickable { spdTo = u }
+                      .padding(horizontal = 6.dp, vertical = 4.dp),
+                  )
+                }
+                2 -> UnitConverter.PressureCalcUnit.entries.forEach { u ->
+                  val sel = u == prsTo
+                  Text(
+                    text = u.localizedLabel(lang),
+                    color = palette.textPrimary,
+                    fontSize = 10.sp,
+                    fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal,
+                    modifier = Modifier
+                      .clip(RoundedCornerShape(3.dp))
+                      .background(if (sel) palette.buttonActiveBackground else palette.fieldBackground)
+                      .border(1.dp, if (sel) palette.borderStrong else palette.border, RoundedCornerShape(3.dp))
+                      .clickable { prsTo = u }
+                      .padding(horizontal = 6.dp, vertical = 4.dp),
+                  )
+                }
+                else -> UnitConverter.AngleUnit.entries.forEach { u ->
+                  val sel = u == angTo
+                  Text(
+                    text = u.localizedLabel(lang),
+                    color = palette.textPrimary,
+                    fontSize = 10.sp,
+                    fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal,
+                    modifier = Modifier
+                      .clip(RoundedCornerShape(3.dp))
+                      .background(if (sel) palette.buttonActiveBackground else palette.fieldBackground)
+                      .border(1.dp, if (sel) palette.borderStrong else palette.border, RoundedCornerShape(3.dp))
+                      .clickable { angTo = u }
+                      .padding(horizontal = 6.dp, vertical = 4.dp),
+                  )
+                }
+              }
+            }
+          }
+        }
+
+        Spacer(modifier = Modifier.height(4.dp))
+
+        // Input & Output display
+        Row(
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          Column(
+            modifier = Modifier
+              .weight(1f)
+              .background(palette.secondaryFieldBackground, RoundedCornerShape(6.dp))
+              .border(1.dp, palette.border, RoundedCornerShape(6.dp))
+              .padding(8.dp),
+          ) {
+            Text(tr("Значение:", "Input:"), color = palette.textSecondary, fontSize = 10.sp)
+            Text(
+              text = inputValue.ifEmpty { "0" },
+              color = palette.textPrimary,
+              fontSize = 18.sp,
+              fontFamily = FontFamily.Monospace,
+              fontWeight = FontWeight.Bold,
+              maxLines = 1,
+            )
+          }
+
+          Column(
+            modifier = Modifier
+              .weight(1f)
+              .background(palette.buttonActiveBackground, RoundedCornerShape(6.dp))
+              .border(1.5.dp, palette.accentCyan, RoundedCornerShape(6.dp))
+              .padding(8.dp),
+          ) {
+            Text(tr("Результат:", "Result:"), color = palette.accentCyan, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+            Text(
+              text = String.format(Locale.US, "%.4f", convertedResult).trimEnd('0').trimEnd('.'),
+              color = palette.textPrimary,
+              fontSize = 18.sp,
+              fontFamily = FontFamily.Monospace,
+              fontWeight = FontWeight.ExtraBold,
+              maxLines = 1,
+            )
+          }
+        }
+
+        Spacer(modifier = Modifier.height(4.dp))
+
+        // Calculator Keypad
+        CalculatorKeypad(
+          onKeyPress = { key ->
+            inputValue = UnitConverter.applyCalculatorKey(
+              current = inputValue,
+              key = key,
+              allowNegative = activeCategory == 2 || activeCategory == 3,
+            )
+          },
+          tagPrefix = "univ_calc",
+          allowNegative = activeCategory == 2 || activeCategory == 3,
+        )
+      }
+    },
+    confirmButton = {
+      Button(
+        onClick = onDismiss,
+        modifier = Modifier.testTag("univ_calc_close_button"),
+      ) {
+        Text(tr("Готово", "Done"))
+      }
+    },
+  )
+}
+
 
