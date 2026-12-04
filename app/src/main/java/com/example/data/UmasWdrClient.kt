@@ -1,6 +1,7 @@
 package com.example.data
 
 import com.example.network.NetworkProxyHelper
+import com.example.network.RawFormContentTypeInterceptor
 import com.example.network.SessionCookieJar
 import java.nio.charset.Charset
 import java.util.concurrent.TimeUnit
@@ -77,6 +78,7 @@ class UmasWdrClient(
     NetworkProxyHelper.applyProxy(
       OkHttpClient.Builder()
         .cookieJar(cookieJar)
+        .addInterceptor(RawFormContentTypeInterceptor())
         .protocols(listOf(Protocol.HTTP_1_1))
         .followRedirects(true)
         .followSslRedirects(true)
@@ -111,6 +113,7 @@ class UmasWdrClient(
     return NetworkProxyHelper.applyProxy(
       OkHttpClient.Builder()
         .cookieJar(cookieJar)
+        .addInterceptor(RawFormContentTypeInterceptor())
         .protocols(listOf(Protocol.HTTP_1_1))
         .followRedirects(true)
         .followSslRedirects(true)
@@ -171,6 +174,19 @@ class UmasWdrClient(
           reachable = true,
           httpCode = postCode,
           errorMessage = "WDR POST вернул HTTP $postCode ($hostLabel)",
+        )
+      }
+      if (postHtml.contains("cgi-lib.pl", ignoreCase = true)) {
+        val preview = stripHtmlPreserveLines(postHtml).replace(Regex("\\s+"), " ").take(140)
+        logs.add("WDR CGI ошибка: $preview")
+        return WdrFetchResult(
+          rawMetar = null,
+          rawTaf = null,
+          hostLabel = hostLabel,
+          logs = logs,
+          reachable = true,
+          httpCode = postCode,
+          errorMessage = "Ошибка WDR CGI: $preview",
         )
       }
 
@@ -440,8 +456,10 @@ class UmasWdrClient(
           "User-Agent" to BROWSER_USER_AGENT,
           "Cache-Control" to "no-cache",
           "Pragma" to "no-cache",
+          "Accept" to "text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.8",
         ),
         logs = logs,
+        cookieJar = cookieJar,
       )
       if (urlConnRes != null && urlConnRes.first in 200..299 && urlConnRes.second.isNotBlank()) {
         useUrlConnSession = true
@@ -462,7 +480,9 @@ class UmasWdrClient(
           "User-Agent" to BROWSER_USER_AGENT,
           "Cache-Control" to "no-cache",
           "Pragma" to "no-cache",
+          "Accept" to "text/html,text/plain,*/*;q=0.8",
         ),
+        cookieJar = cookieJar,
       )
       if (urlRes != null) return urlRes
     }
@@ -488,7 +508,9 @@ class UmasWdrClient(
             "User-Agent" to BROWSER_USER_AGENT,
             "Cache-Control" to "no-cache",
             "Pragma" to "no-cache",
+            "Accept" to "text/html,text/plain,*/*;q=0.8",
           ),
+          cookieJar = cookieJar,
         )
         if (urlRes != null) return urlRes
       }

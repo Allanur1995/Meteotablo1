@@ -30,6 +30,7 @@ import com.example.domain.AirportMapProjection
 import com.example.domain.BrakingSimulationPreset
 import com.example.domain.FlightCategory
 import com.example.domain.LocalizationManager
+import com.example.model.WindSpeedUnit
 import com.example.ui.theme.LocalMeteoPalette
 import com.example.viewmodel.MeteoUiState
 
@@ -53,6 +54,7 @@ fun FlightOpsHubScreen(
   onOpenFullPressureUtility: () -> Unit,
   onFetchRouteWeather: (String, String, String?) -> Unit,
   modifier: Modifier = Modifier,
+  onSelectWindUnit: ((WindSpeedUnit) -> Unit)? = null,
 ) {
   BackHandler(onBack = onBackToBoard)
 
@@ -321,6 +323,8 @@ fun FlightOpsHubScreen(
                 weather = uiState.weather,
                 boardPressureUnit = uiState.pressureUnit,
                 onOpenFullCalculator = onOpenFullPressureUtility,
+                boardWindUnit = uiState.windUnit,
+                onSelectBoardWindUnit = onSelectWindUnit,
                 modifier = Modifier.weight(1f),
               )
             }
@@ -340,6 +344,16 @@ fun FlightOpsHubScreen(
               weather = uiState.weather,
               boardPressureUnit = uiState.pressureUnit,
               onOpenFullCalculator = onOpenFullPressureUtility,
+              boardWindUnit = uiState.windUnit,
+              onSelectBoardWindUnit = onSelectWindUnit,
+            )
+          }
+
+          if (uiState.windTrend != null) {
+            WindTrendIndicator(
+              trend = uiState.windTrend,
+              windUnit = uiState.windUnit,
+              compactMode = false,
             )
           }
 

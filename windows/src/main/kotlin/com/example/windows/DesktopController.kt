@@ -68,9 +68,11 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 import javax.swing.SwingUtilities
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -178,6 +180,11 @@ class DesktopController(
     airportRunwaysStorage.loadAll().toMutableMap()
   private val resolvedStationsByIcao: MutableMap<String, AirportStation> =
     AirportCatalog.presets.associateBy { it.icao }.toMutableMap()
+  private val stationLockSeq = AtomicLong(0L)
+  @Volatile
+  private var activeFetchJob: Job? = null
+  @Volatile
+  private var activeCoordFetchJob: Job? = null
   private var autoRefreshFuture: ScheduledFuture<*>? = null
 
   @Volatile
@@ -270,7 +277,8 @@ class DesktopController(
       if (cachedMap.isEmpty()) return@launch
       val curLang = state.appLanguage
       val decodedByIcao = cachedMap.mapValues { (_, record) ->
-        resolvedStationsByIcao.putIfAbsent(record.station.icao, record.station)
+        val canonical = canonicalizeStation(record.station)
+        resolvedStationsByIcao.putIfAbsent(canonical.icao, canonical)
         val cachedLabel = if (record.sourceLabel.contains("кэш", ignoreCase = true) ||
           record.sourceLabel.contains("cache", ignoreCase = true) ||
           record.sourceLabel.contains("keş", ignoreCase = true)
@@ -287,7 +295,7 @@ class DesktopController(
         AviationWeatherParser.parse(
           rawMetarInput = record.rawMetar,
           rawTafInput = record.rawTaf,
-          station = resolvedStationsByIcao[record.station.icao] ?: record.station,
+          station = canonical,
           sourceLabel = cachedLabel,
           language = curLang,
         )
@@ -300,7 +308,7 @@ class DesktopController(
           cur.weather.rawMetar.isBlank()
         val cachedCur = decodedByIcao[cur.station.icao]
         if (isPlaceholder && cachedCur != null) {
-          val resolved = resolvedStationsByIcao[cur.station.icao] ?: cur.station
+          val resolved = canonicalizeStation(resolvedStationsByIcao[cur.station.icao] ?: cur.station)
           val (pCalc, rCalc) = computeRunwayCalcs(resolved.runways.getOrElse(cur.selectedRunwayPairIndex) { resolved.runways.first() }, cachedCur)
           cur.copy(
             station = resolved,
@@ -854,7 +862,10 @@ class DesktopController(
   fun selectStation(icaoInput: String) {
     val clean = icaoInput.trim().uppercase()
     if (clean.length != 4) return
-    val station = withCustomRunways(resolvedStationsByIcao[clean] ?: AirportCatalog.findOrDefault(clean))
+    stationLockSeq.incrementAndGet()
+    activeFetchJob?.cancel()
+    activeCoordFetchJob?.cancel()
+    val station = canonicalizeStation(resolvedStationsByIcao[clean] ?: AirportCatalog.findOrDefault(clean))
     resolvedStationsByIcao[clean] = station
     val cachedWeather = state.mapWeatherByIcao[station.icao]
     val curLang = state.appLanguage
@@ -930,7 +941,10 @@ class DesktopController(
       }
       return
     }
-    scope.launch {
+    activeFetchJob?.cancel()
+    activeCoordFetchJob?.cancel()
+    val coordLockSeq = stationLockSeq.incrementAndGet()
+    activeCoordFetchJob = scope.launch {
       val coordText = String.format(Locale.US, "%.4f, %.4f", latitude, longitude)
       val summary = locationLabel?.takeIf { it.isNotBlank() }?.let { "$it ($coordText)" } ?: coordText
       updateState { it.copy(isLoading = true, statusBanner = null, detectedLocationSummary = summary) }
@@ -941,14 +955,16 @@ class DesktopController(
         serverConfig = state.serverConfig,
         language = state.appLanguage,
       )
+      if (stationLockSeq.get() != coordLockSeq) return@launch
       result.onSuccess { fetched ->
-        val resolved = withCustomRunways(fetched.resolvedStation)
+        val resolved = canonicalizeStation(fetched.resolvedStation)
         resolvedStationsByIcao[resolved.icao] = resolved
         runCatching { weatherCacheRepository.saveWeather(resolved, fetched.weather) }
         val nextTrend = recordWindObservation(resolved.icao, fetched.weather)
         val nextHist = recordWeatherHistory(resolved.icao, fetched.weather)
         val allHist = snapshotAllHistory24h()
         updateState { cur ->
+          if (stationLockSeq.get() != coordLockSeq) return@updateState cur
           val pair = resolved.runways.first()
           val (pCalc, rCalc) = computeRunwayCalcs(pair, fetched.weather)
           val nowUtc = AviationWeatherParser.currentUtcTimeString()
@@ -986,7 +1002,9 @@ class DesktopController(
           )
         }
         evaluateFavoriteObservation(resolved, fetched.weather)
-        refreshSigmets(targetStation = resolved, force = false)
+        if (stationLockSeq.get() == coordLockSeq) {
+          refreshSigmets(targetStation = resolved, force = false)
+        }
       }.onFailure { err ->
         val msg = err.message ?: LocalizationManager.pick(
           state.appLanguage,
@@ -996,8 +1014,9 @@ class DesktopController(
         )
         val fallbackRecord = runCatching { weatherCacheRepository.getCachedWeather(state.station.icao) }.getOrNull()
         updateState { cur ->
+          if (stationLockSeq.get() != coordLockSeq) return@updateState cur
           val lang = cur.appLanguage
-          if (fallbackRecord != null) {
+          if (fallbackRecord != null && fallbackRecord.station.icao.equals(cur.station.icao, ignoreCase = true)) {
             val cachedWeather = AviationWeatherParser.parse(
               rawMetarInput = fallbackRecord.rawMetar,
               rawTafInput = fallbackRecord.rawTaf,
@@ -1123,6 +1142,11 @@ class DesktopController(
     val station = withCustomRunways(AirportCatalog.findOrDefault(target.icao))
     val safeRunwayIdx = target.runwayPairIndex.coerceIn(0, station.runways.lastIndex)
     val sameStation = state.station.icao.equals(station.icao, ignoreCase = true)
+    if (!sameStation) {
+      stationLockSeq.incrementAndGet()
+      activeFetchJob?.cancel()
+      activeCoordFetchJob?.cancel()
+    }
     val nextServerConfig = target.sourceMode?.let { mode ->
       val cfg = state.serverConfig.withMode(mode)
       serverConfigStorage.saveConfig(cfg)
@@ -1495,9 +1519,26 @@ class DesktopController(
     return recorded
   }
 
+  private fun canonicalizeStation(station: AirportStation): AirportStation {
+    val clean = station.icao.trim().uppercase()
+    val known = AirportCatalog.findKnown(clean)
+    val base = if (known != null) {
+      known.copy(runways = station.runways.ifEmpty { known.runways })
+    } else {
+      station.copy(icao = clean)
+    }
+    return withCustomRunways(base)
+  }
+
   private fun fetchLiveForStation(station: AirportStation) {
-    scope.launch {
+    activeFetchJob?.cancel()
+    val targetIcao = station.icao.trim().uppercase()
+    val requestSeq = stationLockSeq.get()
+    activeFetchJob = scope.launch {
       val preCachedRecord = runCatching { weatherCacheRepository.getCachedWeather(station.icao) }.getOrNull()
+      if (stationLockSeq.get() != requestSeq || !state.station.icao.equals(targetIcao, ignoreCase = true)) {
+        return@launch
+      }
       if (preCachedRecord != null) {
         val lang = state.appLanguage
         val preCachedWeather = AviationWeatherParser.parse(
@@ -1513,7 +1554,9 @@ class DesktopController(
           language = lang,
         )
         updateState { cur ->
-          if (!cur.station.icao.equals(station.icao, ignoreCase = true)) return@updateState cur
+          if (stationLockSeq.get() != requestSeq || !cur.station.icao.equals(targetIcao, ignoreCase = true)) {
+            return@updateState cur
+          }
           val shouldPreload = cur.weather.rawMetar.contains("--:--Z") || cur.weather.rawMetar.isBlank()
           val pair = cur.station.runways.getOrElse(cur.selectedRunwayPairIndex) { cur.station.runways.first() }
           val (pCalc, rCalc) = computeRunwayCalcs(pair, preCachedWeather)
@@ -1527,17 +1570,31 @@ class DesktopController(
           )
         }
       } else {
-        updateState { it.copy(isLoading = true, statusBanner = null) }
+        updateState { cur ->
+          if (stationLockSeq.get() != requestSeq || !cur.station.icao.equals(targetIcao, ignoreCase = true)) {
+            cur
+          } else {
+            cur.copy(isLoading = true, statusBanner = null)
+          }
+        }
       }
       val result = repository.fetchLiveWeather(station, state.serverConfig, state.appLanguage)
       result.onSuccess { fetched ->
-        val resolved = withCustomRunways(fetched.resolvedStation)
+        val resolved = canonicalizeStation(fetched.resolvedStation)
         resolvedStationsByIcao[resolved.icao] = resolved
         runCatching { weatherCacheRepository.saveWeather(resolved, fetched.weather) }
         val nextTrend = recordWindObservation(resolved.icao, fetched.weather)
         val nextHist = recordWeatherHistory(resolved.icao, fetched.weather)
         val allHist = snapshotAllHistory24h()
+        val stillActive = stationLockSeq.get() == requestSeq &&
+          state.station.icao.equals(targetIcao, ignoreCase = true)
         updateState { cur ->
+          if (stationLockSeq.get() != requestSeq || !cur.station.icao.equals(targetIcao, ignoreCase = true)) {
+            return@updateState cur.copy(
+              mapWeatherByIcao = cur.mapWeatherByIcao + (resolved.icao to fetched.weather),
+              weatherHistoryByIcaoMap = allHist,
+            )
+          }
           val pair = resolved.runways.getOrElse(cur.selectedRunwayPairIndex) { resolved.runways.first() }
           val (pCalc, rCalc) = computeRunwayCalcs(pair, fetched.weather)
           val nowUtc = AviationWeatherParser.currentUtcTimeString()
@@ -1566,7 +1623,9 @@ class DesktopController(
           )
         }
         evaluateFavoriteObservation(resolved, fetched.weather)
-        refreshSigmets(targetStation = resolved, force = false)
+        if (stillActive) {
+          refreshSigmets(targetStation = resolved, force = false)
+        }
       }.onFailure { err ->
         val msg = err.message ?: LocalizationManager.pick(
           state.appLanguage,
@@ -1576,6 +1635,9 @@ class DesktopController(
         )
         val fallbackRecord = preCachedRecord ?: runCatching { weatherCacheRepository.getCachedWeather(station.icao) }.getOrNull()
         updateState { cur ->
+          if (stationLockSeq.get() != requestSeq || !cur.station.icao.equals(targetIcao, ignoreCase = true)) {
+            return@updateState cur
+          }
           val lang = cur.appLanguage
           if (fallbackRecord != null && cur.station.icao.equals(station.icao, ignoreCase = true)) {
             val cachedWeather = AviationWeatherParser.parse(

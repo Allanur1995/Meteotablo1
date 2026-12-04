@@ -438,14 +438,15 @@ fun MeteoTopToolbar(
         }
 
         ToolbarButton(
-          label = tr("Обновить", "Refresh"),
+          label = tr("Обновить", "Refresh", "Täzele"),
+          isActive = true,
           isLoading = isLoading,
           icon = {
             Icon(
               imageVector = Icons.Filled.Refresh,
               contentDescription = tr("Обновить метеоданные вручную", "Refresh weather data manually"),
               tint = palette.metarAmber,
-              modifier = Modifier.size(15.dp),
+              modifier = Modifier.size(16.dp),
             )
           },
           testTag = "refresh_button",
@@ -718,13 +719,13 @@ fun MeteoTopToolbar(
         )
 
         ToolbarButton(
-          label = "QNH/QFE",
+          label = tr("Конвертер", "Converter", "Konwerter"),
           icon = {
             Icon(
               imageVector = Icons.Filled.Compress,
-              contentDescription = tr("Калькулятор давления QNH и QFE (hPa / inHg)", "QNH & QFE pressure calculator"),
+              contentDescription = tr("Калькулятор-конвертер давления и скорости (hPa / inHg · kt / m/s / km/h)", "Pressure & speed unit calculator"),
               tint = palette.metarAmber,
-              modifier = Modifier.size(14.dp),
+              modifier = Modifier.size(15.dp),
             )
           },
           testTag = "toolbar_pressure_utility_button",
@@ -1202,7 +1203,7 @@ fun CenterWeatherPanel(
 ) {
   val palette = LocalMeteoPalette.current
   val cloudsSummary = if (weather.clouds.isNotEmpty()) {
-    weather.clouds.joinToString(" ") { layer ->
+    weather.clouds.joinToString(" · ") { layer ->
       "${layer.cover} ${UnitConverter.formatCloudLayerHeight(layer.baseMeters, layer.baseFeet, cloudAltitudeUnit)}"
     }
   } else if (weather.isCavok) {
@@ -1357,33 +1358,28 @@ fun CenterWeatherPanel(
         )
       }
 
-      // Row 6: Cloud tag
+      // Row 6: Enlarged, clear Cloud Layers badge
       Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
-          .fillMaxWidth(0.76f)
-          .background(palette.secondaryFieldBackground)
+          .fillMaxWidth()
+          .background(palette.fieldBackground)
+          .border(1.2.dp, palette.borderStrong)
           .then(
             if (onToggleCloudAltitudeUnit != null) Modifier.clickable(onClick = onToggleCloudAltitudeUnit)
             else Modifier,
           )
-          .padding(vertical = 2.dp, horizontal = 8.dp),
+          .padding(vertical = 5.dp, horizontal = 8.dp),
       ) {
         Text(
           text = cloudsSummary,
-          color = palette.textSecondary,
-          fontSize = 11.5.sp,
-          fontWeight = FontWeight.Medium,
-          maxLines = 1,
+          color = palette.textPrimary,
+          fontSize = 13.5.sp,
+          fontWeight = FontWeight.ExtraBold,
+          lineHeight = 17.sp,
+          textAlign = TextAlign.Center,
+          maxLines = 2,
           overflow = TextOverflow.Ellipsis,
-        )
-      }
-
-      if (windTrend != null) {
-        WindTrendIndicator(
-          trend = windTrend,
-          windUnit = windUnit,
-          compactMode = true,
         )
       }
     }
@@ -1405,15 +1401,15 @@ fun CenterWeatherPanel(
     Box(
       contentAlignment = Alignment.Center,
       modifier = Modifier
-        .fillMaxWidth(0.55f)
+        .fillMaxWidth(0.65f)
         .background(palette.fieldBackground)
-        .border(1.dp, palette.borderStrong)
-        .padding(vertical = 5.dp),
+        .border(1.2.dp, palette.borderStrong)
+        .padding(vertical = 6.dp),
     ) {
       Text(
         text = localClock,
         color = palette.textPrimary,
-        fontSize = 18.sp,
+        fontSize = 20.sp,
         fontWeight = FontWeight.Bold,
       )
     }
@@ -1602,33 +1598,35 @@ fun CenterWeatherPanel(
       )
     }
 
-    // Cloud code pill (e.g. BKN 7010 м or BKN 23000 ft)
+    // Enlarged Cloud Layers Box (easy to read at a glance)
+    Text(
+      text = tr("Слои облачности", "Cloud Layers", "Bulut gatlaklary"),
+      color = palette.textSecondary,
+      fontSize = 13.sp,
+      fontWeight = FontWeight.SemiBold,
+      modifier = Modifier.padding(top = 2.dp),
+    )
     Box(
       contentAlignment = Alignment.Center,
       modifier = Modifier
-        .fillMaxWidth(0.76f)
-        .background(palette.secondaryFieldBackground)
+        .fillMaxWidth()
+        .background(palette.fieldBackground)
+        .border(1.2.dp, palette.borderStrong)
         .then(
           if (onToggleCloudAltitudeUnit != null) Modifier.clickable(onClick = onToggleCloudAltitudeUnit)
           else Modifier,
         )
-        .padding(vertical = 5.dp, horizontal = 8.dp),
+        .padding(vertical = 7.dp, horizontal = 10.dp),
     ) {
       Text(
         text = cloudsSummary,
-        color = palette.textSecondary,
-        fontSize = 13.sp,
-        fontWeight = FontWeight.Medium,
-        maxLines = 1,
+        color = palette.textPrimary,
+        fontSize = 15.5.sp,
+        fontWeight = FontWeight.ExtraBold,
+        lineHeight = 20.sp,
+        textAlign = TextAlign.Center,
+        maxLines = 2,
         overflow = TextOverflow.Ellipsis,
-      )
-    }
-
-    if (windTrend != null) {
-      WindTrendIndicator(
-        trend = windTrend,
-        windUnit = windUnit,
-        compactMode = false,
       )
     }
   }
@@ -1699,7 +1697,7 @@ private fun CompactInlineMetric(
       Text(
         text = value,
         color = palette.textPrimary,
-        fontSize = 13.5.sp,
+        fontSize = 14.5.sp,
         fontWeight = FontWeight.Bold,
         maxLines = 1,
       )
@@ -1708,7 +1706,7 @@ private fun CompactInlineMetric(
       Text(
         text = unit,
         color = palette.textSecondary,
-        fontSize = 10.5.sp,
+        fontSize = 11.5.sp,
         modifier = Modifier.padding(start = 3.dp),
       )
     }
@@ -1733,9 +1731,9 @@ fun InstrumentValueRow(
     Text(
       text = label,
       color = palette.textSecondary,
-      fontSize = if (compactMode) 11.5.sp else 13.sp,
-      fontWeight = FontWeight.Medium,
-      modifier = Modifier.width(if (compactMode) 36.dp else 46.dp),
+      fontSize = if (compactMode) 12.sp else 14.sp,
+      fontWeight = FontWeight.SemiBold,
+      modifier = Modifier.width(if (compactMode) 38.dp else 48.dp),
     )
 
     Box(
@@ -1750,16 +1748,16 @@ fun InstrumentValueRow(
             Modifier
           },
         )
-        .padding(vertical = if (compactMode) 2.5.dp else 5.dp, horizontal = 6.dp),
+        .padding(vertical = if (compactMode) 3.dp else 6.dp, horizontal = 6.dp),
     ) {
       Text(
         text = value,
         color = if (isHighlighted) palette.textPrimary else palette.textSecondary,
         fontSize = when {
-          compactMode && isHighlighted -> 14.sp
-          compactMode -> 12.sp
-          isHighlighted -> 17.sp
-          else -> 14.sp
+          compactMode && isHighlighted -> 15.sp
+          compactMode -> 13.sp
+          isHighlighted -> 18.sp
+          else -> 15.sp
         },
         fontWeight = if (isHighlighted) FontWeight.Bold else FontWeight.Normal,
         textAlign = TextAlign.Center,
@@ -1770,9 +1768,9 @@ fun InstrumentValueRow(
     Text(
       text = unit,
       color = palette.textSecondary,
-      fontSize = if (compactMode) 11.sp else 12.sp,
+      fontSize = if (compactMode) 11.5.sp else 12.5.sp,
       modifier = Modifier
-        .width(if (compactMode) 28.dp else 34.dp)
+        .width(if (compactMode) 30.dp else 36.dp)
         .padding(start = 5.dp),
     )
   }
@@ -1788,13 +1786,13 @@ fun MetarTafFooter(
   modifier: Modifier = Modifier,
 ) {
   val palette = LocalMeteoPalette.current
-  val labelWidth = if (compactMode) 48.dp else 62.dp
-  val textFontSize = if (compactMode) 12.sp else 13.5.sp
-  val textLineHeight = if (compactMode) 15.sp else 17.5.sp
-  val boxPadV = if (compactMode) 3.dp else 6.dp
+  val labelWidth = if (compactMode) 50.dp else 64.dp
+  val textFontSize = if (compactMode) 13.sp else 14.5.sp
+  val textLineHeight = if (compactMode) 16.5.sp else 19.sp
+  val boxPadV = if (compactMode) 4.dp else 7.dp
 
   Column(
-    verticalArrangement = Arrangement.spacedBy(if (compactMode) 3.dp else 5.dp),
+    verticalArrangement = Arrangement.spacedBy(if (compactMode) 4.dp else 6.dp),
     modifier = modifier.fillMaxWidth(),
   ) {
     // TAF row
@@ -1807,8 +1805,8 @@ fun MetarTafFooter(
       Text(
         text = "TAF",
         color = palette.textPrimary,
-        fontSize = if (compactMode) 12.sp else 13.5.sp,
-        fontWeight = FontWeight.Medium,
+        fontSize = if (compactMode) 13.sp else 14.5.sp,
+        fontWeight = FontWeight.Bold,
         textAlign = TextAlign.End,
         modifier = Modifier
           .width(labelWidth)
@@ -1819,7 +1817,7 @@ fun MetarTafFooter(
           .weight(1f)
           .background(palette.fieldBackground)
           .border(1.dp, palette.border)
-          .padding(horizontal = 6.dp, vertical = boxPadV),
+          .padding(horizontal = 8.dp, vertical = boxPadV),
       ) {
         Text(
           text = weather.rawTaf,
@@ -1844,7 +1842,7 @@ fun MetarTafFooter(
       Text(
         text = "METAR",
         color = palette.metarAmber,
-        fontSize = if (compactMode) 12.sp else 13.5.sp,
+        fontSize = if (compactMode) 13.sp else 14.5.sp,
         fontWeight = FontWeight.Bold,
         textAlign = TextAlign.End,
         modifier = Modifier
@@ -1856,7 +1854,7 @@ fun MetarTafFooter(
           .weight(1f)
           .background(palette.fieldBackground)
           .border(1.dp, palette.border)
-          .padding(horizontal = 6.dp, vertical = boxPadV),
+          .padding(horizontal = 8.dp, vertical = boxPadV),
       ) {
         Text(
           text = weather.rawMetar,

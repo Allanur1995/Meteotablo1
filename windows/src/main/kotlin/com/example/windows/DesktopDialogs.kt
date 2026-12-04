@@ -1773,19 +1773,24 @@ object DesktopDialogs {
       owner,
       tr(
         lang,
-        "Конвертер давления QNH / QFE (hPa ↔ inHg ↔ mmHg)",
-        "QNH / QFE Pressure Converter (hPa ↔ inHg ↔ mmHg)",
-        "QNH / QFE basyş öwrüjisi (hPa ↔ inHg ↔ mmHg)",
+        "Калькулятор-конвертер: Давление (hPa / inHg / mmHg) и Скорость (kt / м/с / км/ч)",
+        "Calculator Converter: Pressure (hPa / inHg / mmHg) & Speed (kt / m/s / km/h)",
+        "Kalkulýator-öwüriji: Basyş (hPa / inHg / mmHg) we Tizlik (kt / m/s / km/sag)",
       ),
       true,
     )
     dialog.defaultCloseOperation = JDialog.DISPOSE_ON_CLOSE
-    fitDialogToScreen(dialog, owner, 580, 440)
+    fitDialogToScreen(dialog, owner, 680, 620)
 
     val initialQnh = st.weather.qnhHpa?.toDouble() ?: 1013.25
+    val initialKt = UnitConverter.extractFirstWindSpeedKt(st.weather.rawMetar) ?: st.weather.wind.speedKt.toDouble()
     val qnhHpaField = JTextField(String.format(Locale.US, "%.2f", initialQnh), 10)
     val qnhInHgField = JTextField(String.format(Locale.US, "%.2f", UnitConverter.convertHpaToInHg(initialQnh)), 10)
     val elevField = JTextField(st.station.elevationMeters.toString(), 8)
+    val speedKtField = JTextField(String.format(Locale.US, "%.1f", initialKt).removeSuffix(".0"), 8)
+    val speedMpsField = JTextField(String.format(Locale.US, "%.1f", UnitConverter.convertWindFromKnots(initialKt, WindSpeedUnit.MPS)), 8)
+    val speedKphField = JTextField(String.format(Locale.US, "%.1f", UnitConverter.convertWindFromKnots(initialKt, WindSpeedUnit.KPH)), 8)
+
     val qfeResultLabel = createWrappedCardText(
       text = "",
       fontSpec = Font("Consolas", Font.BOLD, 14),
@@ -1798,8 +1803,17 @@ object DesktopDialogs {
       fg = pal.textSecondary,
       themeRole = "secondary",
     )
+    val speedSummaryLabel = createWrappedCardText(
+      text = "",
+      fontSpec = Font("Consolas", Font.BOLD, 13),
+      fg = pal.accentCyan,
+      themeRole = "cyan",
+    )
+
     var updating = false
     var autoSyncMetar = true
+    var activeField: JTextField = qnhHpaField
+    var speedModeSelected = false
 
     fun updateDerived(qnhHpa: Double, curLang: AppLanguage = controller.state.appLanguage) {
       val elevM = elevField.text.trim().toIntOrNull() ?: controller.state.station.elevationMeters
@@ -1808,17 +1822,37 @@ object DesktopDialogs {
       val qfeMm = UnitConverter.convertHpaToMmHg(qfeHpa.roundToInt())
       val qnhMm = UnitConverter.convertHpaToMmHg(qnhHpa.roundToInt())
       qfeResultLabel.text = when (curLang) {
-        AppLanguage.RU -> String.format(Locale.US, "QFE (%d м): %.1f hPa · %.2f inHg · %d мм рт.ст.", elevM, qfeHpa, qfeInHg, qfeMm)
+        AppLanguage.RU -> String.format(Locale.US, "QFE (%d м): %.1f гПа · %.2f inHg · %d мм рт.ст.", elevM, qfeHpa, qfeInHg, qfeMm)
         AppLanguage.EN -> String.format(Locale.US, "QFE (%d m): %.1f hPa · %.2f inHg · %d mmHg", elevM, qfeHpa, qfeInHg, qfeMm)
-        AppLanguage.TK -> String.format(Locale.US, "QFE (%d m): %.1f hPa · %.2f inHg · %d mm.s.s.", elevM, qfeHpa, qfeInHg, qfeMm)
+        AppLanguage.TK -> String.format(Locale.US, "QFE (%d m): %.1f gPa · %.2f inHg · %d mm.s.s.", elevM, qfeHpa, qfeInHg, qfeMm)
       }
       val deltaIsa = qnhHpa - 1013.25
       val sign = if (deltaIsa >= 0) "+" else ""
       isaDiffLabel.text = when (curLang) {
-        AppLanguage.RU -> String.format(Locale.US, "QNH: %d мм рт.ст. · Отклонение от ISA (1013.25): %s%.2f hPa", qnhMm, sign, deltaIsa)
+        AppLanguage.RU -> String.format(Locale.US, "QNH: %d мм рт.ст. · Отклонение от ISA (1013.25): %s%.2f гПа", qnhMm, sign, deltaIsa)
         AppLanguage.EN -> String.format(Locale.US, "QNH: %d mmHg · ISA Deviation (1013.25): %s%.2f hPa", qnhMm, sign, deltaIsa)
-        AppLanguage.TK -> String.format(Locale.US, "QNH: %d mm.s.s. · ISA gyşarmasy (1013.25): %s%.2f hPa", qnhMm, sign, deltaIsa)
+        AppLanguage.TK -> String.format(Locale.US, "QNH: %d mm.s.s. · ISA gyşarmasy (1013.25): %s%.2f gPa", qnhMm, sign, deltaIsa)
       }
+    }
+
+    fun updateSpeedFromKt(kt: Double, exclude: JTextField? = null, curLang: AppLanguage = controller.state.appLanguage) {
+      val mps = UnitConverter.convertWindFromKnots(kt, WindSpeedUnit.MPS)
+      val kph = UnitConverter.convertWindFromKnots(kt, WindSpeedUnit.KPH)
+      updating = true
+      if (exclude !== speedKtField) speedKtField.text = String.format(Locale.US, "%.1f", kt).removeSuffix(".0")
+      if (exclude !== speedMpsField) speedMpsField.text = String.format(Locale.US, "%.1f", mps)
+      if (exclude !== speedKphField) speedKphField.text = String.format(Locale.US, "%.1f", kph)
+      speedSummaryLabel.text = String.format(
+        Locale.US,
+        "%.1f %s  =  %.1f %s  =  %.1f %s",
+        kt,
+        WindSpeedUnit.KT.localizedLabel(curLang),
+        mps,
+        WindSpeedUnit.MPS.localizedLabel(curLang),
+        kph,
+        WindSpeedUnit.KPH.localizedLabel(curLang),
+      )
+      updating = false
     }
 
     fun syncFromHpaInput(markManual: Boolean = false) {
@@ -1842,6 +1876,15 @@ object DesktopDialogs {
       updating = false
     }
 
+    listOf(qnhHpaField, qnhInHgField, elevField, speedKtField, speedMpsField, speedKphField).forEach { tf ->
+      tf.font = Font("Consolas", Font.BOLD, 13)
+      tf.addFocusListener(object : java.awt.event.FocusAdapter() {
+        override fun focusGained(e: java.awt.event.FocusEvent?) {
+          activeField = tf
+        }
+      })
+    }
+
     qnhHpaField.document.addDocumentListener(object : DocumentListener {
       override fun insertUpdate(e: DocumentEvent?) = syncFromHpaInput(markManual = true)
       override fun removeUpdate(e: DocumentEvent?) = syncFromHpaInput(markManual = true)
@@ -1854,36 +1897,77 @@ object DesktopDialogs {
     })
     elevField.document.addDocumentListener(object : DocumentListener {
       override fun insertUpdate(e: DocumentEvent?) {
-        val hpa = qnhHpaField.text.trim().replace(',', '.').toDoubleOrNull() ?: return
-        updateDerived(hpa)
+        qnhHpaField.text.trim().replace(',', '.').toDoubleOrNull()?.let { updateDerived(it) }
       }
       override fun removeUpdate(e: DocumentEvent?) {
-        val hpa = qnhHpaField.text.trim().replace(',', '.').toDoubleOrNull() ?: return
-        updateDerived(hpa)
+        qnhHpaField.text.trim().replace(',', '.').toDoubleOrNull()?.let { updateDerived(it) }
       }
       override fun changedUpdate(e: DocumentEvent?) {
-        val hpa = qnhHpaField.text.trim().replace(',', '.').toDoubleOrNull() ?: return
-        updateDerived(hpa)
+        qnhHpaField.text.trim().replace(',', '.').toDoubleOrNull()?.let { updateDerived(it) }
       }
     })
-    qnhHpaField.addActionListener { syncFromHpaInput(markManual = true) }
-    qnhInHgField.addActionListener { syncFromInHgInput(markManual = true) }
 
-    val panel = JPanel(GridBagLayout()).apply {
-      border = BorderFactory.createEmptyBorder(14, 14, 14, 14)
+    speedKtField.document.addDocumentListener(object : DocumentListener {
+      override fun insertUpdate(e: DocumentEvent?) {
+        if (updating) return
+        val v = speedKtField.text.trim().replace(',', '.').toDoubleOrNull() ?: return
+        autoSyncMetar = false
+        updateSpeedFromKt(v, exclude = speedKtField)
+      }
+      override fun removeUpdate(e: DocumentEvent?) {
+        if (updating) return
+        val v = speedKtField.text.trim().replace(',', '.').toDoubleOrNull() ?: return
+        autoSyncMetar = false
+        updateSpeedFromKt(v, exclude = speedKtField)
+      }
+      override fun changedUpdate(e: DocumentEvent?) = Unit
+    })
+    speedMpsField.document.addDocumentListener(object : DocumentListener {
+      override fun insertUpdate(e: DocumentEvent?) {
+        if (updating) return
+        val v = speedMpsField.text.trim().replace(',', '.').toDoubleOrNull() ?: return
+        autoSyncMetar = false
+        updateSpeedFromKt(UnitConverter.convertMpsToKnots(v), exclude = speedMpsField)
+      }
+      override fun removeUpdate(e: DocumentEvent?) {
+        if (updating) return
+        val v = speedMpsField.text.trim().replace(',', '.').toDoubleOrNull() ?: return
+        autoSyncMetar = false
+        updateSpeedFromKt(UnitConverter.convertMpsToKnots(v), exclude = speedMpsField)
+      }
+      override fun changedUpdate(e: DocumentEvent?) = Unit
+    })
+    speedKphField.document.addDocumentListener(object : DocumentListener {
+      override fun insertUpdate(e: DocumentEvent?) {
+        if (updating) return
+        val v = speedKphField.text.trim().replace(',', '.').toDoubleOrNull() ?: return
+        autoSyncMetar = false
+        updateSpeedFromKt(UnitConverter.convertKphToKnots(v), exclude = speedKphField)
+      }
+      override fun removeUpdate(e: DocumentEvent?) {
+        if (updating) return
+        val v = speedKphField.text.trim().replace(',', '.').toDoubleOrNull() ?: return
+        autoSyncMetar = false
+        updateSpeedFromKt(UnitConverter.convertKphToKnots(v), exclude = speedKphField)
+      }
+      override fun changedUpdate(e: DocumentEvent?) = Unit
+    })
+
+    val pressPanel = JPanel(GridBagLayout()).apply {
+      border = BorderFactory.createEmptyBorder(10, 10, 10, 10)
       background = pal.panelSurface
     }
     val gbc = GridBagConstraints().apply {
-      insets = Insets(6, 6, 6, 6)
+      insets = Insets(5, 5, 5, 5)
       anchor = GridBagConstraints.WEST
       fill = GridBagConstraints.HORIZONTAL
     }
     gbc.gridx = 0; gbc.gridy = 0; gbc.weightx = 0.0
-    panel.add(JLabel(tr(lang, "QNH (hPa / гПа):", "QNH (hPa):", "QNH (hPa):")), gbc)
+    pressPanel.add(JLabel(tr(lang, "QNH (гПа / hPa):", "QNH (hPa):", "QNH (gPa):")), gbc)
     gbc.gridx = 1; gbc.weightx = 1.0
-    panel.add(qnhHpaField, gbc)
+    pressPanel.add(qnhHpaField, gbc)
     gbc.gridx = 2; gbc.weightx = 0.0
-    panel.add(JButton(tr(lang, "Из METAR", "From METAR", "METAR-dan")).apply {
+    pressPanel.add(JButton(tr(lang, "Из METAR", "From METAR", "METAR-dan")).apply {
       addActionListener {
         autoSyncMetar = true
         val curQnh = controller.state.weather.qnhHpa?.toDouble() ?: 1013.25
@@ -1897,34 +1981,37 @@ object DesktopDialogs {
     }, gbc)
 
     gbc.gridx = 0; gbc.gridy = 1; gbc.weightx = 0.0
-    panel.add(JLabel("Altimeter (inHg):"), gbc)
+    pressPanel.add(JLabel("Altimeter (inHg):"), gbc)
     gbc.gridx = 1; gbc.weightx = 1.0
-    panel.add(qnhInHgField, gbc)
+    pressPanel.add(qnhInHgField, gbc)
     gbc.gridx = 2; gbc.weightx = 0.0
-    panel.add(JButton("→ hPa").apply {
-      addActionListener { syncFromInHgInput(markManual = true) }
+    pressPanel.add(JButton("STD 1013").apply {
+      addActionListener {
+        autoSyncMetar = false
+        qnhHpaField.text = "1013.25"
+        syncFromHpaInput(markManual = true)
+      }
     }, gbc)
 
     gbc.gridx = 0; gbc.gridy = 2; gbc.weightx = 0.0
-    panel.add(JLabel(tr(lang, "Превышение (м):", "Elevation (m):", "Belentlik (m):")), gbc)
+    pressPanel.add(JLabel(tr(lang, "Превышение (м):", "Elevation (m):", "Belentlik (m):")), gbc)
     gbc.gridx = 1; gbc.weightx = 1.0
-    panel.add(elevField, gbc)
+    pressPanel.add(elevField, gbc)
     gbc.gridx = 2; gbc.weightx = 0.0
-    panel.add(JButton(tr(lang, "Пересчёт QFE", "Recalc QFE", "QFE hasapla")).apply {
+    pressPanel.add(JButton(tr(lang, "Пересчёт QFE", "Recalc QFE", "QFE hasapla")).apply {
       addActionListener { syncFromHpaInput(markManual = false) }
     }, gbc)
 
     gbc.gridx = 0; gbc.gridy = 3; gbc.gridwidth = 3
-    panel.add(qfeResultLabel, gbc)
+    pressPanel.add(qfeResultLabel, gbc)
     gbc.gridy = 4
-    panel.add(isaDiffLabel, gbc)
-
+    pressPanel.add(isaDiffLabel, gbc)
     gbc.gridy = 5
-    panel.add(
+    pressPanel.add(
       JPanel(WrapFlowLayout(FlowLayout.LEFT, 8, 4)).apply {
         isOpaque = false
-        add(JLabel(tr(lang, "Единицы на табло:", "Board units:", "Tablo birlikleri:")))
-        add(JButton(tr(lang, "hPa (гПа)", "hPa", "hPa")).apply {
+        add(JLabel(tr(lang, "Единицы давления:", "Board pressure:", "Tablo basyşy:")))
+        add(JButton(tr(lang, "hPa (гПа)", "hPa", "gPa")).apply {
           addActionListener { controller.setPressureUnit(PressureUnit.HPA) }
         })
         add(JButton(tr(lang, "inHg (дюймы)", "inHg", "inHg")).apply {
@@ -1934,7 +2021,114 @@ object DesktopDialogs {
       gbc,
     )
 
+    val speedPanel = JPanel(GridBagLayout()).apply {
+      border = BorderFactory.createEmptyBorder(10, 10, 10, 10)
+      background = pal.panelSurface
+    }
+    val sgbc = GridBagConstraints().apply {
+      insets = Insets(5, 5, 5, 5)
+      anchor = GridBagConstraints.WEST
+      fill = GridBagConstraints.HORIZONTAL
+    }
+    sgbc.gridx = 0; sgbc.gridy = 0; sgbc.weightx = 0.0
+    speedPanel.add(JLabel(tr(lang, "Узлы (kt):", "Knots (kt):", "Uzel (kt):")), sgbc)
+    sgbc.gridx = 1; sgbc.weightx = 1.0
+    speedPanel.add(speedKtField, sgbc)
+    sgbc.gridx = 2; sgbc.weightx = 0.0
+    speedPanel.add(JButton("METAR").apply {
+      addActionListener {
+        val kt = UnitConverter.extractFirstWindSpeedKt(controller.state.weather.rawMetar)
+          ?: controller.state.weather.wind.speedKt.toDouble()
+        updateSpeedFromKt(kt)
+      }
+    }, sgbc)
+
+    sgbc.gridx = 0; sgbc.gridy = 1; sgbc.weightx = 0.0
+    speedPanel.add(JLabel(tr(lang, "М/с (m/s):", "m/s:", "m/s:")), sgbc)
+    sgbc.gridx = 1; sgbc.weightx = 1.0
+    speedPanel.add(speedMpsField, sgbc)
+    sgbc.gridx = 2; sgbc.weightx = 0.0
+    val tafBtn = JButton("TAF").apply {
+      val tafKt = UnitConverter.extractFirstWindSpeedKt(controller.state.weather.rawTaf)
+      isEnabled = tafKt != null
+      addActionListener {
+        val k = UnitConverter.extractFirstWindSpeedKt(controller.state.weather.rawTaf) ?: return@addActionListener
+        updateSpeedFromKt(k)
+      }
+    }
+    speedPanel.add(tafBtn, sgbc)
+
+    sgbc.gridx = 0; sgbc.gridy = 2; sgbc.weightx = 0.0
+    speedPanel.add(JLabel(tr(lang, "Км/ч (km/h):", "km/h:", "km/sag:")), sgbc)
+    sgbc.gridx = 1; sgbc.weightx = 1.0
+    speedPanel.add(speedKphField, sgbc)
+    sgbc.gridx = 2; sgbc.weightx = 0.0
+    speedPanel.add(JButton(tr(lang, "Сброс 0", "Zero", "Nol")).apply {
+      addActionListener { updateSpeedFromKt(0.0) }
+    }, sgbc)
+
+    sgbc.gridx = 0; sgbc.gridy = 3; sgbc.gridwidth = 3
+    speedPanel.add(speedSummaryLabel, sgbc)
+    sgbc.gridy = 4
+    speedPanel.add(
+      JPanel(WrapFlowLayout(FlowLayout.LEFT, 8, 4)).apply {
+        isOpaque = false
+        add(JLabel(tr(lang, "Единицы ветра:", "Board wind:", "Tablo şemaly:")))
+        WindSpeedUnit.entries.forEach { wUnit ->
+          add(JButton(wUnit.localizedLabel(lang)).apply {
+            addActionListener { controller.setWindUnit(wUnit) }
+          })
+        }
+      },
+      sgbc,
+    )
+
+    val tabs = javax.swing.JTabbedPane().apply {
+      addTab(tr(lang, "Давление (hPa / inHg / mmHg)", "Pressure (hPa / inHg / mmHg)", "Basyş (hPa / inHg / mmHg)"), pressPanel)
+      addTab(tr(lang, "Скорость (kt / м/с / км/ч)", "Wind Speed (kt / m/s / km/h)", "Tizlik (kt / m/s / km/sag)"), speedPanel)
+      addChangeListener {
+        speedModeSelected = selectedIndex == 1
+        activeField = if (speedModeSelected) speedKtField else qnhHpaField
+      }
+    }
+
+    val keypadGrid = JPanel(GridLayout(4, 4, 6, 6)).apply {
+      border = BorderFactory.createEmptyBorder(8, 10, 8, 10)
+      isOpaque = false
+      listOf("7", "8", "9", "⌫", "4", "5", "6", "C", "1", "2", "3", "±", "0", "00", ".", "METAR").forEach { key ->
+        add(JButton(key).apply {
+          font = Font("Consolas", Font.BOLD, 14)
+          preferredSize = Dimension(64, 38)
+          addActionListener {
+            if (key == "METAR") {
+              autoSyncMetar = true
+              val cur = controller.state
+              val curQnh = cur.weather.qnhHpa?.toDouble() ?: 1013.25
+              updating = true
+              qnhHpaField.text = String.format(Locale.US, "%.2f", curQnh)
+              qnhInHgField.text = String.format(Locale.US, "%.2f", UnitConverter.convertHpaToInHg(curQnh))
+              elevField.text = cur.station.elevationMeters.toString()
+              updateDerived(curQnh, cur.appLanguage)
+              updating = false
+              val mKt = UnitConverter.extractFirstWindSpeedKt(cur.weather.rawMetar) ?: cur.weather.wind.speedKt.toDouble()
+              updateSpeedFromKt(mKt, curLang = cur.appLanguage)
+              return@addActionListener
+            }
+            val mapped = if (key == "±") "-" else key
+            val curText = activeField.text
+            activeField.text = if (mapped == "00") {
+              (curText + "00").take(8)
+            } else {
+              UnitConverter.applyCalculatorKey(curText, mapped, allowNegative = activeField === elevField)
+            }
+            activeField.requestFocusInWindow()
+          }
+        })
+      }
+    }
+
     updateDerived(initialQnh, lang)
+    updateSpeedFromKt(initialKt, curLang = lang)
 
     val listener: (DesktopUiState) -> Unit = { nextState ->
       if (autoSyncMetar) {
@@ -1946,6 +2140,8 @@ object DesktopDialogs {
           updateDerived(nextQnh, nextState.appLanguage)
           updating = false
         }
+        val nextKt = UnitConverter.extractFirstWindSpeedKt(nextState.weather.rawMetar) ?: nextState.weather.wind.speedKt.toDouble()
+        updateSpeedFromKt(nextKt, curLang = nextState.appLanguage)
       }
       DesktopThemeHelper.applyThemeTree(dialog.contentPane, nextState.palette)
     }
@@ -1956,9 +2152,14 @@ object DesktopDialogs {
       }
     })
 
+    val bodySplit = JPanel(BorderLayout(6, 6)).apply {
+      isOpaque = false
+      add(tabs, BorderLayout.CENTER)
+      add(keypadGrid, BorderLayout.SOUTH)
+    }
     dialog.contentPane.layout = BorderLayout()
     dialog.contentPane.add(
-      JScrollPane(panel).apply {
+      JScrollPane(bodySplit).apply {
         horizontalScrollBarPolicy = JScrollPane.HORIZONTAL_SCROLLBAR_NEVER
         border = BorderFactory.createEmptyBorder()
       },

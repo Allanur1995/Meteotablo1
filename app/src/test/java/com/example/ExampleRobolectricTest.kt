@@ -484,6 +484,10 @@ class ExampleRobolectricTest {
         composeTestRule.waitForIdle()
       }
       composeTestRule.onNodeWithTag("toolbar_brand_title").assertExists()
+      composeTestRule.onNodeWithTag("switch_to_flight_ops_button").assertExists()
+      assertEquals(0, composeTestRule.onAllNodesWithTag("wind_trend_indicator").fetchSemanticsNodes().size)
+      composeTestRule.onNodeWithTag("switch_to_flight_ops_button").performClick()
+      composeTestRule.waitForIdle()
       composeTestRule.onNodeWithTag("wind_trend_indicator").assertExists()
     }
   }
@@ -573,6 +577,11 @@ class ExampleRobolectricTest {
     composeTestRule.waitForIdle()
     assertEquals(WindTrendDirection.INSUFFICIENT, vm.uiState.value.windTrend.direction)
 
+    // Main board stays clean; navigate to Flight Ops Hub to inspect wind trend sparkline
+    assertEquals(0, composeTestRule.onAllNodesWithTag("wind_trend_indicator").fetchSemanticsNodes().size)
+    composeTestRule.onNodeWithTag("switch_to_flight_ops_button").performClick()
+    composeTestRule.waitForIdle()
+
     // 2nd observation: wind jumps 5 -> 14 kt (+9 kt) -> INCREASING
     vm.applyCustomMetar(
       rawMetar = "METAR UTAA 150930Z 09014G22KT CAVOK 23/08 Q1015 NOSIG",
@@ -593,7 +602,7 @@ class ExampleRobolectricTest {
     composeTestRule.waitForIdle()
     assertEquals(WindTrendDirection.DECREASING, vm.uiState.value.windTrend.direction)
     assertEquals(-7, vm.uiState.value.windTrend.deltaKt)
-    composeTestRule.onNodeWithTag("wind_trend_badge").assertTextContains("Ослабление", substring = true)
+    composeTestRule.onNodeWithTag("wind_trend_badge").performScrollTo().assertTextContains("Ослабление", substring = true)
 
     // 4th & 5th observations steady (~7 kt -> 7 kt) -> STEADY
     vm.applyCustomMetar(
@@ -606,7 +615,7 @@ class ExampleRobolectricTest {
     )
     composeTestRule.waitForIdle()
     assertEquals(WindTrendDirection.STEADY, vm.uiState.value.windTrend.direction)
-    composeTestRule.onNodeWithTag("wind_trend_badge").assertTextContains("Стабильно", substring = true)
+    composeTestRule.onNodeWithTag("wind_trend_badge").performScrollTo().assertTextContains("Стабильно", substring = true)
 
     // Per-airport isolation: switching to UTAM has empty history until UTAM is recorded
     vm.selectStation("UTAM")

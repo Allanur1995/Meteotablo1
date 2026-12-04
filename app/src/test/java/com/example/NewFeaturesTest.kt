@@ -912,9 +912,11 @@ class NewFeaturesTest {
     }
     composeTestRule.waitForIdle()
 
-    // Main board should display switcher + gateway banner, and keep Flight Ops cards separated
+    // Main board stays clean with top switcher and keeps Flight Ops & trend cards separated
     composeTestRule.onNodeWithTag("main_section_switcher").assertIsDisplayed()
-    composeTestRule.onNodeWithTag("open_flight_ops_hub_card").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("switch_to_flight_ops_button").assertIsDisplayed()
+    assertEquals(0, composeTestRule.onAllNodesWithTag("open_flight_ops_hub_card").fetchSemanticsNodes().size)
+    assertEquals(0, composeTestRule.onAllNodesWithTag("wind_trend_indicator").fetchSemanticsNodes().size)
     assertEquals(0, composeTestRule.onAllNodesWithTag("audio_atis_card").fetchSemanticsNodes().size)
 
     // Navigate into separate Flight Ops Hub screen
@@ -922,6 +924,7 @@ class NewFeaturesTest {
     composeTestRule.waitForIdle()
 
     composeTestRule.onNodeWithTag("flight_ops_hub_screen").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("wind_trend_indicator").performScrollTo().assertIsDisplayed()
     composeTestRule.onNodeWithTag("ai_briefing_card").performScrollTo().assertIsDisplayed()
     composeTestRule.onNodeWithTag("generate_ai_briefing_button").performScrollTo().performClick()
     composeTestRule.waitUntil(timeoutMillis = 8000L) {
@@ -1121,6 +1124,153 @@ class NewFeaturesTest {
     assertTrue(vm.uiState.value.autoRefreshEnabled)
     assertEquals(1, vm.uiState.value.autoRefreshIntervalMinutes)
     assertTrue(vm.uiState.value.nextAutoRefreshEpochMs != null)
+  }
+
+  @Test
+  fun `utam coordinates match N37_37_18 E061_53_48 and station selection stays locked`() {
+    val utam = AirportCatalog.findKnown("UTAM")!!
+    // N37°37'18" = 37 + 37/60 + 18/3600 = 37.621666...
+    // E061°53'48" = 61 + 53/60 + 48/3600 = 61.896666...
+    assertEquals(37.621667, utam.latitude, 0.0001)
+    assertEquals(61.896667, utam.longitude, 0.0001)
+
+    val vm = MeteoViewModel(
+      unitPreferencesStorage = InMemoryUnitPreferencesStorage(),
+      autoFetch = false,
+    )
+    vm.selectStation("UTAM")
+    assertEquals("UTAM", vm.uiState.value.station.icao)
+
+    // Switching quickly to UTAA and back to UTAM stays locked on UTAM
+    vm.selectStation("UTAA")
+    vm.selectStation("UTAM")
+    assertEquals("UTAM", vm.uiState.value.station.icao)
+    assertEquals(37.621667, vm.uiState.value.station.latitude, 0.0001)
+    assertEquals(61.896667, vm.uiState.value.station.longitude, 0.0001)
+  }
+
+  @Test
+  fun `unit converter calculator functions convert pressure speed and extract bulletin wind`() {
+    // Pressure conversions hPa <-> inHg <-> mmHg
+    val inHg = UnitConverter.convertPressureCalc(1013.25, UnitConverter.PressureCalcUnit.HPA, UnitConverter.PressureCalcUnit.INHG)
+    assertEquals(29.92, inHg, 0.02)
+    val mmHg = UnitConverter.convertPressureCalc(1013.25, UnitConverter.PressureCalcUnit.HPA, UnitConverter.PressureCalcUnit.MMHG)
+    assertEquals(760.0, mmHg, 1.0)
+    val backHpa = UnitConverter.convertPressureCalc(760.0, UnitConverter.PressureCalcUnit.MMHG, UnitConverter.PressureCalcUnit.HPA)
+    assertEquals(1013.25, backHpa, 0.5)
+
+    // Speed conversions kt <-> mps <-> kmh
+    assertEquals(10.29, UnitConverter.convertWind(20.0, WindSpeedUnit.KT, WindSpeedUnit.MPS), 0.1)
+    assertEquals(37.04, UnitConverter.convertWind(20.0, WindSpeedUnit.KT, WindSpeedUnit.KPH), 0.1)
+    assertEquals(19.44, UnitConverter.convertWind(10.0, WindSpeedUnit.MPS, WindSpeedUnit.KT), 0.1)
+
+    // Bulletin wind extraction (KT & MPS)
+    assertEquals(18.0, UnitConverter.extractFirstWindSpeedKt("METAR UTAM 041000Z 30018G25KT 9999 SCT030")!!, 0.05)
+    assertEquals(19.44, UnitConverter.extractFirstWindSpeedKt("TAF UTAA 040900Z 0412/0512 09010MPS 9999")!!, 0.1)
+
+    // Keypad state helper
+    var expr = ""
+    expr = UnitConverter.applyCalculatorKey(expr, "2")
+    expr = UnitConverter.applyCalculatorKey(expr, "5")
+    expr = UnitConverter.applyCalculatorKey(expr, ".")
+    expr = UnitConverter.applyCalculatorKey(expr, "5")
+    assertEquals("25.5", expr)
+    expr = UnitConverter.applyCalculatorKey(expr, "⌫")
+    assertEquals("25.", expr)
+    expr = UnitConverter.applyCalculatorKey(expr, "C")
+    assertEquals("", expr)
+  }
+
+  @Test
+  fun `pressure and speed calculator dialog supports keypad input and unit switching`() {
+    val vm = MeteoViewModel(
+      unitPreferencesStorage = InMemoryUnitPreferencesStorage(),
+      autoFetch = false,
+    )
+    vm.selectStation("UTAM")
+    vm.applyCustomMetar(
+      rawMetar = "METAR UTAM 041000Z 30014KT 9999 SCT030 22/10 Q1016",
+      rawTaf = "TAF UTAM 040900Z 0412/0512 31020KT 9999 SCT030",
+    )
+
+    composeTestRule.setContent {
+      MeteoTabloTheme(isNightMode = false) {
+        MeteoTabloScreen(viewModel = vm, onFullscreenChanged = {})
+      }
+    }
+    composeTestRule.waitForIdle()
+
+    composeTestRule.onNodeWithTag("toolbar_pressure_utility_button").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+
+    // Keypad present in Pressure mode
+    composeTestRule.onNodeWithTag("pressure_utility_calculator_keypad").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("pressure_utility_keypad_clear").performScrollTo().performClick()
+    composeTestRule.onNodeWithTag("pressure_utility_keypad_1").performScrollTo().performClick()
+    composeTestRule.onNodeWithTag("pressure_utility_keypad_0").performScrollTo().performClick()
+    composeTestRule.onNodeWithTag("pressure_utility_keypad_0").performScrollTo().performClick()
+    composeTestRule.onNodeWithTag("pressure_utility_keypad_0").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("pressure_utility_qnh_result").performScrollTo().assertTextContains("1000", substring = true)
+
+    // Switch calculator to Wind Speed mode (kt / m/s / km/h)
+    composeTestRule.onNodeWithTag("pressure_utility_calc_mode_SPEED").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("pressure_utility_speed_calculator_panel").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("pressure_utility_speed_keypad_clear").performScrollTo().performClick()
+    composeTestRule.onNodeWithTag("pressure_utility_speed_keypad_2").performScrollTo().performClick()
+    composeTestRule.onNodeWithTag("pressure_utility_speed_keypad_0").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("pressure_utility_speed_result_MPS").performScrollTo().assertTextContains("10.3", substring = true)
+    composeTestRule.onNodeWithTag("pressure_utility_speed_result_KPH").performScrollTo().assertTextContains("37.0", substring = true)
+  }
+
+  @Test
+  fun `raw form interceptor strips charset for perl cgi-lib wdr compatibility`() {
+    val server = java.net.ServerSocket(0, 1, java.net.InetAddress.getByName("127.0.0.1"))
+    val port = server.localPort
+    var capturedHeaders = ""
+    val serverThread = Thread {
+      server.use { srv ->
+        srv.soTimeout = 5000
+        srv.accept().use { sock ->
+          val reader = sock.getInputStream().bufferedReader()
+          val lines = mutableListOf<String>()
+          while (true) {
+            val line = reader.readLine() ?: break
+            if (line.isEmpty()) break
+            lines.add(line)
+          }
+          capturedHeaders = lines.joinToString("\n")
+          val body = "<html><body>OK</body></html>"
+          val resp = "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: ${body.length}\r\nConnection: close\r\n\r\n$body"
+          sock.getOutputStream().write(resp.toByteArray())
+          sock.getOutputStream().flush()
+        }
+      }
+    }
+    serverThread.start()
+
+    val client = okhttp3.OkHttpClient.Builder()
+      .addInterceptor(com.example.network.RawFormContentTypeInterceptor())
+      .build()
+    val form = okhttp3.FormBody.Builder()
+      .add("user", "meteo")
+      .add("pass", "meteo")
+      .build()
+    val req = okhttp3.Request.Builder()
+      .url("http://127.0.0.1:$port/cgi-bin/wdr")
+      .post(form)
+      .build()
+    client.newCall(req).execute().use { resp ->
+      assertEquals(200, resp.code)
+    }
+    serverThread.join(4000)
+
+    val contentTypeLine = capturedHeaders.lines()
+      .firstOrNull { it.startsWith("Content-Type:", ignoreCase = true) }
+      .orEmpty()
+    assertTrue("Expected exact form Content-Type without charset, got: $contentTypeLine", contentTypeLine.equals("Content-Type: application/x-www-form-urlencoded", ignoreCase = true))
   }
 }
 

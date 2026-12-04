@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.widthIn
@@ -23,8 +24,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowForward
-import androidx.compose.material.icons.filled.AltRoute
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.Warning
@@ -575,6 +574,7 @@ fun MeteoTabloContent(
       onOpenManageRunways = { showRunwayManagerDialog = true },
       onSelectRunwayPair = onSelectRunwayPair,
       onToggleWindUnit = onToggleWindUnit,
+      onSelectWindUnit = onSelectWindUnit,
       onOpenFullPressureUtility = { showPressureUtility = true },
       onFetchRouteWeather = onFetchRouteWeather,
       modifier = modifier,
@@ -690,9 +690,9 @@ fun MeteoTabloContent(
           compactMode = isCompactHeight,
         )
 
-        // Primary Section Switcher: Main METAR/TAF Board vs Separate Flight Ops Hub
+        // Primary Section Switcher: Main METAR/TAF Board vs Separate Tools, Converter & Flight Ops Hub
         Row(
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
+          horizontalArrangement = Arrangement.spacedBy(10.dp),
           modifier = Modifier
             .fillMaxWidth()
             .testTag("main_section_switcher"),
@@ -702,15 +702,16 @@ fun MeteoTabloContent(
             horizontalArrangement = Arrangement.Center,
             modifier = Modifier
               .weight(1f)
+              .heightIn(min = 48.dp)
               .background(palette.buttonActiveBackground, RoundedCornerShape(8.dp))
-              .border(1.dp, palette.metarAmber, RoundedCornerShape(8.dp))
-              .padding(horizontal = 10.dp, vertical = 8.dp),
+              .border(1.5.dp, palette.metarAmber, RoundedCornerShape(8.dp))
+              .padding(horizontal = 12.dp, vertical = 10.dp),
           ) {
             Icon(Icons.Filled.Dashboard, contentDescription = null, tint = palette.metarAmber, modifier = Modifier.padding(end = 6.dp))
             Text(
               text = tr("Табло METAR / TAF", "METAR / TAF Board", "METAR / TAF Tablo"),
               color = palette.textPrimary,
-              fontSize = 12.sp,
+              fontSize = 13.5.sp,
               fontWeight = FontWeight.Bold,
               maxLines = 1,
             )
@@ -721,17 +722,18 @@ fun MeteoTabloContent(
             horizontalArrangement = Arrangement.Center,
             modifier = Modifier
               .weight(1f)
+              .heightIn(min = 48.dp)
               .testTag("switch_to_flight_ops_button")
               .background(palette.panelSurface, RoundedCornerShape(8.dp))
-              .border(1.dp, palette.accentCyan, RoundedCornerShape(8.dp))
+              .border(1.5.dp, palette.accentCyan, RoundedCornerShape(8.dp))
               .clickable { showFlightOpsHub = true }
-              .padding(horizontal = 10.dp, vertical = 8.dp),
+              .padding(horizontal = 12.dp, vertical = 10.dp),
           ) {
             Icon(Icons.Filled.AutoAwesome, contentDescription = null, tint = palette.accentCyan, modifier = Modifier.padding(end = 6.dp))
             Text(
-              text = tr("Flight Ops · AI · Маршрут", "Flight Ops · AI · Route", "Uçuş gurallary · AI"),
+              text = tr("Инструменты · Конвертер · AI", "Tools · Converter · AI", "Gurallar · Konwerter · AI"),
               color = palette.accentCyan,
-              fontSize = 12.sp,
+              fontSize = 13.5.sp,
               fontWeight = FontWeight.Bold,
               maxLines = 1,
             )
@@ -1070,53 +1072,6 @@ fun MeteoTabloContent(
             },
             compactMode = isCompactHeight,
           )
-
-          // Sleek gateway banner opening the dedicated Flight Ops Hub section
-          Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-            modifier = Modifier
-              .fillMaxWidth()
-              .testTag("open_flight_ops_hub_card")
-              .background(palette.secondaryFieldBackground, RoundedCornerShape(10.dp))
-              .border(1.dp, palette.accentCyan.copy(alpha = 0.6f), RoundedCornerShape(10.dp))
-              .clickable { showFlightOpsHub = true }
-              .padding(horizontal = 12.dp, vertical = 10.dp),
-          ) {
-            Row(
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(10.dp),
-              modifier = Modifier.weight(1f),
-            ) {
-              Icon(Icons.Filled.AltRoute, contentDescription = null, tint = palette.accentCyan)
-              Column {
-                Text(
-                  text = tr(
-                    "Оперативный раздел: AI · АТИС · Маршрут · Сцепление ВПП · Ветер",
-                    "Flight Ops Hub: AI Briefing · Audio ATIS · Route · Braking · Wind",
-                    "Uçuş bölümi: AI · Sesli ATIS · Ugur · Tormozlanma · Şemal",
-                  ),
-                  color = palette.textPrimary,
-                  fontSize = 12.sp,
-                  fontWeight = FontWeight.Bold,
-                )
-                Text(
-                  text = tr(
-                    "Нажмите, чтобы открыть калькуляторы, голосовой АТИС и маршрутную погоду",
-                    "Tap to open Flight Ops tools, Audio ATIS, Route Weather & Braking panel",
-                    "Hasaplaýjylary, sesli ATIS we ugur howasyny açmak üçin basyň",
-                  ),
-                  color = palette.textSecondary,
-                  fontSize = 10.5.sp,
-                )
-              }
-            }
-            Icon(
-              imageVector = Icons.AutoMirrored.Filled.ArrowForward,
-              contentDescription = null,
-              tint = palette.accentCyan,
-            )
-          }
         }
       }
     }
@@ -1213,6 +1168,8 @@ fun MeteoTabloContent(
       weather = uiState.weather,
       boardPressureUnit = uiState.pressureUnit,
       onSelectBoardPressureUnit = onSelectPressureUnit,
+      boardWindUnit = uiState.windUnit,
+      onSelectBoardWindUnit = onSelectWindUnit,
       onDismiss = { showPressureUtility = false },
     )
   }

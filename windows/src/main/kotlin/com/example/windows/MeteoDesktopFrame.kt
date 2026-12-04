@@ -82,6 +82,19 @@ class MeteoDesktopFrame(
   private var suppressingEvents = false
   private var currentCenterView = DesktopCenterView.BOARD
   private var lastSourceComboLang: AppLanguage? = null
+  private var lastStationItemsKey: String? = null
+  private var lastSelectedStationIcao: String? = null
+  private var lastRunwayItemsKey: String? = null
+  private var lastSelectedRunwayIdx: Int = -1
+  private var lastRecentKey: String? = null
+  private var lastMyAirportsKey: String? = null
+  private var lastAppliedPaletteMode: CockpitThemeMode? = null
+  private var lastAppliedLang: AppLanguage? = null
+  private var lastTreeCenterView: DesktopCenterView? = null
+  private var lastTreeHasStatusBanner: Boolean? = null
+  private var lastTreeHasAlertBanner: Boolean? = null
+  private var lastTreeHasCrosswindBanner: Boolean? = null
+  private var lastTreeCoordVisible: Boolean? = null
 
   // Toolbar controls
   private val rootPanel = JPanel(BorderLayout(8, 8))
@@ -345,8 +358,6 @@ class MeteoDesktopFrame(
     toolsStripPanel.add(cloudUnitButton)
     toolsStripPanel.add(visUnitButton)
     toolsStripPanel.add(myAirportsButton)
-    toolsStripPanel.add(mapButton)
-    toolsStripPanel.add(radarButton)
     toolsStripPanel.add(trendsButton)
     toolsStripPanel.add(flightOpsButton)
     toolsStripPanel.add(runwaysButton)
@@ -445,7 +456,6 @@ class MeteoDesktopFrame(
       add(myAirportsAddIcaoField)
       add(myAirportsAddFavBtn)
       add(myAirportsToggleCurrentBtn)
-      add(myAirportsOpenMapBtn)
     }
     val myAirportsTopBar = JPanel(BorderLayout(8, 4)).apply {
       isOpaque = false
@@ -518,14 +528,14 @@ class MeteoDesktopFrame(
       statsPanel = rightStatsPanel,
     )
 
-    // Center Weather Column
+    // Center Weather Column (enlarged high-contrast telemetry)
     val clockHeader = JPanel(BorderLayout(4, 4)).apply {
       isOpaque = false
-      localClockLabel.font = Font("Consolas", Font.BOLD, 32)
-      flightCatBadge.font = Font("Segoe UI", Font.BOLD, 12)
+      localClockLabel.font = Font("Consolas", Font.BOLD, 36)
+      flightCatBadge.font = Font("Segoe UI", Font.BOLD, 13)
       flightCatBadge.isOpaque = true
-      flightCatBadge.border = BorderFactory.createEmptyBorder(2, 8, 2, 8)
-      stationSubtitleLabel.font = Font("Segoe UI", Font.PLAIN, 12)
+      flightCatBadge.border = BorderFactory.createEmptyBorder(3, 10, 3, 10)
+      stationSubtitleLabel.font = Font("Segoe UI", Font.BOLD, 13)
       val clockRow = JPanel(FlowLayout(FlowLayout.CENTER, 10, 0)).apply {
         isOpaque = false
         add(localClockLabel)
@@ -534,13 +544,16 @@ class MeteoDesktopFrame(
       add(clockRow, BorderLayout.NORTH)
       add(stationSubtitleLabel, BorderLayout.SOUTH)
     }
-    val telemetryGrid = JPanel(GridLayout(10, 2, 6, 4)).apply {
+    val telemetryGrid = JPanel(GridLayout(10, 2, 8, 6)).apply {
       isOpaque = false
-      border = BorderFactory.createEmptyBorder(4, 6, 4, 6)
+      border = BorderFactory.createEmptyBorder(6, 8, 6, 8)
       listOf(
         visLabelTitle, cloudsLabelTitle, ceilingLabelTitle, weatherLabelTitle,
         tempLabelTitle, dewLabelTitle, qnhLabelTitle, qfeLabelTitle, sunLabelTitle, sourceLabelTitle,
-      ).forEach { it.putClientProperty("themeRole", "secondary") }
+      ).forEach {
+        it.font = Font("Segoe UI", Font.BOLD, 13)
+        it.putClientProperty("themeRole", "secondary")
+      }
       add(visLabelTitle); add(visField)
       add(cloudsLabelTitle); add(cloudsField)
       add(ceilingLabelTitle); add(ceilingField)
@@ -552,10 +565,9 @@ class MeteoDesktopFrame(
       add(sunLabelTitle); add(sunField)
       add(sourceLabelTitle); add(sourceField)
     }
-    centerPanel.border = BorderFactory.createEmptyBorder(8, 10, 8, 10)
+    centerPanel.border = BorderFactory.createEmptyBorder(10, 12, 10, 12)
     centerPanel.add(clockHeader, BorderLayout.NORTH)
     centerPanel.add(telemetryGrid, BorderLayout.CENTER)
-    centerPanel.add(windTrendPanel, BorderLayout.SOUTH)
 
     val gbc = GridBagConstraints().apply {
       fill = GridBagConstraints.BOTH
@@ -569,43 +581,8 @@ class MeteoDesktopFrame(
     gbc.gridx = 2; gbc.weightx = 0.34
     boardPanel.add(rightCol, gbc)
 
-    // Dispatcher Operational Briefing Bar
-    briefingCatBadge.font = Font("Segoe UI", Font.BOLD, 11)
-    briefingCatBadge.isOpaque = true
-    briefingCatBadge.border = BorderFactory.createEmptyBorder(2, 8, 2, 8)
-    briefingTextLabel.font = Font("Segoe UI", Font.PLAIN, 12)
-    val briefLeft = JPanel(FlowLayout(FlowLayout.LEFT, 8, 2)).apply {
-      isOpaque = false
-      add(briefingCatBadge)
-      add(briefingTextLabel)
-    }
-    val briefRight = JPanel(FlowLayout(FlowLayout.RIGHT, 5, 2)).apply {
-      isOpaque = false
-      add(briefingRunwaysBtn)
-      add(briefingSigmetBtn)
-      add(briefingOpsBtn)
-    }
-    dispatcherBriefingPanel.border = BorderFactory.createEmptyBorder(5, 10, 5, 10)
-    dispatcherBriefingPanel.add(briefLeft, BorderLayout.CENTER)
-    dispatcherBriefingPanel.add(briefRight, BorderLayout.EAST)
-
-    // Compact Gateway Banner to dedicated Flight Ops & AI Hub (off the Main Board)
-    flightOpsGatewayTitle.font = Font("Segoe UI", Font.BOLD, 13)
-    flightOpsGatewaySub.font = Font("Segoe UI", Font.PLAIN, 11)
-    flightOpsGatewaySub.putClientProperty("themeRole", "secondary")
-    val gatewayTextCol = JPanel(GridLayout(2, 1, 0, 2)).apply {
-      isOpaque = false
-      add(flightOpsGatewayTitle)
-      add(flightOpsGatewaySub)
-    }
-    flightOpsGatewayCard.border = BorderFactory.createEmptyBorder(8, 12, 8, 12)
-    flightOpsGatewayCard.add(gatewayTextCol, BorderLayout.CENTER)
-    flightOpsGatewayCard.add(flightOpsGatewayBtn, BorderLayout.EAST)
-
     boardRootContainer.isOpaque = false
-    boardRootContainer.add(dispatcherBriefingPanel, BorderLayout.NORTH)
     boardRootContainer.add(boardPanel, BorderLayout.CENTER)
-    boardRootContainer.add(flightOpsGatewayCard, BorderLayout.SOUTH)
 
     val scroll = JScrollPane(
       boardRootContainer,
@@ -628,9 +605,9 @@ class MeteoDesktopFrame(
     rootPanel.add(centerDeckPanel, BorderLayout.CENTER)
 
     // Footer (enlarged readable METAR/TAF font)
-    tafLabel.font = Font("Consolas", Font.BOLD, 13)
-    metarLabel.font = Font("Consolas", Font.BOLD, 14)
-    footerPanel.border = BorderFactory.createEmptyBorder(7, 10, 7, 10)
+    tafLabel.font = Font("Consolas", Font.BOLD, 15)
+    metarLabel.font = Font("Consolas", Font.BOLD, 16)
+    footerPanel.border = BorderFactory.createEmptyBorder(8, 12, 8, 12)
     footerPanel.cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
     footerPanel.toolTipText = "Нажмите для открытия таблицы METAR или расшифровки"
     footerPanel.add(tafLabel)
@@ -665,7 +642,7 @@ class MeteoDesktopFrame(
     val col = JPanel(BorderLayout(6, 6)).apply {
       border = BorderFactory.createEmptyBorder(6, 6, 6, 6)
     }
-    headerLabel.font = Font("Segoe UI", Font.BOLD, 18)
+    headerLabel.font = Font("Segoe UI", Font.BOLD, 20)
     val topBar = JPanel(BorderLayout(4, 2)).apply {
       isOpaque = false
       add(headerLabel, BorderLayout.CENTER)
@@ -676,9 +653,13 @@ class MeteoDesktopFrame(
 
     configureReadonlyBox(headwindField)
     configureReadonlyBox(crosswindField)
-    rvrValue.font = Font("Segoe UI", Font.BOLD, 12)
+    rvrValue.font = Font("Segoe UI", Font.BOLD, 14)
     statsPanel.isOpaque = false
     val isLeft = statsPanel === leftStatsPanel
+    leftHwLabel.font = Font("Segoe UI", Font.BOLD, 13)
+    leftXwLabel.font = Font("Segoe UI", Font.BOLD, 13)
+    rightHwLabel.font = Font("Segoe UI", Font.BOLD, 13)
+    rightXwLabel.font = Font("Segoe UI", Font.BOLD, 13)
     statsPanel.add(if (isLeft) leftHwLabel else rightHwLabel)
     statsPanel.add(headwindField)
     statsPanel.add(if (isLeft) leftXwLabel else rightXwLabel)
@@ -1262,11 +1243,21 @@ class MeteoDesktopFrame(
       detectedLocationLabel.putClientProperty("preserveForeground", true)
       detectedLocationLabel.foreground = pal.accentCyan
       applyLabelTheme(searchBarPanel, pal)
-      DesktopThemeHelper.styleComboBox(stationCombo, pal)
-      DesktopThemeHelper.styleComboBox(sourceModeCombo, pal)
-      DesktopThemeHelper.styleComboBox(leftRunwayCombo, pal)
-      rebuildRecentSearchesBar(state)
-      rebuildMyAirportsBar(state)
+      if (lastAppliedPaletteMode != state.themeMode) {
+        DesktopThemeHelper.styleComboBox(stationCombo, pal)
+        DesktopThemeHelper.styleComboBox(sourceModeCombo, pal)
+        DesktopThemeHelper.styleComboBox(leftRunwayCombo, pal)
+      }
+      val recentKey = state.recentSearches.take(5).joinToString(",") + "|${state.station.icao}|${state.themeMode.name}|${lang.code}"
+      if (recentKey != lastRecentKey) {
+        lastRecentKey = recentKey
+        rebuildRecentSearchesBar(state)
+      }
+      val myAirportsKey = state.favoriteIcaos.joinToString(",") + "|${state.station.icao}|${state.themeMode.name}|${lang.code}"
+      if (myAirportsKey != lastMyAirportsKey && (currentCenterView == DesktopCenterView.MY_AIRPORTS || lastMyAirportsKey == null)) {
+        lastMyAirportsKey = myAirportsKey
+        rebuildMyAirportsBar(state)
+      }
 
       boardScrollPane?.background = pal.bezelSurface
       boardScrollPane?.viewport?.background = pal.bezelSurface
@@ -1362,7 +1353,7 @@ class MeteoDesktopFrame(
       bannerPanel.isVisible = !state.statusBanner.isNullOrBlank()
       bannerLabel.text = state.statusBanner.orEmpty()
 
-      // Rebuild station selector items keeping current + presets + favorites
+      // Rebuild station selector items ONLY when list changes & popup is closed (prevents 15s tick collapse/jump)
       val stationItems = buildList {
         val added = mutableSetOf<String>()
         AirportCatalog.presets.forEach { p ->
@@ -1375,13 +1366,24 @@ class MeteoDesktopFrame(
           add("${state.station.icao} — ${state.station.localizedCity(lang)}")
         }
       }
-      stationCombo.removeAllItems()
-      stationItems.forEach { stationCombo.addItem(it) }
-      val targetPrefix = state.station.icao
-      for (i in 0 until stationCombo.itemCount) {
-        if (stationCombo.getItemAt(i).startsWith(targetPrefix)) {
-          stationCombo.selectedIndex = i
-          break
+      val stationItemsKey = stationItems.joinToString("|") + "@${lang.code}"
+      if (!stationCombo.isPopupVisible) {
+        if (stationItemsKey != lastStationItemsKey) {
+          lastStationItemsKey = stationItemsKey
+          stationCombo.removeAllItems()
+          stationItems.forEach { stationCombo.addItem(it) }
+          lastSelectedStationIcao = null
+        }
+        val targetPrefix = state.station.icao
+        val currentComboSel = stationCombo.selectedItem?.toString().orEmpty()
+        if (lastSelectedStationIcao != targetPrefix || !currentComboSel.startsWith(targetPrefix)) {
+          for (i in 0 until stationCombo.itemCount) {
+            if (stationCombo.getItemAt(i).startsWith(targetPrefix)) {
+              stationCombo.selectedIndex = i
+              lastSelectedStationIcao = targetPrefix
+              break
+            }
+          }
         }
       }
 
@@ -1389,13 +1391,13 @@ class MeteoDesktopFrame(
       metarUtcLabel.text = "METAR ${w.observationTimeUtc}"
       metarUtcLabel.putClientProperty("preserveForeground", true)
       metarUtcLabel.foreground = pal.metarAmber
-      if (lastSourceComboLang != lang) {
+      if (lastSourceComboLang != lang && !sourceModeCombo.isPopupVisible) {
         lastSourceComboLang = lang
         sourceModeCombo.removeAllItems()
         DataSourceMode.entries.forEach { sourceModeCombo.addItem(it.localizedShortLabel(lang)) }
       }
       val modeIdx = state.serverConfig.resolvedMode().ordinal
-      if (modeIdx in 0 until sourceModeCombo.itemCount) {
+      if (!sourceModeCombo.isPopupVisible && modeIdx in 0 until sourceModeCombo.itemCount && sourceModeCombo.selectedIndex != modeIdx) {
         sourceModeCombo.selectedIndex = modeIdx
       }
       title = LocalizationManager.pick(
@@ -1487,13 +1489,14 @@ class MeteoDesktopFrame(
       mapButton.text = LocalizationManager.pick(lang, "Карта", "Map", "Karta")
       radarButton.text = LocalizationManager.pick(lang, "Радар", "Radar", "Radar")
       trendsButton.text = LocalizationManager.pick(lang, "Графики 24ч", "24h Charts", "24 sag grafik")
-      flightOpsButton.text = LocalizationManager.pick(lang, "Инструменты и AI", "Ops & AI", "Uçuş we AI")
+      flightOpsButton.text = LocalizationManager.pick(lang, "Инструменты и Конв.", "Tools & Converter", "Gurallar we Konw.")
       runwaysButton.text = LocalizationManager.pick(lang, "ВПП", "Runways", "Zolaklar")
       dualRoseButton.text = LocalizationManager.pick(lang, "ВПП Роза", "Dual Rose", "Zolak güli")
       crosswindButton.text = LocalizationManager.pick(lang, "Бок. ветер", "Crosswind", "Gapdal şemal")
       sigmetButton.text = if (state.activeSigmets.isNotEmpty()) "SIGMET (${state.activeSigmets.size})" else "SIGMET"
       decoderButton.text = LocalizationManager.pick(lang, "Декодер", "Decoder", "Dekoder")
       abbreviationsButton.text = LocalizationManager.pick(lang, "Сокр. METAR", "Abbr.", "Gysg. METAR")
+      pressureConvButton.text = LocalizationManager.pick(lang, "Конвертер", "Converter", "Konwerter")
       tableButton.text = LocalizationManager.pick(lang, "Таблица", "Table", "Tablisa")
       shareButton.text = LocalizationManager.pick(lang, "Поделиться", "Share", "Paýlaş")
       exportButton.text = LocalizationManager.pick(lang, "Экспорт", "Export", "Eksport")
@@ -1534,13 +1537,22 @@ class MeteoDesktopFrame(
         "QNH / QFE · METAR / TAF · Programma barada",
       )
 
-      // Runway selector
-      leftRunwayCombo.removeAllItems()
-      state.station.runways.forEach { pair ->
-        leftRunwayCombo.addItem("${pair.primaryDesignator}/${pair.reciprocalDesignator}")
-      }
-      if (state.selectedRunwayPairIndex in 0 until leftRunwayCombo.itemCount) {
-        leftRunwayCombo.selectedIndex = state.selectedRunwayPairIndex
+      // Runway selector (memoized + guard popup)
+      val runwayLabels = state.station.runways.map { "${it.primaryDesignator}/${it.reciprocalDesignator}" }
+      val runwayItemsKey = runwayLabels.joinToString("|")
+      if (!leftRunwayCombo.isPopupVisible) {
+        if (runwayItemsKey != lastRunwayItemsKey) {
+          lastRunwayItemsKey = runwayItemsKey
+          leftRunwayCombo.removeAllItems()
+          runwayLabels.forEach { leftRunwayCombo.addItem(it) }
+          lastSelectedRunwayIdx = -1
+        }
+        if (state.selectedRunwayPairIndex in 0 until leftRunwayCombo.itemCount &&
+          (lastSelectedRunwayIdx != state.selectedRunwayPairIndex || leftRunwayCombo.selectedIndex != state.selectedRunwayPairIndex)
+        ) {
+          leftRunwayCombo.selectedIndex = state.selectedRunwayPairIndex
+          lastSelectedRunwayIdx = state.selectedRunwayPairIndex
+        }
       }
 
       // Runway Panels
@@ -1607,16 +1619,30 @@ class MeteoDesktopFrame(
         visVal == "----" -> "--"
         else -> "$visVal $visUnitDisp"
       }
-      cloudsField.text = if (w.clouds.isEmpty()) {
-        if (w.isCavok) LocalizationManager.pick(lang, "Нет значимой", "None sig.", "Möhim ýok") else "--"
+      cloudsField.font = Font("Consolas", Font.BOLD, 16)
+      if (w.clouds.isEmpty()) {
+        cloudsField.text = if (w.isCavok) LocalizationManager.pick(lang, "Нет значимой", "None sig.", "Möhim ýok") else "--"
+        cloudsField.putClientProperty("preserveForeground", false)
+        cloudsField.putClientProperty("preserveBorder", false)
       } else {
-        w.clouds.joinToString(" ") { c ->
+        cloudsField.text = w.clouds.joinToString(" · ") { c ->
           if (state.cloudAltitudeUnit == CloudAltitudeUnit.METERS) {
             "${c.cover} ${UnitConverter.feetToMeters(c.baseFeet)}${if (lang == AppLanguage.RU) "м" else "m"}"
           } else {
             "${c.cover} ${c.baseFeet}ft"
           }
         }
+        val hasSignificantLayers = w.clouds.any {
+          it.cover == "BKN" || it.cover == "OVC" || it.cover == "VV" ||
+            it.rawToken.contains("CB", ignoreCase = true) || it.rawToken.contains("TCU", ignoreCase = true)
+        }
+        cloudsField.putClientProperty("preserveForeground", true)
+        cloudsField.putClientProperty("preserveBorder", true)
+        cloudsField.foreground = if (hasSignificantLayers) pal.metarAmber else pal.textPrimary
+        cloudsField.border = BorderFactory.createCompoundBorder(
+          BorderFactory.createLineBorder(if (hasSignificantLayers) pal.metarAmber else pal.borderStrong, 2),
+          BorderFactory.createEmptyBorder(3, 6, 3, 6),
+        )
       }
       val (ceilVal, ceilUnit) = UnitConverter.formatCeilingValueAndUnit(
         w.ceilingMeters,
@@ -1644,69 +1670,39 @@ class MeteoDesktopFrame(
       } ?: "--"
       sunField.text = "${w.sunriseLocal} / ${w.sunsetLocal}"
       sourceField.text = w.sourceLabel
-      windTrendPanel.updateData(state.windTrend, state.windUnit, pal, en, lang)
 
-      // Dispatcher Briefing Bar
-      val briefing = DispatcherBriefingHelper.evaluate(
-        station = state.station,
-        weather = w,
-        alertConfig = state.alertConfig,
-        language = lang,
-      )
-      val recLabel = briefing.recommendedRunway?.let { rec ->
-        val pref = LocalizationManager.pick(lang, "Рек. ВПП", "Rec. RWY", "Maslahat UGZ")
-        "$pref: ${rec.designator} (${String.format(Locale.US, "%03d°", rec.headingDeg)})"
-      } ?: ""
-      val hazText = if (briefing.hazards.isEmpty()) {
-        LocalizationManager.pick(lang, "В пределах допусков", "Within operational limits", "Kadaly uçuş şertleri")
+      // Full recursive contrast sync only on theme/language/view/banner transitions (not every 15s clock tick)
+      val treeNeedsRefresh = lastAppliedPaletteMode != state.themeMode ||
+        lastAppliedLang != lang ||
+        lastTreeCenterView != currentCenterView ||
+        lastTreeHasStatusBanner != !state.statusBanner.isNullOrBlank() ||
+        lastTreeHasAlertBanner != (state.latestWeatherAlert != null) ||
+        lastTreeHasCrosswindBanner != showXwBanner ||
+        lastTreeCoordVisible != coordEntryPanel.isVisible
+      if (treeNeedsRefresh) {
+        DesktopThemeHelper.applyThemeTree(
+          rootPanel,
+          pal,
+          skipComponents = setOf(leftWindRose, rightWindRose, windTrendPanel, mapPanel, radarPanel, trendsPanel, flightOpsPanel),
+        )
+        rootPanel.background = pal.bezelSurface
+        boardPanel.background = pal.bezelSurface
+        boardScrollPane?.background = pal.bezelSurface
+        boardScrollPane?.viewport?.background = pal.bezelSurface
+        applyButtonTheme(state)
+        lastAppliedPaletteMode = state.themeMode
+        lastAppliedLang = lang
+        lastTreeCenterView = currentCenterView
+        lastTreeHasStatusBanner = !state.statusBanner.isNullOrBlank()
+        lastTreeHasAlertBanner = (state.latestWeatherAlert != null)
+        lastTreeHasCrosswindBanner = showXwBanner
+        lastTreeCoordVisible = coordEntryPanel.isVisible
       } else {
-        briefing.hazards.take(2).joinToString(" · ")
+        // Keep dynamic status styling fresh without touching unrelated controls
+        favoriteButton.foreground = if (state.isCurrentStationFavorite) pal.metarAmber else pal.textMuted
+        autoRefreshBadgeButton.foreground = if (state.autoRefreshEnabled) pal.accentCyan else pal.textMuted
+        alertsButton.foreground = if (state.unreadAlertCount > 0) pal.tailwindNegative else pal.textPrimary
       }
-      val ageSuffix = briefing.metarAgeMinutes?.let { minAge ->
-        val minUnit = LocalizationManager.pick(lang, "мин", "m", "m")
-        " · ${LocalizationManager.pick(lang, "возр.", "age", "ýaşy")} $minAge$minUnit"
-      }.orEmpty()
-      briefingCatBadge.text = flightCatBadge.text
-      briefingCatBadge.background = Color(catColor.red, catColor.green, catColor.blue, 36)
-      briefingCatBadge.putClientProperty("preserveForeground", true)
-      briefingCatBadge.foreground = catColor
-      briefingCatBadge.border = BorderFactory.createCompoundBorder(
-        BorderFactory.createLineBorder(catColor, 1),
-        BorderFactory.createEmptyBorder(2, 8, 2, 8),
-      )
-      briefingTextLabel.text = "$recLabel · $hazText$ageSuffix"
-      briefingTextLabel.putClientProperty("preserveForeground", true)
-      briefingTextLabel.foreground = if (briefing.hazards.isEmpty()) pal.textPrimary else pal.metarAmber
-      briefingRunwaysBtn.text = LocalizationManager.pick(lang, "ВПП (${state.station.runways.size})", "Runways (${state.station.runways.size})", "Zolaklar (${state.station.runways.size})")
-      briefingSigmetBtn.text = if (state.activeSigmets.isNotEmpty()) "SIGMET (${state.activeSigmets.size})" else "SIGMET"
-      briefingOpsBtn.text = LocalizationManager.pick(lang, "AI / Маршрут / АТИС →", "AI / Route / ATIS →", "AI / Ugur / ATIS →")
-      flightOpsGatewayTitle.text = LocalizationManager.pick(
-        lang,
-        "Авиационные инструменты, Маршрут, АТИС и AI",
-        "Flight Ops, Route Weather, Audio ATIS & AI Hub",
-        "Uçuş gurallary, Ugur, Sesli ATIS we AI bölümi",
-      )
-      flightOpsGatewayTitle.putClientProperty("preserveForeground", true)
-      flightOpsGatewayTitle.foreground = pal.textPrimary
-      flightOpsGatewaySub.text = LocalizationManager.pick(
-        lang,
-        "AI-сводка · Голосовой АТИС · Коридор маршрута · Сцепление ВПП · Боковой ветер · Конвертер QNH↔QFE",
-        "AI Pilot Briefing · Audio ATIS · Enroute Corridor · Runway Braking · Crosswind Rose · QNH↔QFE",
-        "AI Beýan · Sesli ATIS · Ugur geçelgesi · UGZ tormozlanma · Gapdal şemal · QNH↔QFE",
-      )
-      flightOpsGatewayBtn.text = LocalizationManager.pick(lang, "Открыть раздел →", "Open Hub →", "Bölümi aç →")
-
-      // Full recursive contrast sync before re-applying button & field overrides
-      DesktopThemeHelper.applyThemeTree(
-        rootPanel,
-        pal,
-        skipComponents = setOf(leftWindRose, rightWindRose, windTrendPanel, mapPanel, radarPanel, trendsPanel, flightOpsPanel),
-      )
-      rootPanel.background = pal.bezelSurface
-      boardPanel.background = pal.bezelSurface
-      boardScrollPane?.background = pal.bezelSurface
-      boardScrollPane?.viewport?.background = pal.bezelSurface
-      applyButtonTheme(state)
 
       listOf(
         visField, cloudsField, ceilingField, weatherField,
@@ -1734,8 +1730,11 @@ class MeteoDesktopFrame(
       ownerLeftLabel.foreground = pal.textMuted
       ownerRightLabel.foreground = pal.textMuted
 
-      mapPanel.applyState(state)
-      radarPanel.applyState(state)
+      if (currentCenterView == DesktopCenterView.MAP) {
+        mapPanel.applyState(state)
+      } else if (currentCenterView == DesktopCenterView.RADAR) {
+        radarPanel.applyState(state)
+      }
       trendsPanel.applyState(state)
       flightOpsPanel.applyState(state)
     } finally {
@@ -1791,21 +1790,32 @@ class MeteoDesktopFrame(
     if (currentCenterView == DesktopCenterView.MY_AIRPORTS) {
       DesktopThemeHelper.styleButton(myAirportsButton, pal, isActive = true, accentBorder = pal.accentCyan, padding = Insets(4, 8, 4, 8))
     }
-    if (currentCenterView == DesktopCenterView.FLIGHT_OPS) {
-      DesktopThemeHelper.styleButton(flightOpsButton, pal, isActive = true, accentBorder = pal.accentCyan, padding = Insets(4, 8, 4, 8))
-    }
-    DesktopThemeHelper.styleAccentButton(
-      btn = flightOpsGatewayBtn,
-      bg = pal.accentCyan,
-      fg = Color.WHITE,
-      padding = Insets(6, 14, 6, 14),
+    DesktopThemeHelper.styleButton(
+      btn = flightOpsButton,
+      pal = pal,
+      isActive = currentCenterView == DesktopCenterView.FLIGHT_OPS,
+      accentBorder = pal.accentCyan,
+      padding = Insets(4, 10, 4, 10),
     )
-    DesktopThemeHelper.styleButton(briefingOpsBtn, pal, isActive = true, accentBorder = pal.accentCyan, padding = Insets(4, 8, 4, 8))
+    DesktopThemeHelper.styleButton(
+      btn = pressureConvButton,
+      pal = pal,
+      isActive = false,
+      accentBorder = pal.metarAmber,
+      padding = Insets(4, 10, 4, 10),
+    )
     if (coordEntryPanel.isVisible) {
       coordToggleBtn.putClientProperty("preserveForeground", true)
       coordToggleBtn.foreground = pal.accentCyan
       DesktopThemeHelper.styleButton(coordToggleBtn, pal, isActive = true, padding = Insets(4, 8, 4, 8))
     }
+    refreshButton.putClientProperty("preserveForeground", true)
+    DesktopThemeHelper.styleAccentButton(
+      btn = refreshButton,
+      bg = pal.accentCyan,
+      fg = Color.WHITE,
+      padding = Insets(5, 12, 5, 12),
+    )
     DesktopThemeHelper.styleAccentButton(
       btn = searchSubmitBtn,
       bg = pal.metarAmber,
@@ -1896,7 +1906,7 @@ class MeteoDesktopFrame(
   private fun configureReadonlyBox(tf: JTextField) {
     tf.isEditable = false
     tf.horizontalAlignment = SwingConstants.CENTER
-    tf.font = Font("Segoe UI", Font.BOLD, 12)
+    tf.font = Font("Segoe UI", Font.BOLD, 15)
   }
 
   private fun showPresetsPopup() {

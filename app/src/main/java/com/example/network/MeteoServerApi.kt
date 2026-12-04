@@ -10,10 +10,14 @@ import okhttp3.CookieJar
 import okhttp3.Credentials
 import okhttp3.HttpUrl
 import okhttp3.Interceptor
+import okhttp3.MediaType
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
+import okhttp3.RequestBody
 import okhttp3.Response as OkHttpResponse
 import okhttp3.ResponseBody
 import okhttp3.logging.HttpLoggingInterceptor
+import okio.BufferedSink
 import retrofit2.Response
 import retrofit2.Retrofit
 import retrofit2.converter.moshi.MoshiConverterFactory
@@ -100,6 +104,41 @@ class BasicAuthInterceptor(
   }
 }
 
+/**
+ * Legacy Perl `cgi-lib.pl` strictly rejects `application/x-www-form-urlencoded; charset=...`.
+ * Ensures every form POST goes out with exact `Content-Type: application/x-www-form-urlencoded`.
+ */
+class RawFormContentTypeInterceptor : Interceptor {
+  override fun intercept(chain: Interceptor.Chain): OkHttpResponse {
+    val request = chain.request()
+    val body = request.body
+    val mediaType = body?.contentType()
+    val isForm = (mediaType?.type.equals("application", ignoreCase = true) &&
+      mediaType?.subtype.equals("x-www-form-urlencoded", ignoreCase = true)) ||
+      request.header("Content-Type")?.startsWith("application/x-www-form-urlencoded", ignoreCase = true) == true
+    if (body == null || !isForm) {
+      return chain.proceed(request)
+    }
+    val wrappedBody = object : RequestBody() {
+      override fun contentType(): MediaType = RAW_FORM_MEDIA_TYPE
+      override fun contentLength(): Long = body.contentLength()
+      override fun writeTo(sink: BufferedSink) {
+        body.writeTo(sink)
+      }
+    }
+    val rebuilt = request.newBuilder()
+      .header("Content-Type", RAW_FORM_TYPE_STRING)
+      .method(request.method, wrappedBody)
+      .build()
+    return chain.proceed(rebuilt)
+  }
+
+  companion object {
+    const val RAW_FORM_TYPE_STRING = "application/x-www-form-urlencoded"
+    val RAW_FORM_MEDIA_TYPE: MediaType = RAW_FORM_TYPE_STRING.toMediaType()
+  }
+}
+
 object MeteoServerRetrofitFactory {
 
   fun createMoshi(): Moshi = Moshi.Builder()
@@ -117,6 +156,7 @@ object MeteoServerRetrofitFactory {
     return NetworkProxyHelper.applyProxy(
       OkHttpClient.Builder()
         .cookieJar(cookieJar)
+        .addInterceptor(RawFormContentTypeInterceptor())
         .addInterceptor(BasicAuthInterceptor(config.username, config.password, preemptive = false))
         .authenticator { _, response ->
           if (config.username.isBlank() || response.request.header("Authorization") != null) {

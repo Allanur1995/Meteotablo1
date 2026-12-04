@@ -179,6 +179,7 @@ class MeteoViewModel(
     airportRunwaysStorage.loadAll().toMutableMap()
   private val resolvedStationsByIcao: MutableMap<String, AirportStation> =
     AirportCatalog.presets.associateBy { it.icao }.toMutableMap()
+  private val stationLockSeq = java.util.concurrent.atomic.AtomicLong(0L)
   private var activeFetchJob: Job? = null
   private var historyFetchJob: Job? = null
   private var autoRefreshJob: Job? = null
@@ -282,7 +283,8 @@ class MeteoViewModel(
       val lang = _uiState.value.appLanguage
       val decodedMap = LinkedHashMap<String, DecodedWeather>()
       cachedAll.forEach { (icao, rec) ->
-        resolvedStationsByIcao.putIfAbsent(icao, rec.station)
+        val canonicalStation = canonicalizeStation(rec.station)
+        resolvedStationsByIcao.putIfAbsent(icao, canonicalStation)
         decodedMap[icao] = rec.toDecodedWeather(isOfflineFallback = false, language = lang)
       }
       _uiState.update { state ->
@@ -290,7 +292,7 @@ class MeteoViewModel(
         val activeRec = cachedAll[state.station.icao]
         val shouldApplyActive = activeRec != null && state.weather.observationTimeUtc == "--:--Z"
         if (shouldApplyActive && activeRec != null) {
-          val resolvedActiveStation = withCustomRunways(activeRec.station)
+          val resolvedActiveStation = canonicalizeStation(activeRec.station)
           resolvedStationsByIcao[resolvedActiveStation.icao] = resolvedActiveStation
           val activeDecoded = activeRec.toDecodedWeather(isOfflineFallback = false, language = state.appLanguage)
           val pair = resolvedActiveStation.runways.getOrElse(state.selectedRunwayPairIndex) {
@@ -861,6 +863,11 @@ class MeteoViewModel(
     } ?: current.serverConfig
 
     val sameStation = current.station.icao.equals(station.icao, ignoreCase = true)
+    if (!sameStation) {
+      stationLockSeq.incrementAndGet()
+      activeFetchJob?.cancel()
+      historyFetchJob?.cancel()
+    }
     val baseWeather = if (sameStation) {
       current.weather
     } else {
@@ -897,9 +904,6 @@ class MeteoViewModel(
         statusBanner = null,
         logs = appendLog(state.logs, "INFO", "Загружен профиль: ${target.name}"),
       )
-    }
-    if (!sameStation) {
-      activeFetchJob?.cancel()
     }
     syncCrashStationContext()
     if (autoFetch && !sameStation) {
@@ -1082,7 +1086,10 @@ class MeteoViewModel(
   fun selectStation(icaoInput: String) {
     val clean = icaoInput.trim().uppercase()
     if (clean.length != 4) return
-    val station = withCustomRunways(resolvedStationsByIcao[clean] ?: AirportCatalog.findOrDefault(clean))
+    val lockSeq = stationLockSeq.incrementAndGet()
+    activeFetchJob?.cancel()
+    historyFetchJob?.cancel()
+    val station = canonicalizeStation(resolvedStationsByIcao[clean] ?: AirportCatalog.findOrDefault(clean))
     resolvedStationsByIcao[clean] = station
     val cachedWeather = _uiState.value.mapWeatherByIcao[clean]
     val curLang = _uiState.value.appLanguage
@@ -1119,19 +1126,20 @@ class MeteoViewModel(
         logs = appendLog(state.logs, "INFO", "Выбран аэропорт ${station.icao} (${station.name})"),
       )
     }
-    activeFetchJob?.cancel()
-    historyFetchJob?.cancel()
     syncCrashStationContext()
     if (cachedWeather == null) {
       viewModelScope.launch {
         val cachedRec = runCatching { weatherCacheRepository.getCachedWeather(clean) }.getOrNull()
         if (cachedRec != null) {
-          resolvedStationsByIcao[clean] = cachedRec.station
+          val resolvedStation = canonicalizeStation(cachedRec.station)
+          resolvedStationsByIcao[clean] = resolvedStation
           _uiState.update { cur ->
             val decoded = cachedRec.toDecodedWeather(isOfflineFallback = !autoFetch, language = cur.appLanguage)
             val updatedMap = cur.mapWeatherByIcao + (clean to decoded)
-            if (cur.station.icao == clean && cur.weather.observationTimeUtc == "--:--Z") {
-              val resolvedStation = withCustomRunways(cachedRec.station)
+            if (stationLockSeq.get() == lockSeq &&
+              cur.station.icao.equals(clean, ignoreCase = true) &&
+              cur.weather.observationTimeUtc == "--:--Z"
+            ) {
               val pair = resolvedStation.runways.getOrElse(cur.selectedRunwayPairIndex) {
                 resolvedStation.runways.first()
               }
@@ -1346,6 +1354,7 @@ class MeteoViewModel(
     }
     activeFetchJob?.cancel()
     historyFetchJob?.cancel()
+    val coordLockSeq = stationLockSeq.incrementAndGet()
     activeFetchJob = viewModelScope.launch {
       val coordStr = String.format(java.util.Locale.US, "%.4f, %.4f", latitude, longitude)
       val displaySummary = locationLabel?.takeIf { it.isNotBlank() }?.let { "$it ($coordStr)" } ?: coordStr
@@ -1363,8 +1372,9 @@ class MeteoViewModel(
         serverConfig = _uiState.value.serverConfig,
         language = _uiState.value.appLanguage,
       )
+      if (stationLockSeq.get() != coordLockSeq) return@launch
       result.onSuccess { fetched ->
-        val resolved = withCustomRunways(fetched.resolvedStation)
+        val resolved = canonicalizeStation(fetched.resolvedStation)
         resolvedStationsByIcao[resolved.icao] = resolved
         val pair = resolved.runways.first()
         val (pCalc, rCalc) = computeRunwayCalcs(pair, fetched.weather)
@@ -1374,6 +1384,7 @@ class MeteoViewModel(
         val allHistorySnapshot = snapshotAllHistory24h()
         runCatching { weatherCacheRepository.saveWeather(resolved, fetched.weather) }
         _uiState.update { state ->
+          if (stationLockSeq.get() != coordLockSeq) return@update state
           var updatedLogs = state.logs
           fetched.logMessages.forEach { msg ->
             updatedLogs = appendLog(updatedLogs, "GEO", msg)
@@ -1421,14 +1432,16 @@ class MeteoViewModel(
         val currentIcao = _uiState.value.station.icao
         val cachedFallback = runCatching { weatherCacheRepository.getCachedWeather(currentIcao) }.getOrNull()
         _uiState.update { state ->
-          if (cachedFallback != null) {
+          if (stationLockSeq.get() != coordLockSeq) return@update state
+          if (cachedFallback != null && cachedFallback.station.icao.equals(state.station.icao, ignoreCase = true)) {
+            val resolvedFallback = canonicalizeStation(cachedFallback.station)
             val cachedDecoded = cachedFallback.toDecodedWeather(isOfflineFallback = true, language = state.appLanguage)
-            val pair = cachedFallback.station.runways.getOrElse(state.selectedRunwayPairIndex) {
-              cachedFallback.station.runways.first()
+            val pair = resolvedFallback.runways.getOrElse(state.selectedRunwayPairIndex) {
+              resolvedFallback.runways.first()
             }
             val (pCalc, rCalc) = computeRunwayCalcs(pair, cachedDecoded)
             state.copy(
-              station = cachedFallback.station,
+              station = resolvedFallback,
               weather = cachedDecoded,
               primaryRunwayCalc = pCalc,
               reciprocalRunwayCalc = rCalc,
@@ -1794,19 +1807,35 @@ class MeteoViewModel(
 
   private fun fetchLiveForStation(station: AirportStation) {
     activeFetchJob?.cancel()
+    val targetIcao = station.icao.trim().uppercase()
+    val requestSeq = stationLockSeq.get()
     activeFetchJob = viewModelScope.launch {
-      _uiState.update { it.copy(isLoading = true, statusBanner = null) }
+      _uiState.update { cur ->
+        if (stationLockSeq.get() != requestSeq || !cur.station.icao.equals(targetIcao, ignoreCase = true)) {
+          cur
+        } else {
+          cur.copy(isLoading = true, statusBanner = null)
+        }
+      }
       val result = repository.fetchLiveWeather(station, _uiState.value.serverConfig, _uiState.value.appLanguage)
       result.onSuccess { fetched ->
-        val resolved = withCustomRunways(fetched.resolvedStation)
+        val resolved = canonicalizeStation(fetched.resolvedStation)
         resolvedStationsByIcao[resolved.icao] = resolved
         runCatching { weatherCacheRepository.saveWeather(resolved, fetched.weather) }
-        val pair = resolved.runways.getOrElse(_uiState.value.selectedRunwayPairIndex) { resolved.runways.first() }
-        val (pCalc, rCalc) = computeRunwayCalcs(pair, fetched.weather)
-        val nowUtc = AviationWeatherParser.currentUtcTimeString()
         val nextTrend = recordWindObservation(resolved.icao, fetched.weather)
         val nextHistory = recordWeatherHistory(resolved.icao, fetched.weather)
+        val stillActive = stationLockSeq.get() == requestSeq &&
+          _uiState.value.station.icao.equals(targetIcao, ignoreCase = true)
         _uiState.update { state ->
+          if (stationLockSeq.get() != requestSeq || !state.station.icao.equals(targetIcao, ignoreCase = true)) {
+            return@update state.copy(
+              mapWeatherByIcao = state.mapWeatherByIcao + (resolved.icao to fetched.weather),
+              weatherHistoryByIcaoMap = snapshotAllHistory24h(),
+            )
+          }
+          val pair = resolved.runways.getOrElse(state.selectedRunwayPairIndex) { resolved.runways.first() }
+          val (pCalc, rCalc) = computeRunwayCalcs(pair, fetched.weather)
+          val nowUtc = AviationWeatherParser.currentUtcTimeString()
           var updatedLogs = state.logs
           fetched.logMessages.forEach { msg ->
             updatedLogs = appendLog(updatedLogs, "NET", msg)
@@ -1841,7 +1870,9 @@ class MeteoViewModel(
           )
         }
         evaluateFavoriteObservation(resolved, fetched.weather)
-        refreshSigmets(targetStation = resolved, force = false)
+        if (stillActive) {
+          refreshSigmets(targetStation = resolved, force = false)
+        }
       }.onFailure { err ->
         val msg = err.message ?: LocalizationManager.pick(
           _uiState.value.appLanguage,
@@ -1859,8 +1890,11 @@ class MeteoViewModel(
         )
         val cachedFallback = runCatching { weatherCacheRepository.getCachedWeather(station.icao) }.getOrNull()
         _uiState.update { state ->
+          if (stationLockSeq.get() != requestSeq || !state.station.icao.equals(targetIcao, ignoreCase = true)) {
+            return@update state
+          }
           if (cachedFallback != null && state.station.icao.equals(station.icao, ignoreCase = true)) {
-            val resolvedFallback = withCustomRunways(cachedFallback.station)
+            val resolvedFallback = canonicalizeStation(cachedFallback.station)
             val cachedDecoded = cachedFallback.toDecodedWeather(isOfflineFallback = true, language = state.appLanguage)
             val pair = resolvedFallback.runways.getOrElse(state.selectedRunwayPairIndex) {
               resolvedFallback.runways.first()
@@ -1925,6 +1959,17 @@ class MeteoViewModel(
         }
       }
     }
+  }
+
+  private fun canonicalizeStation(station: AirportStation): AirportStation {
+    val clean = station.icao.trim().uppercase()
+    val known = AirportCatalog.findKnown(clean)
+    val base = if (known != null) {
+      known.copy(runways = station.runways.ifEmpty { known.runways })
+    } else {
+      station.copy(icao = clean)
+    }
+    return withCustomRunways(base)
   }
 
   private fun withCustomRunways(station: AirportStation): AirportStation {

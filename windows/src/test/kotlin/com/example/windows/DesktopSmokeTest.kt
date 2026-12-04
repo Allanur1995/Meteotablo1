@@ -1262,6 +1262,55 @@ class DesktopSmokeTest {
       controller.shutdown()
     }
   }
+
+  @Test
+  fun `desktop utam coordinates and unit calculator pressure speed helpers work cleanly`() {
+    val utam = com.example.data.AirportCatalog.findKnown("UTAM")!!
+    assertEquals(37.621667, utam.latitude, 0.0001)
+    assertEquals(61.896667, utam.longitude, 0.0001)
+
+    val controller = DesktopController(autoFetch = false)
+    try {
+      controller.selectStation("UTAM")
+      assertEquals("UTAM", controller.state.station.icao)
+      controller.selectStation("UTAA")
+      controller.selectStation("UTAM")
+      assertEquals("UTAM", controller.state.station.icao)
+    } finally {
+      controller.shutdown()
+    }
+
+    // Verify preserved map & radar panel classes remain valid in codebase even though hidden from Windows toolbar
+    val mapPanel = AirportMapDesktopPanel(
+      onBackToBoard = {},
+      onOpenStationOnBoard = {},
+      onRefreshAllStations = {},
+      onRefreshSingleStation = {},
+      onToggleFavorite = {},
+    )
+    val radarPanel = WeatherRadarDesktopPanel(
+      onBackToBoard = {},
+      onSelectStationOnBoard = {},
+    )
+    assertTrue(mapPanel.isDisplayable.not())
+    assertTrue(radarPanel.isDisplayable.not())
+
+    // Verify pressure + speed converter formulas
+    assertEquals(
+      29.92,
+      com.example.domain.UnitConverter.convertPressureCalc(
+        1013.25,
+        com.example.domain.UnitConverter.PressureCalcUnit.HPA,
+        com.example.domain.UnitConverter.PressureCalcUnit.INHG,
+      ),
+      0.02,
+    )
+    assertEquals(
+      37.04,
+      com.example.domain.UnitConverter.convertWind(20.0, WindSpeedUnit.KT, WindSpeedUnit.KPH),
+      0.1,
+    )
+  }
 }
 
 

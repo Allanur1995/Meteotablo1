@@ -121,9 +121,89 @@ object UnitConverter {
     }
   }
 
+  enum class PressureCalcUnit(val ruLabel: String, val enLabel: String, val tkLabel: String) {
+    HPA("гПа", "hPa", "gPa"),
+    INHG("inHg", "inHg", "inHg"),
+    MMHG("мм", "mmHg", "mm.s.s.");
+
+    fun localizedLabel(language: com.example.model.AppLanguage): String = when (language) {
+      com.example.model.AppLanguage.RU -> ruLabel
+      com.example.model.AppLanguage.EN -> enLabel
+      com.example.model.AppLanguage.TK -> tkLabel
+    }
+  }
+
   fun convertHpaToMmHg(hpa: Int): Int = (hpa * HPA_TO_MMHG).roundToInt()
 
   fun convertHpaToMmHgDouble(hpa: Double): Double = hpa * HPA_TO_MMHG
+
+  fun convertMmHgToHpa(mmHg: Double): Double = mmHg / HPA_TO_MMHG
+
+  fun convertPressureToHpa(value: Double, unit: PressureCalcUnit): Double = when (unit) {
+    PressureCalcUnit.HPA -> value
+    PressureCalcUnit.INHG -> convertInHgToHpa(value)
+    PressureCalcUnit.MMHG -> convertMmHgToHpa(value)
+  }
+
+  fun convertHpaToUnit(hpa: Double, target: PressureCalcUnit): Double = when (target) {
+    PressureCalcUnit.HPA -> hpa
+    PressureCalcUnit.INHG -> convertHpaToInHg(hpa)
+    PressureCalcUnit.MMHG -> convertHpaToMmHgDouble(hpa)
+  }
+
+  fun convertPressureCalc(value: Double, from: PressureCalcUnit, to: PressureCalcUnit): Double {
+    if (from == to) return value
+    return convertHpaToUnit(convertPressureToHpa(value, from), to)
+  }
+
+  private val bulletinWindRegex = Regex(
+    pattern = """(?:^|\s)(?:\d{3}|VRB)(\d{2,3})(?:G(\d{2,3}))?(KT|MPS|KMH|KPH)(?=\s|$)""",
+    option = RegexOption.IGNORE_CASE,
+  )
+
+  fun extractFirstWindSpeedKt(rawBulletin: String?): Double? {
+    if (rawBulletin.isNullOrBlank()) return null
+    val match = bulletinWindRegex.find(rawBulletin.uppercase(Locale.US)) ?: return null
+    val rawSpeed = match.groupValues[1].toDoubleOrNull() ?: return null
+    return when (match.groupValues[3].uppercase(Locale.US)) {
+      "MPS" -> convertMpsToKnots(rawSpeed)
+      "KMH", "KPH" -> convertKphToKnots(rawSpeed)
+      else -> rawSpeed
+    }
+  }
+
+  fun applyCalculatorKey(
+    current: String,
+    key: String,
+    allowNegative: Boolean = false,
+    maxLength: Int = 8,
+  ): String {
+    return when (key) {
+      "C" -> ""
+      "⌫" -> if (current.isNotEmpty()) current.dropLast(1) else ""
+      "." -> {
+        if (current.contains('.') || current.contains(',')) current
+        else if (current.isEmpty() || current == "-") "${current}0."
+        else if (current.length < maxLength) "$current."
+        else current
+      }
+      "-" -> {
+        if (!allowNegative) current
+        else if (current.startsWith("-")) current.drop(1)
+        else if (current.length < maxLength) "-$current"
+        else current
+      }
+      else -> {
+        if (key.length == 1 && key[0].isDigit()) {
+          if (current == "0") key
+          else if (current.length < maxLength) "$current$key"
+          else current
+        } else {
+          current
+        }
+      }
+    }
+  }
 
   data class QnhQfeConversionResult(
     val qnhHpa: Double,

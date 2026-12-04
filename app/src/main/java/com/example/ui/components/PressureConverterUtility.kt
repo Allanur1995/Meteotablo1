@@ -61,9 +61,30 @@ import com.example.ui.theme.tr
 import java.util.Locale
 import kotlin.math.roundToInt
 
+import androidx.compose.foundation.focusable
+import androidx.compose.ui.focus.onFocusChanged
+import com.example.domain.UnitConverter.PressureCalcUnit
+import com.example.model.WindSpeedUnit
+
 private enum class PressureCalcDirection(val label: String) {
   QNH_TO_QFE("QNH → QFE"),
   QFE_TO_QNH("QFE → QNH"),
+}
+
+private enum class CalcActiveField {
+  PRESSURE,
+  ELEVATION,
+}
+
+private fun PressureUnit.toCalcUnit(): PressureCalcUnit = when (this) {
+  PressureUnit.HPA -> PressureCalcUnit.HPA
+  PressureUnit.INHG -> PressureCalcUnit.INHG
+}
+
+private fun formatPressureForCalcUnit(hpa: Double, unit: PressureCalcUnit): String = when (unit) {
+  PressureCalcUnit.HPA -> hpa.roundToInt().toString()
+  PressureCalcUnit.INHG -> String.format(Locale.US, "%.2f", UnitConverter.convertHpaToInHg(hpa))
+  PressureCalcUnit.MMHG -> UnitConverter.convertHpaToMmHgDouble(hpa).roundToInt().toString()
 }
 
 @Composable
@@ -73,6 +94,8 @@ fun PressureConversionUtilityDialog(
   boardPressureUnit: PressureUnit,
   onSelectBoardPressureUnit: (PressureUnit) -> Unit,
   onDismiss: () -> Unit,
+  boardWindUnit: WindSpeedUnit = WindSpeedUnit.KT,
+  onSelectBoardWindUnit: ((WindSpeedUnit) -> Unit)? = null,
 ) {
   val palette = LocalMeteoPalette.current
 
@@ -89,7 +112,11 @@ fun PressureConversionUtilityDialog(
           tint = palette.metarAmber,
         )
         Text(
-          text = tr("Калькулятор давления QNH / QFE", "QNH / QFE Pressure Calculator"),
+          text = tr(
+            "Калькулятор давления и скорости",
+            "Pressure & Speed Calculator",
+            "Basyş we Tizlik Kalkulýatory",
+          ),
           fontSize = 16.sp,
           fontWeight = FontWeight.Bold,
         )
@@ -99,7 +126,7 @@ fun PressureConversionUtilityDialog(
       Column(
         modifier = Modifier
           .fillMaxWidth()
-          .heightIn(max = 460.dp)
+          .heightIn(max = 520.dp)
           .verticalScroll(rememberScrollState())
           .testTag("pressure_utility_dialog"),
       ) {
@@ -108,6 +135,8 @@ fun PressureConversionUtilityDialog(
           weather = weather,
           boardPressureUnit = boardPressureUnit,
           onSelectBoardPressureUnit = onSelectBoardPressureUnit,
+          boardWindUnit = boardWindUnit,
+          onSelectBoardWindUnit = onSelectBoardWindUnit,
         )
       }
     },
@@ -116,7 +145,7 @@ fun PressureConversionUtilityDialog(
         onClick = onDismiss,
         modifier = Modifier.testTag("pressure_utility_close_button"),
       ) {
-        Text(tr("Закрыть", "Close"))
+        Text(tr("Закрыть", "Close", "Ýap"))
       }
     },
   )
@@ -129,22 +158,20 @@ fun PressureConversionUtilityPanel(
   boardPressureUnit: PressureUnit,
   onSelectBoardPressureUnit: ((PressureUnit) -> Unit)? = null,
   modifier: Modifier = Modifier,
+  boardWindUnit: WindSpeedUnit = WindSpeedUnit.KT,
+  onSelectBoardWindUnit: ((WindSpeedUnit) -> Unit)? = null,
 ) {
   val palette = LocalMeteoPalette.current
   val lang = LocalAppLanguage.current
-  var activeUnit by remember(boardPressureUnit) { mutableStateOf(boardPressureUnit) }
+  var calcCategory by remember { mutableStateOf(UnitCalcCategory.PRESSURE) }
+  var activeCalcUnit by remember(boardPressureUnit) { mutableStateOf(boardPressureUnit.toCalcUnit()) }
   var direction by remember { mutableStateOf(PressureCalcDirection.QNH_TO_QFE) }
   var autoSyncMetar by remember { mutableStateOf(true) }
+  var activeKeypadField by remember { mutableStateOf(CalcActiveField.PRESSURE) }
   var elevationInput by remember(station.icao) { mutableStateOf(station.elevationMeters.toString()) }
   var pressureInput by remember(station.icao) {
     val initialHpa = (weather.qnhHpa ?: 1013).toDouble()
-    mutableStateOf(
-      if (boardPressureUnit == PressureUnit.HPA) {
-        initialHpa.roundToInt().toString()
-      } else {
-        String.format(Locale.US, "%.2f", UnitConverter.convertHpaToInHg(initialHpa))
-      },
-    )
+    mutableStateOf(formatPressureForCalcUnit(initialHpa, boardPressureUnit.toCalcUnit()))
   }
 
   LaunchedEffect(station.icao) {
@@ -160,25 +187,18 @@ fun PressureConversionUtilityPanel(
           (weather.qfeHpa?.toDouble()) ?: UnitConverter.computeQfeFromQnhHpa((weather.qnhHpa ?: 1013).toDouble(), eMeters)
         }
       }
-      pressureInput = if (activeUnit == PressureUnit.HPA) {
-        sourceHpa.roundToInt().toString()
-      } else {
-        String.format(Locale.US, "%.2f", UnitConverter.convertHpaToInHg(sourceHpa))
-      }
+      pressureInput = formatPressureForCalcUnit(sourceHpa, activeCalcUnit)
     }
   }
 
-  val switchUnit: (PressureUnit) -> Unit = { targetUnit ->
-    if (targetUnit != activeUnit) {
+  val switchCalcUnit: (PressureCalcUnit) -> Unit = { targetUnit ->
+    if (targetUnit != activeCalcUnit) {
       val parsed = pressureInput.replace(',', '.').toDoubleOrNull()
       if (parsed != null) {
-        pressureInput = if (targetUnit == PressureUnit.INHG) {
-          String.format(Locale.US, "%.2f", UnitConverter.convertHpaToInHg(parsed))
-        } else {
-          UnitConverter.convertInHgToHpa(parsed).roundToInt().toString()
-        }
+        val hpa = UnitConverter.convertPressureToHpa(parsed, activeCalcUnit)
+        pressureInput = formatPressureForCalcUnit(hpa, targetUnit)
       }
-      activeUnit = targetUnit
+      activeCalcUnit = targetUnit
     }
   }
 
@@ -187,9 +207,10 @@ fun PressureConversionUtilityPanel(
 
   val rawEntered = pressureInput.replace(',', '.').toDoubleOrNull()
   val conversion = rawEntered?.let { value ->
+    val hpaEntered = UnitConverter.convertPressureToHpa(value, activeCalcUnit)
     UnitConverter.convertQnhQfe(
-      pressureValue = value,
-      unit = activeUnit,
+      pressureValue = hpaEntered,
+      unit = PressureUnit.HPA,
       elevationMeters = elevMeters,
       fromQnhToQfe = direction == PressureCalcDirection.QNH_TO_QFE,
     )
@@ -213,6 +234,24 @@ fun PressureConversionUtilityPanel(
       .border(1.dp, palette.border, RoundedCornerShape(4.dp))
       .padding(10.dp),
   ) {
+    // Calculator Category Switcher: Pressure (hPa/inHg/mmHg) vs Speed (kt/m/s/km/h)
+    CalculatorCategoryTabs(
+      selected = calcCategory,
+      onSelect = { calcCategory = it },
+      tagPrefix = "pressure_utility",
+    )
+
+    if (calcCategory == UnitCalcCategory.SPEED) {
+      SpeedUnitCalculatorBody(
+        station = station,
+        weather = weather,
+        boardWindUnit = boardWindUnit,
+        onSelectBoardWindUnit = onSelectBoardWindUnit,
+        tagPrefix = "pressure_utility",
+      )
+      return@Column
+    }
+
     // Live METAR auto-update banner + switch
     Row(
       verticalAlignment = Alignment.CenterVertically,
@@ -246,16 +285,20 @@ fun PressureConversionUtilityPanel(
         modifier = Modifier.testTag("pressure_utility_auto_sync_switch"),
       )
     }
-    // Unit Toggle: hPa <-> inHg
+    // Unit Toggle: hPa <-> inHg <-> mmHg
     Row(
       horizontalArrangement = Arrangement.spacedBy(6.dp),
       modifier = Modifier
         .fillMaxWidth()
         .testTag("pressure_utility_unit_toggle"),
     ) {
-      PressureUnit.entries.forEach { unit ->
-        val selected = unit == activeUnit
-        val label = if (unit == PressureUnit.HPA) tr("hPa (гПа)", "hPa") else tr("inHg (дм рт. ст.)", "inHg")
+      PressureCalcUnit.entries.forEach { unit ->
+        val selected = unit == activeCalcUnit
+        val label = when (unit) {
+          PressureCalcUnit.HPA -> tr("hPa (гПа)", "hPa", "gPa")
+          PressureCalcUnit.INHG -> "inHg"
+          PressureCalcUnit.MMHG -> tr("mmHg (мм)", "mmHg", "mm.s.s.")
+        }
         Box(
           contentAlignment = Alignment.Center,
           modifier = Modifier
@@ -269,15 +312,16 @@ fun PressureConversionUtilityPanel(
               color = if (selected) MaterialTheme.colorScheme.primary else palette.border,
               shape = RoundedCornerShape(4.dp),
             )
-            .clickable { switchUnit(unit) }
-            .padding(horizontal = 8.dp, vertical = 8.dp),
+            .clickable { switchCalcUnit(unit) }
+            .padding(horizontal = 6.dp, vertical = 8.dp),
         ) {
           Text(
             text = label,
             color = if (selected) palette.metarAmber else palette.textPrimary,
-            fontSize = 12.sp,
+            fontSize = 11.5.sp,
             fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium,
             textAlign = TextAlign.Center,
+            maxLines = 1,
           )
         }
       }
@@ -328,11 +372,12 @@ fun PressureConversionUtilityPanel(
       OutlinedTextField(
         value = pressureInput,
         onValueChange = { raw ->
+          autoSyncMetar = false
           if (raw.length <= 8) pressureInput = raw
         },
         label = {
           Text(
-            text = "${if (direction == PressureCalcDirection.QNH_TO_QFE) "QNH" else "QFE"} (${activeUnit.label})",
+            text = "${if (direction == PressureCalcDirection.QNH_TO_QFE) "QNH" else "QFE"} (${activeCalcUnit.localizedLabel(lang)})",
             fontSize = 11.sp,
           )
         },
@@ -340,6 +385,7 @@ fun PressureConversionUtilityPanel(
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
         modifier = Modifier
           .weight(1.1f)
+          .onFocusChanged { if (it.isFocused) activeKeypadField = CalcActiveField.PRESSURE }
           .testTag("pressure_utility_value_input"),
       )
 
@@ -361,9 +407,77 @@ fun PressureConversionUtilityPanel(
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
         modifier = Modifier
           .weight(0.9f)
+          .onFocusChanged { if (it.isFocused) activeKeypadField = CalcActiveField.ELEVATION }
           .testTag("pressure_utility_elevation_input"),
       )
     }
+
+    // Active Keypad Target selector + Calculator Keypad
+    Row(
+      horizontalArrangement = Arrangement.spacedBy(6.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      modifier = Modifier.fillMaxWidth(),
+    ) {
+      val pressTargetSel = activeKeypadField == CalcActiveField.PRESSURE
+      Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+          .weight(1f)
+          .heightIn(min = 34.dp)
+          .clip(RoundedCornerShape(4.dp))
+          .background(if (pressTargetSel) palette.buttonActiveBackground else palette.secondaryFieldBackground)
+          .border(1.dp, if (pressTargetSel) palette.metarAmber else palette.border, RoundedCornerShape(4.dp))
+          .clickable { activeKeypadField = CalcActiveField.PRESSURE }
+          .padding(horizontal = 6.dp, vertical = 4.dp),
+      ) {
+        Text(
+          text = tr("Ввод: Давление", "Edit: Pressure", "Giriz: Basyş"),
+          color = if (pressTargetSel) palette.metarAmber else palette.textSecondary,
+          fontSize = 10.5.sp,
+          fontWeight = FontWeight.Bold,
+        )
+      }
+      val elevTargetSel = activeKeypadField == CalcActiveField.ELEVATION
+      Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+          .weight(1f)
+          .heightIn(min = 34.dp)
+          .clip(RoundedCornerShape(4.dp))
+          .background(if (elevTargetSel) palette.buttonActiveBackground else palette.secondaryFieldBackground)
+          .border(1.dp, if (elevTargetSel) palette.accentCyan else palette.border, RoundedCornerShape(4.dp))
+          .clickable { activeKeypadField = CalcActiveField.ELEVATION }
+          .padding(horizontal = 6.dp, vertical = 4.dp),
+      ) {
+        Text(
+          text = tr("Ввод: Превыш. (м)", "Edit: Elev. (m)", "Giriz: Beýiklik (m)"),
+          color = if (elevTargetSel) palette.accentCyan else palette.textSecondary,
+          fontSize = 10.5.sp,
+          fontWeight = FontWeight.Bold,
+        )
+      }
+    }
+
+    CalculatorKeypad(
+      onKeyPress = { key ->
+        if (activeKeypadField == CalcActiveField.PRESSURE) {
+          autoSyncMetar = false
+          pressureInput = if (key == "00") {
+            if (pressureInput.isEmpty() || pressureInput == "0") "0" else (pressureInput + "00").take(8)
+          } else {
+            UnitConverter.applyCalculatorKey(pressureInput, key, allowNegative = false)
+          }
+        } else {
+          elevationInput = if (key == "00") {
+            if (elevationInput.isEmpty() || elevationInput == "0") "0" else (elevationInput + "00").take(5)
+          } else {
+            UnitConverter.applyCalculatorKey(elevationInput, key, allowNegative = true, maxLength = 5)
+          }
+        }
+      },
+      tagPrefix = "pressure_utility",
+      allowNegative = activeKeypadField == CalcActiveField.ELEVATION,
+    )
 
     // Quick Presets + Elevation Nudge Strip
     Row(
@@ -373,14 +487,19 @@ fun PressureConversionUtilityPanel(
     ) {
       OutlinedButton(
         onClick = {
-          pressureInput = if (activeUnit == PressureUnit.HPA) "1013" else "29.92"
+          autoSyncMetar = false
+          pressureInput = formatPressureForCalcUnit(1013.25, activeCalcUnit)
         },
         modifier = Modifier
           .heightIn(min = 38.dp)
           .testTag("pressure_utility_std_button"),
       ) {
         Text(
-          text = if (activeUnit == PressureUnit.HPA) "STD 1013" else "STD 29.92",
+          text = when (activeCalcUnit) {
+            PressureCalcUnit.HPA -> "STD 1013"
+            PressureCalcUnit.INHG -> "STD 29.92"
+            PressureCalcUnit.MMHG -> "STD 760"
+          },
           fontSize = 10.5.sp,
           fontFamily = FontFamily.Monospace,
         )
@@ -391,11 +510,7 @@ fun PressureConversionUtilityPanel(
           val qnh = (weather.qnhHpa ?: 1013).toDouble()
           direction = PressureCalcDirection.QNH_TO_QFE
           elevationInput = station.elevationMeters.toString()
-          pressureInput = if (activeUnit == PressureUnit.HPA) {
-            qnh.roundToInt().toString()
-          } else {
-            String.format(Locale.US, "%.2f", UnitConverter.convertHpaToInHg(qnh))
-          }
+          pressureInput = formatPressureForCalcUnit(qnh, activeCalcUnit)
         },
         modifier = Modifier
           .weight(1f)
@@ -448,15 +563,18 @@ fun PressureConversionUtilityPanel(
         title = tr("QNH (Уровень моря)", "QNH (Sea Level)"),
         primaryText = when {
           qnhHpaExact == null -> "---"
-          activeUnit == PressureUnit.HPA -> "${qnhHpaExact.roundToInt()} " + tr("гПа", "hPa")
-          else -> "${String.format(Locale.US, "%.2f", qnhInHgExact)} inHg"
+          activeCalcUnit == PressureCalcUnit.HPA -> "${qnhHpaExact.roundToInt()} " + tr("гПа", "hPa", "gPa")
+          activeCalcUnit == PressureCalcUnit.INHG -> "${String.format(Locale.US, "%.2f", qnhInHgExact)} inHg"
+          else -> "$qnhMmHg " + tr("мм рт. ст.", "mmHg", "mm.s.s.")
         },
         secondaryText = when {
           qnhHpaExact == null -> tr("Введите корректное давление", "Enter a valid pressure")
-          activeUnit == PressureUnit.HPA ->
-            "${String.format(Locale.US, "%.2f", qnhInHgExact)} inHg · ${qnhMmHg} " + tr("мм рт. ст.", "mmHg")
+          activeCalcUnit == PressureCalcUnit.HPA ->
+            "${String.format(Locale.US, "%.2f", qnhInHgExact)} inHg · $qnhMmHg " + tr("мм рт. ст.", "mmHg")
+          activeCalcUnit == PressureCalcUnit.INHG ->
+            "${qnhHpaExact.roundToInt()} " + tr("гПа", "hPa") + " · $qnhMmHg " + tr("мм рт. ст.", "mmHg")
           else ->
-            "${qnhHpaExact.roundToInt()} " + tr("гПа", "hPa") + " · ${qnhMmHg} " + tr("мм рт. ст.", "mmHg")
+            "${qnhHpaExact.roundToInt()} " + tr("гПа", "hPa") + " · ${String.format(Locale.US, "%.2f", qnhInHgExact)} inHg"
         },
         isHighlighted = direction == PressureCalcDirection.QFE_TO_QNH,
         testTag = "pressure_utility_qnh_result",
@@ -467,15 +585,18 @@ fun PressureConversionUtilityPanel(
         title = tr("QFE (Порог ВПП)", "QFE (Field Level)"),
         primaryText = when {
           qfeHpaExact == null -> "---"
-          activeUnit == PressureUnit.HPA -> "${qfeHpaExact.roundToInt()} " + tr("гПа", "hPa")
-          else -> "${String.format(Locale.US, "%.2f", qfeInHgExact)} inHg"
+          activeCalcUnit == PressureCalcUnit.HPA -> "${qfeHpaExact.roundToInt()} " + tr("гПа", "hPa", "gPa")
+          activeCalcUnit == PressureCalcUnit.INHG -> "${String.format(Locale.US, "%.2f", qfeInHgExact)} inHg"
+          else -> "$qfeMmHg " + tr("мм рт. ст.", "mmHg", "mm.s.s.")
         },
         secondaryText = when {
           qfeHpaExact == null -> tr("Введите корректное давление", "Enter a valid pressure")
-          activeUnit == PressureUnit.HPA ->
-            "${String.format(Locale.US, "%.2f", qfeInHgExact)} inHg · ${qfeMmHg} " + tr("мм рт. ст.", "mmHg")
+          activeCalcUnit == PressureCalcUnit.HPA ->
+            "${String.format(Locale.US, "%.2f", qfeInHgExact)} inHg · $qfeMmHg " + tr("мм рт. ст.", "mmHg")
+          activeCalcUnit == PressureCalcUnit.INHG ->
+            "${qfeHpaExact.roundToInt()} " + tr("гПа", "hPa") + " · $qfeMmHg " + tr("мм рт. ст.", "mmHg")
           else ->
-            "${qfeHpaExact.roundToInt()} " + tr("гПа", "hPa") + " · ${qfeMmHg} " + tr("мм рт. ст.", "mmHg")
+            "${qfeHpaExact.roundToInt()} " + tr("гПа", "hPa") + " · ${String.format(Locale.US, "%.2f", qfeInHgExact)} inHg"
         },
         isHighlighted = direction == PressureCalcDirection.QNH_TO_QFE,
         testTag = "pressure_utility_qfe_result",
@@ -533,11 +654,16 @@ fun PressureConversionUtilityPanel(
     }
 
     // Apply Selected Pressure Unit to Main Board
-    if (onSelectBoardPressureUnit != null) {
-      val alreadySynced = activeUnit == boardPressureUnit
+    val mappedBoardUnit = when (activeCalcUnit) {
+      PressureCalcUnit.HPA -> PressureUnit.HPA
+      PressureCalcUnit.INHG -> PressureUnit.INHG
+      PressureCalcUnit.MMHG -> null
+    }
+    if (onSelectBoardPressureUnit != null && mappedBoardUnit != null) {
+      val alreadySynced = mappedBoardUnit == boardPressureUnit
       Button(
         enabled = !alreadySynced,
-        onClick = { onSelectBoardPressureUnit(activeUnit) },
+        onClick = { onSelectBoardPressureUnit(mappedBoardUnit) },
         modifier = Modifier
           .fillMaxWidth()
           .heightIn(min = 44.dp)
@@ -551,9 +677,9 @@ fun PressureConversionUtilityPanel(
         Spacer(modifier = Modifier.width(6.dp))
         Text(
           text = if (alreadySynced) {
-            tr("Табло отображает ${activeUnit.label}", "Board displays ${activeUnit.label}")
+            tr("Табло отображает ${mappedBoardUnit.label}", "Board displays ${mappedBoardUnit.label}")
           } else {
-            tr("Применить ${activeUnit.label} ко всему табло", "Apply ${activeUnit.label} to entire board")
+            tr("Применить ${mappedBoardUnit.label} ко всему табло", "Apply ${mappedBoardUnit.label} to entire board")
           },
           fontSize = 12.sp,
         )
@@ -633,26 +759,24 @@ fun InlineQnhQfeConverterCard(
   boardPressureUnit: PressureUnit,
   onOpenFullCalculator: () -> Unit,
   modifier: Modifier = Modifier,
+  boardWindUnit: WindSpeedUnit = WindSpeedUnit.KT,
+  onSelectBoardWindUnit: ((WindSpeedUnit) -> Unit)? = null,
 ) {
   val palette = LocalMeteoPalette.current
   val lang = LocalAppLanguage.current
 
-  var activeUnit by remember(boardPressureUnit) { mutableStateOf(boardPressureUnit) }
+  var calcCategory by remember { mutableStateOf(UnitCalcCategory.PRESSURE) }
+  var activeCalcUnit by remember(boardPressureUnit) { mutableStateOf(boardPressureUnit.toCalcUnit()) }
   var direction by remember { mutableStateOf(PressureCalcDirection.QNH_TO_QFE) }
   var manualOverride by remember(station.icao) { mutableStateOf(false) }
+  var activeKeypadField by remember { mutableStateOf(CalcActiveField.PRESSURE) }
   var elevationInput by remember(station.icao) { mutableStateOf(station.elevationMeters.toString()) }
   var pressureInput by remember(station.icao) {
     val initialHpa = (weather.qnhHpa ?: 1013).toDouble()
-    mutableStateOf(
-      if (boardPressureUnit == PressureUnit.HPA) {
-        initialHpa.roundToInt().toString()
-      } else {
-        String.format(Locale.US, "%.2f", UnitConverter.convertHpaToInHg(initialHpa))
-      },
-    )
+    mutableStateOf(formatPressureForCalcUnit(initialHpa, boardPressureUnit.toCalcUnit()))
   }
 
-  LaunchedEffect(station.icao, weather.rawMetar, weather.qnhHpa, weather.qfeHpa, manualOverride, direction, activeUnit) {
+  LaunchedEffect(station.icao, weather.rawMetar, weather.qnhHpa, weather.qfeHpa, manualOverride, direction, activeCalcUnit) {
     if (!manualOverride) {
       elevationInput = station.elevationMeters.toString()
       val eMeters = station.elevationMeters
@@ -662,34 +786,29 @@ fun InlineQnhQfeConverterCard(
           (weather.qfeHpa?.toDouble()) ?: UnitConverter.computeQfeFromQnhHpa((weather.qnhHpa ?: 1013).toDouble(), eMeters)
         }
       }
-      pressureInput = if (activeUnit == PressureUnit.HPA) {
-        sourceHpa.roundToInt().toString()
-      } else {
-        String.format(Locale.US, "%.2f", UnitConverter.convertHpaToInHg(sourceHpa))
-      }
+      pressureInput = formatPressureForCalcUnit(sourceHpa, activeCalcUnit)
     }
   }
 
   val switchUnit: () -> Unit = {
-    val targetUnit = if (activeUnit == PressureUnit.HPA) PressureUnit.INHG else PressureUnit.HPA
+    val units = PressureCalcUnit.entries
+    val targetUnit = units[(activeCalcUnit.ordinal + 1) % units.size]
     val parsed = pressureInput.replace(',', '.').toDoubleOrNull()
     if (parsed != null) {
-      pressureInput = if (targetUnit == PressureUnit.INHG) {
-        String.format(Locale.US, "%.2f", UnitConverter.convertHpaToInHg(parsed))
-      } else {
-        UnitConverter.convertInHgToHpa(parsed).roundToInt().toString()
-      }
+      val hpa = UnitConverter.convertPressureToHpa(parsed, activeCalcUnit)
+      pressureInput = formatPressureForCalcUnit(hpa, targetUnit)
     }
-    activeUnit = targetUnit
+    activeCalcUnit = targetUnit
   }
 
   val elevMeters = elevationInput.toIntOrNull()?.coerceIn(-500, 6000) ?: station.elevationMeters
   val elevFeet = (elevMeters * 3.28084).roundToInt()
   val rawEntered = pressureInput.replace(',', '.').toDoubleOrNull()
   val conversion = rawEntered?.let { value ->
+    val hpaEntered = UnitConverter.convertPressureToHpa(value, activeCalcUnit)
     UnitConverter.convertQnhQfe(
-      pressureValue = value,
-      unit = activeUnit,
+      pressureValue = hpaEntered,
+      unit = PressureUnit.HPA,
       elevationMeters = elevMeters,
       fromQnhToQfe = direction == PressureCalcDirection.QNH_TO_QFE,
     )
@@ -722,16 +841,16 @@ fun InlineQnhQfeConverterCard(
       ) {
         Icon(
           imageVector = Icons.Filled.Compress,
-          contentDescription = tr("Конвертер QNH/QFE", "QNH/QFE converter", "QNH/QFE konwerter"),
+          contentDescription = tr("Конвертер величин", "Unit converter", "Birlik konwerteri"),
           tint = palette.metarAmber,
           modifier = Modifier.size(16.dp),
         )
         Column {
           Text(
             text = tr(
-              "КОНВЕРТЕР ДАВЛЕНИЯ QNH ↔ QFE",
-              "QNH ↔ QFE ALTIMETER CONVERTER",
-              "QNH ↔ QFE BASYŞ KONWERTERI",
+              "КАЛЬКУЛЯТОР ДАВЛЕНИЯ И СКОРОСТИ",
+              "PRESSURE & SPEED CONVERTER",
+              "BASYŞ WE TIZLIK KONWERTERI",
             ),
             color = palette.textPrimary,
             fontSize = 12.sp,
@@ -750,24 +869,26 @@ fun InlineQnhQfeConverterCard(
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically,
       ) {
-        Box(
-          contentAlignment = Alignment.Center,
-          modifier = Modifier
-            .heightIn(min = 36.dp)
-            .testTag("main_qnh_qfe_unit_toggle")
-            .clip(RoundedCornerShape(4.dp))
-            .background(palette.buttonBackground)
-            .border(1.dp, palette.border, RoundedCornerShape(4.dp))
-            .clickable(onClick = switchUnit)
-            .padding(horizontal = 8.dp, vertical = 6.dp),
-        ) {
-          Text(
-            text = activeUnit.localizedLabel(lang),
-            color = palette.metarAmber,
-            fontSize = 11.sp,
-            fontFamily = FontFamily.Monospace,
-            fontWeight = FontWeight.Bold,
-          )
+        if (calcCategory == UnitCalcCategory.PRESSURE) {
+          Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+              .heightIn(min = 36.dp)
+              .testTag("main_qnh_qfe_unit_toggle")
+              .clip(RoundedCornerShape(4.dp))
+              .background(palette.buttonBackground)
+              .border(1.dp, palette.border, RoundedCornerShape(4.dp))
+              .clickable(onClick = switchUnit)
+              .padding(horizontal = 8.dp, vertical = 6.dp),
+          ) {
+            Text(
+              text = activeCalcUnit.localizedLabel(lang),
+              color = palette.metarAmber,
+              fontSize = 11.sp,
+              fontFamily = FontFamily.Monospace,
+              fontWeight = FontWeight.Bold,
+            )
+          }
         }
 
         Box(
@@ -789,6 +910,23 @@ fun InlineQnhQfeConverterCard(
           )
         }
       }
+    }
+
+    CalculatorCategoryTabs(
+      selected = calcCategory,
+      onSelect = { calcCategory = it },
+      tagPrefix = "main_qnh_qfe",
+    )
+
+    if (calcCategory == UnitCalcCategory.SPEED) {
+      SpeedUnitCalculatorBody(
+        station = station,
+        weather = weather,
+        boardWindUnit = boardWindUnit,
+        onSelectBoardWindUnit = onSelectBoardWindUnit,
+        tagPrefix = "main_qnh_qfe",
+      )
+      return@Column
     }
 
     // Input row: Elevation + Pressure + Direction toggle + Reset/STD
@@ -813,6 +951,7 @@ fun InlineQnhQfeConverterCard(
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
         modifier = Modifier
           .weight(0.9f)
+          .onFocusChanged { if (it.isFocused) activeKeypadField = CalcActiveField.ELEVATION }
           .testTag("main_qnh_qfe_elevation_input"),
       )
 
@@ -824,7 +963,7 @@ fun InlineQnhQfeConverterCard(
         },
         label = {
           Text(
-            text = "${if (direction == PressureCalcDirection.QNH_TO_QFE) "QNH" else "QFE"} (${activeUnit.localizedLabel(lang)})",
+            text = "${if (direction == PressureCalcDirection.QNH_TO_QFE) "QNH" else "QFE"} (${activeCalcUnit.localizedLabel(lang)})",
             fontSize = 10.sp,
           )
         },
@@ -832,9 +971,76 @@ fun InlineQnhQfeConverterCard(
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
         modifier = Modifier
           .weight(1.0f)
+          .onFocusChanged { if (it.isFocused) activeKeypadField = CalcActiveField.PRESSURE }
           .testTag("main_qnh_qfe_pressure_input"),
       )
     }
+
+    // Keypad target switcher + interactive Calculator Keypad
+    Row(
+      horizontalArrangement = Arrangement.spacedBy(6.dp),
+      modifier = Modifier.fillMaxWidth(),
+    ) {
+      val pressSel = activeKeypadField == CalcActiveField.PRESSURE
+      Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+          .weight(1f)
+          .heightIn(min = 34.dp)
+          .clip(RoundedCornerShape(4.dp))
+          .background(if (pressSel) palette.buttonActiveBackground else palette.secondaryFieldBackground)
+          .border(1.dp, if (pressSel) palette.metarAmber else palette.border, RoundedCornerShape(4.dp))
+          .clickable { activeKeypadField = CalcActiveField.PRESSURE }
+          .padding(horizontal = 6.dp, vertical = 4.dp),
+      ) {
+        Text(
+          text = tr("Клав.: Давление", "Pad: Pressure", "Klaw.: Basyş"),
+          color = if (pressSel) palette.metarAmber else palette.textSecondary,
+          fontSize = 10.5.sp,
+          fontWeight = FontWeight.Bold,
+        )
+      }
+      val elevSel = activeKeypadField == CalcActiveField.ELEVATION
+      Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+          .weight(1f)
+          .heightIn(min = 34.dp)
+          .clip(RoundedCornerShape(4.dp))
+          .background(if (elevSel) palette.buttonActiveBackground else palette.secondaryFieldBackground)
+          .border(1.dp, if (elevSel) palette.accentCyan else palette.border, RoundedCornerShape(4.dp))
+          .clickable { activeKeypadField = CalcActiveField.ELEVATION }
+          .padding(horizontal = 6.dp, vertical = 4.dp),
+      ) {
+        Text(
+          text = tr("Клав.: Превыш.", "Pad: Elevation", "Klaw.: Beýiklik"),
+          color = if (elevSel) palette.accentCyan else palette.textSecondary,
+          fontSize = 10.5.sp,
+          fontWeight = FontWeight.Bold,
+        )
+      }
+    }
+
+    CalculatorKeypad(
+      onKeyPress = { key ->
+        manualOverride = true
+        if (activeKeypadField == CalcActiveField.PRESSURE) {
+          pressureInput = if (key == "00") {
+            if (pressureInput.isEmpty() || pressureInput == "0") "0" else (pressureInput + "00").take(8)
+          } else {
+            UnitConverter.applyCalculatorKey(pressureInput, key, allowNegative = false)
+          }
+        } else {
+          elevationInput = if (key == "00") {
+            if (elevationInput.isEmpty() || elevationInput == "0") "0" else (elevationInput + "00").take(5)
+          } else {
+            UnitConverter.applyCalculatorKey(elevationInput, key, allowNegative = true, maxLength = 5)
+          }
+        }
+      },
+      tagPrefix = "main_qnh_qfe",
+      allowNegative = activeKeypadField == CalcActiveField.ELEVATION,
+    )
 
     // Quick controls: Direction flip, Auto METAR, STD 1013
     Row(
@@ -895,11 +1101,7 @@ fun InlineQnhQfeConverterCard(
             direction = PressureCalcDirection.QNH_TO_QFE
             elevationInput = station.elevationMeters.toString()
             val qnh = (weather.qnhHpa ?: 1013).toDouble()
-            pressureInput = if (activeUnit == PressureUnit.HPA) {
-              qnh.roundToInt().toString()
-            } else {
-              String.format(Locale.US, "%.2f", UnitConverter.convertHpaToInHg(qnh))
-            }
+            pressureInput = formatPressureForCalcUnit(qnh, activeCalcUnit)
           }
           .padding(horizontal = 6.dp, vertical = 6.dp),
       ) {
@@ -923,12 +1125,16 @@ fun InlineQnhQfeConverterCard(
           .border(1.dp, palette.border, RoundedCornerShape(4.dp))
           .clickable {
             manualOverride = true
-            pressureInput = if (activeUnit == PressureUnit.HPA) "1013" else "29.92"
+            pressureInput = formatPressureForCalcUnit(1013.25, activeCalcUnit)
           }
           .padding(horizontal = 10.dp, vertical = 6.dp),
       ) {
         Text(
-          text = if (activeUnit == PressureUnit.HPA) "STD 1013" else "29.92",
+          text = when (activeCalcUnit) {
+            PressureCalcUnit.HPA -> "STD 1013"
+            PressureCalcUnit.INHG -> "29.92"
+            PressureCalcUnit.MMHG -> "760"
+          },
           color = palette.textPrimary,
           fontSize = 11.sp,
           fontFamily = FontFamily.Monospace,
@@ -947,11 +1153,14 @@ fun InlineQnhQfeConverterCard(
       PressureResultCard(
         title = "QNH (${tr("море", "MSL", "deňiz")})",
         primaryText = conversion?.let {
-          if (activeUnit == PressureUnit.HPA) "${it.qnhHpa.roundToInt()} $hpaLabel"
-          else "${String.format(Locale.US, "%.2f", it.qnhInHg)} inHg"
+          when (activeCalcUnit) {
+            PressureCalcUnit.HPA -> "${it.qnhHpa.roundToInt()} $hpaLabel"
+            PressureCalcUnit.INHG -> "${String.format(Locale.US, "%.2f", it.qnhInHg)} inHg"
+            PressureCalcUnit.MMHG -> "${it.qnhMmHg} $mmLabel"
+          }
         } ?: "---",
         secondaryText = conversion?.let {
-          "${it.qnhMmHg} $mmLabel · ${String.format(Locale.US, "%.2f", it.qnhInHg)} inHg"
+          "${it.qnhHpa.roundToInt()} $hpaLabel · ${it.qnhMmHg} $mmLabel · ${String.format(Locale.US, "%.2f", it.qnhInHg)} inHg"
         } ?: "--",
         isHighlighted = direction == PressureCalcDirection.QFE_TO_QNH,
         testTag = "main_qnh_result_box",
@@ -961,11 +1170,14 @@ fun InlineQnhQfeConverterCard(
       PressureResultCard(
         title = "QFE (${tr("порог", "Field", "zolak")})",
         primaryText = conversion?.let {
-          if (activeUnit == PressureUnit.HPA) "${it.qfeHpa.roundToInt()} $hpaLabel"
-          else "${String.format(Locale.US, "%.2f", it.qfeInHg)} inHg"
+          when (activeCalcUnit) {
+            PressureCalcUnit.HPA -> "${it.qfeHpa.roundToInt()} $hpaLabel"
+            PressureCalcUnit.INHG -> "${String.format(Locale.US, "%.2f", it.qfeInHg)} inHg"
+            PressureCalcUnit.MMHG -> "${it.qfeMmHg} $mmLabel"
+          }
         } ?: "---",
         secondaryText = conversion?.let {
-          "${it.qfeMmHg} $mmLabel · ${String.format(Locale.US, "%.2f", it.qfeInHg)} inHg"
+          "${it.qfeHpa.roundToInt()} $hpaLabel · ${it.qfeMmHg} $mmLabel · ${String.format(Locale.US, "%.2f", it.qfeInHg)} inHg"
         } ?: "--",
         isHighlighted = direction == PressureCalcDirection.QNH_TO_QFE,
         testTag = "main_qfe_result_box",

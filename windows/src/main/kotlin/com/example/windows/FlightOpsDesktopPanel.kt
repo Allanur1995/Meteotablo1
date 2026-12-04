@@ -6,9 +6,12 @@ import com.example.domain.FlightCategory
 import com.example.domain.LocalizationManager
 import com.example.domain.RunwayBrakingAnalyzer
 import com.example.domain.UnitConverter
+import com.example.domain.UnitConverter.PressureCalcUnit
 import com.example.model.AppLanguage
 import com.example.model.PressureUnit
+import com.example.model.WindSpeedUnit
 import java.awt.BorderLayout
+import java.awt.CardLayout
 import java.awt.Color
 import java.awt.Dimension
 import java.awt.FlowLayout
@@ -30,6 +33,7 @@ import javax.swing.SwingConstants
 import javax.swing.SwingUtilities
 import javax.swing.event.DocumentEvent
 import javax.swing.event.DocumentListener
+import kotlin.math.roundToInt
 
 enum class DesktopOpsHubCategory {
   ALL,
@@ -61,13 +65,18 @@ class FlightOpsDesktopPanel(
   @Volatile
   private var isSpeakingAtis: Boolean = false
 
-  // Inline QNH <-> QFE state (moved off Main Board)
+  // Inline QNH <-> QFE & Wind Speed Calculator state (moved off Main Board)
+  private var convSpeedMode = false
   private var convAutoSync = true
   private var convFromQnhToQfe = true
-  private var convUnit = PressureUnit.HPA
+  private var convCalcUnit = PressureCalcUnit.HPA
   private var convElevFeetMode = false
+  private var convTargetElevation = false
+  private var convSpeedUnit = WindSpeedUnit.KT
+  private var convSpeedAutoSync = true
   private var lastConvSyncedIcao: String? = null
   private var lastConvSyncedQnh: Int? = null
+  private var lastConvSyncedWind: Int? = null
 
   // Header & Filter bar
   private val headerCard = JPanel(BorderLayout(8, 6))
@@ -117,15 +126,21 @@ class FlightOpsDesktopPanel(
   private val windTrendCard = WindComponentTrendDesktopCard(onToggleWindUnit)
   private val perfCard = AerodromePerformanceDesktopCard()
 
-  // Card 6: QNH <-> QFE Altimeter Converter
+  // Card 6: Calculator Converter (Pressure hPa/inHg/mmHg & Speed kt/m/s/km/h)
   private val convCard = JPanel(BorderLayout(8, 8))
-  private val convTitleLabel = JLabel("Конвертер QNH ↔ QFE")
+  private val convTitleLabel = JLabel("Калькулятор-конвертер")
+  private val convModePressBtn = JButton("Давление")
+  private val convModeSpeedBtn = JButton("Скорость")
   private val convDirBtn = JButton("QNH → QFE")
   private val convUnitBtn = JButton("гПа")
   private val convElevUnitBtn = JButton("м")
   private val convSyncBtn = JButton("METAR")
   private val convStdBtn = JButton("STD 1013.25")
   private val convFullBtn = JButton("⊞")
+  private val convModeCardsLayout = CardLayout()
+  private val convModeCardsPanel = JPanel(convModeCardsLayout)
+  private val convPressSubPanel = JPanel(BorderLayout(6, 6))
+  private val convSpeedSubPanel = JPanel(BorderLayout(6, 6))
   private val convElevLabel = JLabel("Превыш.:")
   private val convPressLabel = JLabel("Давление:")
   private val convElevField = JTextField("222", 6)
@@ -134,6 +149,18 @@ class FlightOpsDesktopPanel(
   private val convQfeRes = JLabel("QFE: --")
   private val convPaRes = JLabel("PA: --")
   private val convDeltaRes = JLabel("Δ: --")
+
+  // Speed sub-panel components
+  private val speedUnitKtBtn = JButton("kt")
+  private val speedUnitMpsBtn = JButton("м/с")
+  private val speedUnitKphBtn = JButton("км/ч")
+  private val speedInputField = JTextField("10", 7)
+  private val speedSyncMetarBtn = JButton("METAR")
+  private val speedSyncTafBtn = JButton("TAF")
+  private val speedResKt = JLabel("kt: --")
+  private val speedResMps = JLabel("м/с: --")
+  private val speedResKph = JLabel("км/ч: --")
+  private val keypadPanel = JPanel(GridLayout(4, 4, 4, 4))
 
   // Scrollable sections
   private val scrollContent = ScrollableCardColumn()
@@ -243,23 +270,35 @@ class FlightOpsDesktopPanel(
     atisCard.add(atisHeader, BorderLayout.NORTH)
     atisCard.add(atisCenter, BorderLayout.CENTER)
 
-    // Converter Card
+    // Converter Card (Calculator Style: Pressure + Wind Speed + Keypad)
     convTitleLabel.font = Font("Segoe UI", Font.BOLD, 14)
     convElevField.font = Font("Consolas", Font.BOLD, 13)
     convPressField.font = Font("Consolas", Font.BOLD, 13)
-    listOf(convQnhRes, convQfeRes, convPaRes, convDeltaRes).forEach {
+    speedInputField.font = Font("Consolas", Font.BOLD, 14)
+    listOf(convQnhRes, convQfeRes, convPaRes, convDeltaRes, speedResKt, speedResMps, speedResKph).forEach {
       it.font = Font("Consolas", Font.BOLD, 12)
     }
-    val convHeader = JPanel(BorderLayout(6, 2)).apply {
+
+    val convHeader = JPanel(BorderLayout(6, 4)).apply {
       isOpaque = false
-      add(convTitleLabel, BorderLayout.WEST)
-      add(
-        JPanel(WrapFlowLayout(FlowLayout.RIGHT, 4, 2)).apply {
-          isOpaque = false
-          add(convDirBtn); add(convUnitBtn); add(convElevUnitBtn); add(convSyncBtn); add(convStdBtn); add(convFullBtn)
-        },
-        BorderLayout.EAST,
-      )
+      val topRow = JPanel(BorderLayout(6, 2)).apply {
+        isOpaque = false
+        add(convTitleLabel, BorderLayout.WEST)
+        add(
+          JPanel(WrapFlowLayout(FlowLayout.RIGHT, 4, 2)).apply {
+            isOpaque = false
+            add(convModePressBtn); add(convModeSpeedBtn); add(convFullBtn)
+          },
+          BorderLayout.EAST,
+        )
+      }
+      add(topRow, BorderLayout.NORTH)
+    }
+
+    // Pressure Sub-Panel
+    val pressToolbar = JPanel(WrapFlowLayout(FlowLayout.LEFT, 4, 2)).apply {
+      isOpaque = false
+      add(convDirBtn); add(convUnitBtn); add(convElevUnitBtn); add(convSyncBtn); add(convStdBtn)
     }
     val convInputs = JPanel(FlowLayout(FlowLayout.LEFT, 8, 4)).apply {
       isOpaque = false
@@ -273,9 +312,49 @@ class FlightOpsDesktopPanel(
       border = BorderFactory.createEmptyBorder(4, 4, 4, 4)
       add(convQnhRes); add(convQfeRes); add(convPaRes); add(convDeltaRes)
     }
+    convPressSubPanel.isOpaque = false
+    convPressSubPanel.add(pressToolbar, BorderLayout.NORTH)
+    convPressSubPanel.add(convInputs, BorderLayout.CENTER)
+    convPressSubPanel.add(convResults, BorderLayout.SOUTH)
+
+    // Speed Sub-Panel
+    val speedTopBtns = JPanel(WrapFlowLayout(FlowLayout.LEFT, 4, 2)).apply {
+      isOpaque = false
+      add(speedUnitKtBtn); add(speedUnitMpsBtn); add(speedUnitKphBtn)
+      add(speedSyncMetarBtn); add(speedSyncTafBtn)
+    }
+    val speedInputRow = JPanel(FlowLayout(FlowLayout.LEFT, 8, 4)).apply {
+      isOpaque = false
+      add(speedInputField)
+    }
+    val speedResultsRow = JPanel(GridLayout(1, 3, 8, 6)).apply {
+      isOpaque = false
+      border = BorderFactory.createEmptyBorder(4, 4, 4, 4)
+      add(speedResKt); add(speedResMps); add(speedResKph)
+    }
+    convSpeedSubPanel.isOpaque = false
+    convSpeedSubPanel.add(speedTopBtns, BorderLayout.NORTH)
+    convSpeedSubPanel.add(speedInputRow, BorderLayout.CENTER)
+    convSpeedSubPanel.add(speedResultsRow, BorderLayout.SOUTH)
+
+    convModeCardsPanel.isOpaque = false
+    convModeCardsPanel.add(convPressSubPanel, "PRESS")
+    convModeCardsPanel.add(convSpeedSubPanel, "SPEED")
+
+    // Built-in Calculator Keypad
+    keypadPanel.isOpaque = false
+    listOf("7", "8", "9", "⌫", "4", "5", "6", "C", "1", "2", "3", "±", "0", "00", ".", "METAR").forEach { keyLabel ->
+      val btn = JButton(keyLabel).apply {
+        font = Font("Consolas", Font.BOLD, 12)
+        margin = Insets(4, 4, 4, 4)
+        addActionListener { handleCalculatorKeypad(keyLabel) }
+      }
+      keypadPanel.add(btn)
+    }
+
     convCard.add(convHeader, BorderLayout.NORTH)
-    convCard.add(convInputs, BorderLayout.CENTER)
-    convCard.add(convResults, BorderLayout.SOUTH)
+    convCard.add(convModeCardsPanel, BorderLayout.CENTER)
+    convCard.add(keypadPanel, BorderLayout.SOUTH)
 
     addTwoColRow(rowBriefing, aiCard, atisCard, 0.48, 0.52)
     addTwoColRow(rowRouteBraking, routeCard, brakingCard, 0.54, 0.46)
@@ -335,6 +414,24 @@ class FlightOpsDesktopPanel(
     }
     atisSpeakBtn.addActionListener { toggleAtisSpeech() }
 
+    convModePressBtn.addActionListener {
+      convSpeedMode = false
+      convModeCardsLayout.show(convModeCardsPanel, "PRESS")
+      lastState?.let { recalculateConverter(it) }
+    }
+    convModeSpeedBtn.addActionListener {
+      convSpeedMode = true
+      convModeCardsLayout.show(convModeCardsPanel, "SPEED")
+      lastState?.let { recalculateConverter(it) }
+    }
+
+    convElevField.addFocusListener(object : java.awt.event.FocusAdapter() {
+      override fun focusGained(e: java.awt.event.FocusEvent?) { convTargetElevation = true }
+    })
+    convPressField.addFocusListener(object : java.awt.event.FocusAdapter() {
+      override fun focusGained(e: java.awt.event.FocusEvent?) { convTargetElevation = false }
+    })
+
     convDirBtn.addActionListener {
       convFromQnhToQfe = !convFromQnhToQfe
       lastState?.let {
@@ -343,11 +440,17 @@ class FlightOpsDesktopPanel(
       }
     }
     convUnitBtn.addActionListener {
-      convUnit = UnitConverter.cyclePressureUnit(convUnit)
-      lastState?.let {
-        syncConverterFromState(it, force = true)
-        recalculateConverter(it)
+      val parsed = convPressField.text.trim().replace(',', '.').toDoubleOrNull()
+      val units = PressureCalcUnit.entries
+      val nextUnit = units[(convCalcUnit.ordinal + 1) % units.size]
+      if (parsed != null) {
+        val hpa = UnitConverter.convertPressureToHpa(parsed, convCalcUnit)
+        suppressingEvents = true
+        convPressField.text = formatCalcPressure(hpa, nextUnit)
+        suppressingEvents = false
       }
+      convCalcUnit = nextUnit
+      lastState?.let { recalculateConverter(it) }
     }
     convElevUnitBtn.addActionListener {
       val elevM = parseElevMeters() ?: lastState?.station?.elevationMeters ?: 0
@@ -367,11 +470,46 @@ class FlightOpsDesktopPanel(
     convStdBtn.addActionListener {
       convAutoSync = false
       suppressingEvents = true
-      convPressField.text = if (convUnit == PressureUnit.HPA) "1013.25" else "29.92"
+      convPressField.text = formatCalcPressure(1013.25, convCalcUnit)
       suppressingEvents = false
       lastState?.let { recalculateConverter(it) }
     }
     convFullBtn.addActionListener { onOpenFullPressure() }
+
+    val switchSpeedUnit: (WindSpeedUnit) -> Unit = { target ->
+      val parsed = speedInputField.text.trim().replace(',', '.').toDoubleOrNull()
+      if (parsed != null && target != convSpeedUnit) {
+        val conv = UnitConverter.convertWind(parsed, convSpeedUnit, target)
+        suppressingEvents = true
+        speedInputField.text = String.format(Locale.US, "%.1f", conv).removeSuffix(".0")
+        suppressingEvents = false
+      }
+      convSpeedUnit = target
+      lastState?.let { recalculateConverter(it) }
+    }
+    speedUnitKtBtn.addActionListener { switchSpeedUnit(WindSpeedUnit.KT) }
+    speedUnitMpsBtn.addActionListener { switchSpeedUnit(WindSpeedUnit.MPS) }
+    speedUnitKphBtn.addActionListener { switchSpeedUnit(WindSpeedUnit.KPH) }
+    speedSyncMetarBtn.addActionListener {
+      convSpeedAutoSync = true
+      lastState?.let { st ->
+        val kt = UnitConverter.extractFirstWindSpeedKt(st.weather.rawMetar) ?: st.weather.wind.speedKt.toDouble()
+        suppressingEvents = true
+        speedInputField.text = String.format(Locale.US, "%.1f", UnitConverter.convertWindFromKnots(kt, convSpeedUnit)).removeSuffix(".0")
+        suppressingEvents = false
+        recalculateConverter(st)
+      }
+    }
+    speedSyncTafBtn.addActionListener {
+      convSpeedAutoSync = false
+      lastState?.let { st ->
+        val kt = UnitConverter.extractFirstWindSpeedKt(st.weather.rawTaf) ?: return@let
+        suppressingEvents = true
+        speedInputField.text = String.format(Locale.US, "%.1f", UnitConverter.convertWindFromKnots(kt, convSpeedUnit)).removeSuffix(".0")
+        suppressingEvents = false
+        recalculateConverter(st)
+      }
+    }
 
     val convDoc = object : DocumentListener {
       override fun insertUpdate(e: DocumentEvent?) = onConvTyped()
@@ -380,12 +518,69 @@ class FlightOpsDesktopPanel(
     }
     convElevField.document.addDocumentListener(convDoc)
     convPressField.document.addDocumentListener(convDoc)
+    speedInputField.document.addDocumentListener(object : DocumentListener {
+      override fun insertUpdate(e: DocumentEvent?) = onSpeedTyped()
+      override fun removeUpdate(e: DocumentEvent?) = onSpeedTyped()
+      override fun changedUpdate(e: DocumentEvent?) = onSpeedTyped()
+    })
   }
 
   private fun onConvTyped() {
     if (suppressingEvents) return
     convAutoSync = false
     lastState?.let { recalculateConverter(it) }
+  }
+
+  private fun onSpeedTyped() {
+    if (suppressingEvents) return
+    convSpeedAutoSync = false
+    lastState?.let { recalculateConverter(it) }
+  }
+
+  private fun handleCalculatorKeypad(keyLabel: String) {
+    val state = lastState ?: return
+    if (keyLabel == "METAR") {
+      if (convSpeedMode) speedSyncMetarBtn.doClick() else convSyncBtn.doClick()
+      return
+    }
+    val mappedKey = if (keyLabel == "±") "-" else keyLabel
+    if (convSpeedMode) {
+      convSpeedAutoSync = false
+      suppressingEvents = true
+      speedInputField.text = if (mappedKey == "00") {
+        (speedInputField.text + "00").take(8)
+      } else {
+        UnitConverter.applyCalculatorKey(speedInputField.text, mappedKey, allowNegative = false)
+      }
+      suppressingEvents = false
+      recalculateConverter(state)
+    } else if (convTargetElevation) {
+      convAutoSync = false
+      suppressingEvents = true
+      convElevField.text = if (mappedKey == "00") {
+        (convElevField.text + "00").take(5)
+      } else {
+        UnitConverter.applyCalculatorKey(convElevField.text, mappedKey, allowNegative = true, maxLength = 5)
+      }
+      suppressingEvents = false
+      recalculateConverter(state)
+    } else {
+      convAutoSync = false
+      suppressingEvents = true
+      convPressField.text = if (mappedKey == "00") {
+        (convPressField.text + "00").take(8)
+      } else {
+        UnitConverter.applyCalculatorKey(convPressField.text, mappedKey, allowNegative = false)
+      }
+      suppressingEvents = false
+      recalculateConverter(state)
+    }
+  }
+
+  private fun formatCalcPressure(hpa: Double, unit: PressureCalcUnit): String = when (unit) {
+    PressureCalcUnit.HPA -> String.format(Locale.US, "%.1f", hpa).removeSuffix(".0")
+    PressureCalcUnit.INHG -> String.format(Locale.US, "%.2f", UnitConverter.convertHpaToInHg(hpa))
+    PressureCalcUnit.MMHG -> UnitConverter.convertHpaToMmHgDouble(hpa).roundToInt().toString()
   }
 
   fun applyState(state: DesktopUiState) {
@@ -641,20 +836,32 @@ class FlightOpsDesktopPanel(
 
   private fun syncConverterFromState(state: DesktopUiState, force: Boolean) {
     val qnhVal = state.weather.qnhHpa
+    val windVal = state.weather.wind.speedKt
     val stChanged = lastConvSyncedIcao != state.station.icao
     val qnhChanged = lastConvSyncedQnh != qnhVal
-    if (!force && !convAutoSync && !stChanged) return
-    if (!force && !stChanged && !qnhChanged) return
+    val windChanged = lastConvSyncedWind != windVal
+    if (!force && !convAutoSync && !convSpeedAutoSync && !stChanged) return
+
     lastConvSyncedIcao = state.station.icao
-    lastConvSyncedQnh = qnhVal
-    if (stChanged) convAutoSync = true
+    if (stChanged) {
+      convAutoSync = true
+      convSpeedAutoSync = true
+    }
 
     val prev = suppressingEvents
     suppressingEvents = true
     try {
-      convElevField.text = if (convElevFeetMode) UnitConverter.metersToFeet(state.station.elevationMeters).toString() else state.station.elevationMeters.toString()
-      val hpa = if (convFromQnhToQfe) (qnhVal?.toDouble() ?: 1013.25) else (state.weather.qfeHpa?.toDouble() ?: UnitConverter.computeQfeFromQnhHpa(qnhVal?.toDouble() ?: 1013.25, state.station.elevationMeters))
-      convPressField.text = if (convUnit == PressureUnit.HPA) String.format(Locale.US, "%.1f", hpa) else String.format(Locale.US, "%.2f", UnitConverter.convertHpaToInHg(hpa))
+      if (force || convAutoSync || stChanged || qnhChanged) {
+        lastConvSyncedQnh = qnhVal
+        convElevField.text = if (convElevFeetMode) UnitConverter.metersToFeet(state.station.elevationMeters).toString() else state.station.elevationMeters.toString()
+        val hpa = if (convFromQnhToQfe) (qnhVal?.toDouble() ?: 1013.25) else (state.weather.qfeHpa?.toDouble() ?: UnitConverter.computeQfeFromQnhHpa(qnhVal?.toDouble() ?: 1013.25, state.station.elevationMeters))
+        convPressField.text = formatCalcPressure(hpa, convCalcUnit)
+      }
+      if (force || convSpeedAutoSync || stChanged || windChanged) {
+        lastConvSyncedWind = windVal
+        val metarKt = UnitConverter.extractFirstWindSpeedKt(state.weather.rawMetar) ?: windVal.toDouble()
+        speedInputField.text = String.format(Locale.US, "%.1f", UnitConverter.convertWindFromKnots(metarKt, convSpeedUnit)).removeSuffix(".0")
+      }
     } finally {
       suppressingEvents = prev
     }
@@ -663,34 +870,69 @@ class FlightOpsDesktopPanel(
   private fun recalculateConverter(state: DesktopUiState) {
     val lang = state.appLanguage
     val pal = state.palette
-    convTitleLabel.text = LocalizationManager.pick(lang, "Конвертер QNH ↔ QFE", "QNH ↔ QFE Converter", "QNH ↔ QFE Öwüriji")
+    convTitleLabel.text = LocalizationManager.pick(lang, "Калькулятор-конвертер", "Unit Calculator", "Kalkulýator-öwüriji")
+    convModePressBtn.text = LocalizationManager.pick(lang, "Давление", "Pressure", "Basyş")
+    convModeSpeedBtn.text = LocalizationManager.pick(lang, "Скорость", "Speed", "Tizlik")
+    DesktopThemeHelper.styleButton(convModePressBtn, pal, isActive = !convSpeedMode, accentBorder = if (!convSpeedMode) pal.metarAmber else null, padding = Insets(4, 10, 4, 10))
+    DesktopThemeHelper.styleButton(convModeSpeedBtn, pal, isActive = convSpeedMode, accentBorder = if (convSpeedMode) pal.accentCyan else null, padding = Insets(4, 10, 4, 10))
+    convModeCardsLayout.show(convModeCardsPanel, if (convSpeedMode) "SPEED" else "PRESS")
+
+    // Pressure calculation
     convDirBtn.text = if (convFromQnhToQfe) "QNH → QFE" else "QFE → QNH"
-    convUnitBtn.text = convUnit.localizedLabel(lang)
+    convUnitBtn.text = convCalcUnit.localizedLabel(lang)
     convElevUnitBtn.text = if (convElevFeetMode) "ft" else (if (lang == AppLanguage.RU) "м" else "m")
     convElevLabel.text = "${LocalizationManager.pick(lang, "Превыш.", "Elev.", "Beýik.")} (${convElevUnitBtn.text}):"
-    convPressLabel.text = "${if (convFromQnhToQfe) "QNH" else "QFE"} (${convUnit.localizedLabel(lang)}):"
+    convPressLabel.text = "${if (convFromQnhToQfe) "QNH" else "QFE"} (${convCalcUnit.localizedLabel(lang)}):"
 
     val elevM = parseElevMeters()
     val pressVal = convPressField.text.trim().replace(',', '.').toDoubleOrNull()
-    val valid = pressVal != null && ((convUnit == PressureUnit.HPA && pressVal in 500.0..1150.0) || (convUnit == PressureUnit.INHG && pressVal in 15.0..35.0))
+    val hpaVal = pressVal?.let { UnitConverter.convertPressureToHpa(it, convCalcUnit) }
+    val valid = hpaVal != null && hpaVal in 500.0..1150.0
     if (elevM == null || !valid) {
       convQnhRes.text = "QNH: --"; convQfeRes.text = "QFE: --"; convDeltaRes.text = "Δ: --"
       convPaRes.text = LocalizationManager.pick(lang, "Введите корректное давление", "Enter valid pressure", "Dogry basyşy giriziň")
       convPaRes.putClientProperty("preserveForeground", true)
       convPaRes.foreground = pal.tailwindNegative
-      return
+    } else {
+      val res = UnitConverter.convertQnhQfe(hpaVal!!, PressureUnit.HPA, elevM, convFromQnhToQfe)
+      val hpaU = PressureUnit.HPA.localizedLabel(lang)
+      val inU = PressureUnit.INHG.localizedLabel(lang)
+      val mmU = if (lang == AppLanguage.RU) "мм" else "mmHg"
+      convQnhRes.text = String.format(Locale.US, "QNH: %.1f %s · %d %s · %.2f %s", res.qnhHpa, hpaU, res.qnhMmHg, mmU, res.qnhInHg, inU)
+      convQfeRes.text = String.format(Locale.US, "QFE: %.1f %s · %d %s · %.2f %s", res.qfeHpa, hpaU, res.qfeMmHg, mmU, res.qfeInHg, inU)
+      convPaRes.text = "PA: ${res.pressureAltitudeFeet} ft (${UnitConverter.feetToMeters(res.pressureAltitudeFeet)} ${if (lang == AppLanguage.RU) "м" else "m"})"
+      convDeltaRes.text = String.format(Locale.US, "Δ (QNH−QFE): %+.1f %s", res.baricOffsetHpa, hpaU)
+      convQnhRes.putClientProperty("preserveForeground", true); convQnhRes.foreground = pal.accentCyan
+      convQfeRes.putClientProperty("preserveForeground", true); convQfeRes.foreground = pal.metarAmber
+      convPaRes.putClientProperty("preserveForeground", true); convPaRes.foreground = pal.textPrimary
+      convDeltaRes.putClientProperty("preserveForeground", true); convDeltaRes.foreground = pal.textSecondary
     }
-    val res = UnitConverter.convertQnhQfe(pressVal!!, convUnit, elevM, convFromQnhToQfe)
-    val hpaU = PressureUnit.HPA.localizedLabel(lang)
-    val inU = PressureUnit.INHG.localizedLabel(lang)
-    val mmU = if (lang == AppLanguage.RU) "мм" else "mmHg"
-    convQnhRes.text = String.format(Locale.US, "QNH: %.1f %s · %d %s · %.2f %s", res.qnhHpa, hpaU, res.qnhMmHg, mmU, res.qnhInHg, inU)
-    convQfeRes.text = String.format(Locale.US, "QFE: %.1f %s · %d %s · %.2f %s", res.qfeHpa, hpaU, res.qfeMmHg, mmU, res.qfeInHg, inU)
-    convPaRes.text = "PA: ${res.pressureAltitudeFeet} ft (${UnitConverter.feetToMeters(res.pressureAltitudeFeet)} ${if (lang == AppLanguage.RU) "м" else "m"})"
-    convDeltaRes.text = String.format(Locale.US, "Δ (QNH−QFE): %+.1f %s", res.baricOffsetHpa, hpaU)
-    convQnhRes.putClientProperty("preserveForeground", true); convQnhRes.foreground = pal.accentCyan
-    convQfeRes.putClientProperty("preserveForeground", true); convQfeRes.foreground = pal.metarAmber
-    convPaRes.putClientProperty("preserveForeground", true); convPaRes.foreground = pal.textPrimary
-    convDeltaRes.putClientProperty("preserveForeground", true); convDeltaRes.foreground = pal.textSecondary
+
+    // Speed calculation
+    speedUnitKtBtn.text = WindSpeedUnit.KT.localizedLabel(lang)
+    speedUnitMpsBtn.text = WindSpeedUnit.MPS.localizedLabel(lang)
+    speedUnitKphBtn.text = WindSpeedUnit.KPH.localizedLabel(lang)
+    DesktopThemeHelper.styleButton(speedUnitKtBtn, pal, isActive = convSpeedUnit == WindSpeedUnit.KT, padding = Insets(4, 8, 4, 8))
+    DesktopThemeHelper.styleButton(speedUnitMpsBtn, pal, isActive = convSpeedUnit == WindSpeedUnit.MPS, padding = Insets(4, 8, 4, 8))
+    DesktopThemeHelper.styleButton(speedUnitKphBtn, pal, isActive = convSpeedUnit == WindSpeedUnit.KPH, padding = Insets(4, 8, 4, 8))
+    val tafKt = UnitConverter.extractFirstWindSpeedKt(state.weather.rawTaf)
+    speedSyncMetarBtn.text = "METAR ${state.weather.wind.speedKt}kt"
+    speedSyncTafBtn.isEnabled = tafKt != null
+    speedSyncTafBtn.text = tafKt?.let { "TAF ${kotlin.math.round(it).toInt()}kt" } ?: "TAF --"
+
+    val enteredSpd = speedInputField.text.trim().replace(',', '.').toDoubleOrNull()?.coerceIn(0.0, 500.0)
+    if (enteredSpd == null) {
+      speedResKt.text = "kt: --"; speedResMps.text = "${WindSpeedUnit.MPS.localizedLabel(lang)}: --"; speedResKph.text = "${WindSpeedUnit.KPH.localizedLabel(lang)}: --"
+    } else {
+      val sKt = UnitConverter.convertWind(enteredSpd, convSpeedUnit, WindSpeedUnit.KT)
+      val sMps = UnitConverter.convertWind(enteredSpd, convSpeedUnit, WindSpeedUnit.MPS)
+      val sKph = UnitConverter.convertWind(enteredSpd, convSpeedUnit, WindSpeedUnit.KPH)
+      speedResKt.text = String.format(Locale.US, "%.1f %s", sKt, WindSpeedUnit.KT.localizedLabel(lang))
+      speedResMps.text = String.format(Locale.US, "%.1f %s", sMps, WindSpeedUnit.MPS.localizedLabel(lang))
+      speedResKph.text = String.format(Locale.US, "%.1f %s", sKph, WindSpeedUnit.KPH.localizedLabel(lang))
+      speedResKt.putClientProperty("preserveForeground", true); speedResKt.foreground = pal.accentCyan
+      speedResMps.putClientProperty("preserveForeground", true); speedResMps.foreground = pal.metarAmber
+      speedResKph.putClientProperty("preserveForeground", true); speedResKph.foreground = pal.headwindPositive
+    }
   }
 }

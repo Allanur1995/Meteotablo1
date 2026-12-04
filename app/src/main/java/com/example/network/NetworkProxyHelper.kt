@@ -17,7 +17,11 @@ import java.util.Locale
 import javax.net.ssl.SSLException
 import javax.net.ssl.SSLSocketFactory
 import javax.net.ssl.X509TrustManager
+import okhttp3.Cookie
+import okhttp3.CookieJar
 import okhttp3.Credentials
+import okhttp3.Headers
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 
 /**
@@ -117,7 +121,10 @@ object NetworkProxyHelper {
         cur is SocketTimeoutException ||
         cur is UnknownHostException ||
         cur is NoRouteToHostException ||
-        cur is SSLException
+        cur is SSLException ||
+        cur is java.io.EOFException ||
+        cur is java.net.ProtocolException ||
+        cur is java.net.SocketException
       ) {
         return true
       }
@@ -126,7 +133,8 @@ object NetworkProxyHelper {
         msg.contains("timed out") ||
         msg.contains("connect") ||
         msg.contains("407") ||
-        msg.contains("unexpected end of stream")
+        msg.contains("unexpected end of stream") ||
+        msg.contains("stream was reset")
       ) {
         return true
       }
@@ -170,6 +178,7 @@ object NetworkProxyHelper {
     bypassLocalIp: Boolean = config.proxyBypassLocalIp,
     timeoutMs: Int = 12_000,
     logs: MutableList<String>? = null,
+    cookieJar: CookieJar? = null,
   ): Pair<Int, String>? {
     val res = executeBinaryUrlConnection(
       urlString = urlString,
@@ -181,6 +190,7 @@ object NetworkProxyHelper {
       bypassLocalIp = bypassLocalIp,
       timeoutMs = timeoutMs,
       logs = logs,
+      cookieJar = cookieJar,
     ) ?: return null
     val code = res.first
     val bytes = res.second
@@ -198,9 +208,11 @@ object NetworkProxyHelper {
     bypassLocalIp: Boolean = config.proxyBypassLocalIp,
     timeoutMs: Int = 12_000,
     logs: MutableList<String>? = null,
+    cookieJar: CookieJar? = null,
   ): Triple<Int, ByteArray, String?>? {
     val uri = runCatching { URI(urlString) }.getOrNull() ?: return null
     val url = runCatching { uri.toURL() }.getOrNull() ?: return null
+    val httpUrl = urlString.toHttpUrlOrNull()
     val effectiveCfg = config.copy(
       proxyBypassCustomServer = bypassCustomServer,
       proxyBypassLocalIp = bypassLocalIp,
@@ -243,18 +255,43 @@ object NetworkProxyHelper {
           conn.useCaches = false
           conn.setRequestProperty("User-Agent", "Mozilla/5.0 (compatible; Meteotablo/1.0)")
           headers.forEach { (k, v) -> conn.setRequestProperty(k, v) }
+          if (cookieJar != null && httpUrl != null && headers.keys.none { it.equals("Cookie", ignoreCase = true) }) {
+            val jarCookies = cookieJar.loadForRequest(httpUrl)
+            if (jarCookies.isNotEmpty()) {
+              conn.setRequestProperty("Cookie", jarCookies.joinToString("; ") { "${it.name}=${it.value}" })
+            }
+          }
           if (sendBasicHeader && creds != null) {
             conn.setRequestProperty("Proxy-Authorization", Credentials.basic(creds.first, creds.second))
           }
           if (method.equals("POST", ignoreCase = true) && formParams != null) {
             conn.doOutput = true
-            conn.setRequestProperty("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8")
+            // Legacy Perl cgi-lib.pl strictly requires exact "application/x-www-form-urlencoded" without charset parameter
+            conn.setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
             val encoded = formParams.entries.joinToString("&") { (k, v) ->
               "${java.net.URLEncoder.encode(k, "UTF-8")}=${java.net.URLEncoder.encode(v, "UTF-8")}"
             }
-            conn.outputStream.use { out -> out.write(encoded.toByteArray(Charsets.UTF_8)) }
+            val payloadBytes = encoded.toByteArray(Charsets.UTF_8)
+            conn.setFixedLengthStreamingMode(payloadBytes.size)
+            conn.outputStream.use { out -> out.write(payloadBytes) }
           }
           val code = conn.responseCode
+          if (cookieJar != null && httpUrl != null) {
+            val headersBuilder = Headers.Builder()
+            conn.headerFields?.forEach { (key, values) ->
+              if (key != null && key.equals("Set-Cookie", ignoreCase = true)) {
+                values?.forEach { rawCookie ->
+                  if (!rawCookie.isNullOrBlank()) {
+                    headersBuilder.add("Set-Cookie", rawCookie)
+                  }
+                }
+              }
+            }
+            val parsedCookies = Cookie.parseAll(httpUrl, headersBuilder.build())
+            if (parsedCookies.isNotEmpty()) {
+              cookieJar.saveFromResponse(httpUrl, parsedCookies)
+            }
+          }
           val contentType = conn.contentType
           val stream = if (code in 200..399) conn.inputStream else conn.errorStream
           val bytes = stream?.use { it.readBytes() } ?: ByteArray(0)
