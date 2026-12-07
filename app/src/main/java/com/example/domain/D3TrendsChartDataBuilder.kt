@@ -18,6 +18,7 @@ data class D3TrendChartPoint(
   val pressureDisplay: Double?,
   val visibilityMeters: Int? = null,
   val isCavok: Boolean = false,
+  val windDirectionDeg: Int? = null,
 ) {
   val visibilityKm: Double?
     get() = visibilityMeters?.let { (it / 100.0).roundToInt() / 10.0 }
@@ -40,10 +41,14 @@ data class D3TrendsDashboardModel(
   val minVisibilityMeters: Int? = null,
   val maxVisibilityMeters: Int? = null,
   val latestVisibilityMeters: Int? = null,
+  val windowHours: Int = 24,
+  val minWindDirectionDeg: Int? = null,
+  val maxWindDirectionDeg: Int? = null,
+  val latestWindDirectionDeg: Int? = null,
 ) {
   fun toD3JsonPayload(
     darkTheme: Boolean,
-    mode: String = "WIND_VIS",
+    mode: String = "WIND_DIR",
   ): String {
     val pressureDecimals = if (pressureUnit == PressureUnit.INHG) 2 else 0
     val arr = JSONArray()
@@ -57,6 +62,11 @@ data class D3TrendsDashboardModel(
             put("gust", pt.gustDisplay)
           } else {
             put("gust", JSONObject.NULL)
+          }
+          if (pt.windDirectionDeg != null) {
+            put("windDirDeg", pt.windDirectionDeg)
+          } else {
+            put("windDirDeg", JSONObject.NULL)
           }
           if (pt.pressureDisplay != null) {
             put("qnh", pt.pressureDisplay)
@@ -78,6 +88,7 @@ data class D3TrendsDashboardModel(
       put("icao", icao)
       put("city", city)
       put("mode", mode)
+      put("windowHours", windowHours)
       put("windUnit", windUnit.label)
       put("pressureUnit", pressureUnit.label)
       put("pressureDecimals", pressureDecimals)
@@ -91,6 +102,16 @@ data class D3TrendsDashboardModel(
     val base = "${minWindDisplay.roundToInt()}–${maxWindDisplay.roundToInt()} ${windUnit.label}"
     val gustPart = maxGustDisplay?.let { " · G${it.roundToInt()}" }.orEmpty()
     return "$base$gustPart"
+  }
+
+  fun formattedWindDirectionRange(): String {
+    val minDir = minWindDirectionDeg ?: return "VRB / --"
+    val maxDir = maxWindDirectionDeg ?: return String.format(Locale.US, "%03d°", minDir)
+    return if (minDir == maxDir) {
+      String.format(Locale.US, "%03d°", minDir)
+    } else {
+      String.format(Locale.US, "%03d°–%03d°", minDir, maxDir)
+    }
   }
 
   fun formattedPressureRange(): String {
@@ -145,8 +166,10 @@ object D3TrendsChartDataBuilder {
     windUnit: WindSpeedUnit,
     pressureUnit: PressureUnit,
     referenceNowMillis: Long = System.currentTimeMillis(),
+    windowHours: Int = 24,
   ): D3TrendsDashboardModel {
-    val cutoff = referenceNowMillis - WeatherHistoryAnalyzer.WINDOW_24H_MILLIS
+    val clampedHours = windowHours.coerceIn(1, 24)
+    val cutoff = referenceNowMillis - (clampedHours * 3_600_000L)
     val effectiveEntries = buildList {
       addAll(historyEntries.filter { it.observedAtMillis >= cutoff })
       if (liveFallbackWeather != null && WeatherHistoryAnalyzer.isRecordable(liveFallbackWeather)) {
@@ -176,6 +199,13 @@ object D3TrendsChartDataBuilder {
         entry.visibilityMeters != null -> entry.visibilityMeters.coerceIn(0, 10000)
         else -> null
       }
+      val normalizedDir = entry.windDirectionDeg?.let { raw ->
+        when {
+          raw !in 0..360 -> null
+          raw == 0 -> 360
+          else -> raw
+        }
+      }
       D3TrendChartPoint(
         observedAtMillis = entry.observedAtMillis,
         observationTimeUtc = entry.observationTimeUtc,
@@ -186,11 +216,13 @@ object D3TrendsChartDataBuilder {
         },
         visibilityMeters = resolvedVisMeters,
         isCavok = entry.isCavok,
+        windDirectionDeg = normalizedDir,
       )
     }
 
     val windSeries = chartPoints.map { it.windDisplay }
     val gustSeries = chartPoints.mapNotNull { it.gustDisplay }
+    val directionSeries = chartPoints.mapNotNull { it.windDirectionDeg }
     val pressureSeries = chartPoints.mapNotNull { it.pressureDisplay }
     val visibilitySeries = chartPoints.mapNotNull { it.visibilityMeters }
     val pressureDelta = if (pressureSeries.size >= 2) {
@@ -218,6 +250,10 @@ object D3TrendsChartDataBuilder {
       minVisibilityMeters = visibilitySeries.minOrNull(),
       maxVisibilityMeters = visibilitySeries.maxOrNull(),
       latestVisibilityMeters = visibilitySeries.lastOrNull(),
+      windowHours = clampedHours,
+      minWindDirectionDeg = directionSeries.minOrNull(),
+      maxWindDirectionDeg = directionSeries.maxOrNull(),
+      latestWindDirectionDeg = directionSeries.lastOrNull(),
     )
   }
 }

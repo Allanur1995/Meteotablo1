@@ -142,6 +142,7 @@ fun SettingsScreen(
   onOpenManageRunways: () -> Unit = {},
   onOpenAbbreviations: () -> Unit = {},
   modifier: Modifier = Modifier,
+  autoRefreshIntervalSeconds: Int = 0,
 ) {
   BackHandler(onBack = onBack)
 
@@ -1099,9 +1100,10 @@ fun SettingsScreen(
                 fontSize = 14.sp,
                 fontWeight = FontWeight.Bold,
               )
+              val resolvedAutoInterval = AutoRefreshInterval.resolve(autoRefreshIntervalSeconds, autoRefreshIntervalMinutes)
               Text(
                 text = if (autoRefreshEnabled) {
-                  val desc = AutoRefreshInterval.fromMinutes(autoRefreshIntervalMinutes).localizedDescriptionLabel(lang)
+                  val desc = resolvedAutoInterval.localizedDescriptionLabel(lang)
                   tr(
                     "Активно: загрузка METAR/TAF каждые $desc",
                     "Active: fetch METAR/TAF every $desc",
@@ -1133,18 +1135,19 @@ fun SettingsScreen(
           fontSize = 12.sp,
         )
 
-        Row(
+        val resolvedAutoInterval = AutoRefreshInterval.resolve(autoRefreshIntervalSeconds, autoRefreshIntervalMinutes)
+        FlowRow(
           horizontalArrangement = Arrangement.spacedBy(8.dp),
+          verticalArrangement = Arrangement.spacedBy(8.dp),
           modifier = Modifier.fillMaxWidth(),
         ) {
           AutoRefreshInterval.entries.forEach { interval ->
-            val selected = interval.minutes == autoRefreshIntervalMinutes
+            val selected = interval == resolvedAutoInterval
             Box(
               contentAlignment = Alignment.Center,
               modifier = Modifier
-                .weight(1f)
                 .heightIn(min = 48.dp)
-                .testTag("settings_auto_refresh_interval_${interval.minutes}")
+                .testTag("settings_auto_refresh_interval_${interval.tagKey}")
                 .clip(RoundedCornerShape(4.dp))
                 .background(
                   when {
@@ -1162,8 +1165,8 @@ fun SettingsScreen(
                   },
                   shape = RoundedCornerShape(4.dp),
                 )
-                .clickable { onSelectAutoRefreshInterval(interval.minutes) }
-                .padding(horizontal = 8.dp, vertical = 10.dp),
+                .clickable { onSelectAutoRefreshInterval(interval.stateCode) }
+                .padding(horizontal = 12.dp, vertical = 10.dp),
             ) {
               Text(
                 text = interval.localizedLabel(lang),

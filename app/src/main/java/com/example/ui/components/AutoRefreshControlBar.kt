@@ -57,9 +57,11 @@ fun AutoRefreshControlBar(
   onSelectAutoRefreshInterval: (Int) -> Unit,
   onRefreshNow: () -> Unit,
   modifier: Modifier = Modifier,
+  autoRefreshIntervalSeconds: Int = 0,
 ) {
   val palette = LocalMeteoPalette.current
   val lang = LocalAppLanguage.current
+  val resolvedInterval = AutoRefreshInterval.resolve(autoRefreshIntervalSeconds, autoRefreshIntervalMinutes)
 
   var nowMs by remember(nextAutoRefreshEpochMs, autoRefreshEnabled) {
     mutableLongStateOf(System.currentTimeMillis())
@@ -132,7 +134,7 @@ fun AutoRefreshControlBar(
             " · " + tr("синхр. $it", "synced $it", "täzel. $it")
           }.orEmpty()
           val statusDesc = if (autoRefreshEnabled) {
-            val desc = AutoRefreshInterval.fromMinutes(autoRefreshIntervalMinutes).localizedDescriptionLabel(lang)
+            val desc = resolvedInterval.localizedDescriptionLabel(lang)
             tr(
               "Каждые $desc$syncSuffix",
               "Every $desc$syncSuffix",
@@ -204,13 +206,13 @@ fun AutoRefreshControlBar(
       modifier = Modifier.fillMaxWidth(),
     ) {
       AutoRefreshInterval.entries.forEach { interval ->
-        val isSelected = interval.minutes == autoRefreshIntervalMinutes
+        val isSelected = interval == resolvedInterval
         Box(
           contentAlignment = Alignment.Center,
           modifier = Modifier
             .minimumInteractiveComponentSize()
             .heightIn(min = 48.dp)
-            .testTag("metar_table_auto_refresh_interval_${interval.minutes}")
+            .testTag("metar_table_auto_refresh_interval_${interval.tagKey}")
             .clip(RoundedCornerShape(4.dp))
             .background(
               when {
@@ -229,7 +231,7 @@ fun AutoRefreshControlBar(
               shape = RoundedCornerShape(4.dp),
             )
             .clickable {
-              onSelectAutoRefreshInterval(interval.minutes)
+              onSelectAutoRefreshInterval(interval.stateCode)
               if (!autoRefreshEnabled) {
                 onToggleAutoRefresh(true)
               }
@@ -261,7 +263,7 @@ fun AutoRefreshControlBar(
           .clip(RoundedCornerShape(4.dp))
           .background(palette.buttonBackground)
           .border(1.dp, palette.borderStrong, RoundedCornerShape(4.dp))
-          .clickable(enabled = !isLoading, onClick = onRefreshNow)
+          .clickable(onClick = onRefreshNow)
           .padding(horizontal = 12.dp, vertical = 10.dp),
       ) {
         if (isLoading) {

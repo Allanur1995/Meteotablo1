@@ -1,7 +1,12 @@
 package com.example.ui.components
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.os.Bundle
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -26,17 +31,23 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.FlightTakeoff
+import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -57,10 +68,16 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.example.data.AirportCatalog
+import com.example.domain.LocalizationManager
+import com.example.domain.VoiceAerodromeAction
+import com.example.domain.VoiceAerodromeCommandParser
+import com.example.domain.VoiceAerodromeCommandResult
 import com.example.model.AppLanguage
 import com.example.ui.theme.LocalAppLanguage
 import com.example.ui.theme.LocalMeteoPalette
 import com.example.ui.theme.tr
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 @Composable
 fun AirportSearchBar(
@@ -75,6 +92,7 @@ fun AirportSearchBar(
   onFetchByCoordinates: (Double, Double) -> Unit = { _, _ -> },
   recentSearches: List<String> = emptyList(),
   onClearRecentSearches: () -> Unit = {},
+  onExecuteVoiceCommand: (VoiceAerodromeCommandResult) -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   val palette = LocalMeteoPalette.current
@@ -82,6 +100,7 @@ fun AirportSearchBar(
   val context = LocalContext.current
   val focusManager = LocalFocusManager.current
   val keyboardController = LocalSoftwareKeyboardController.current
+  val voiceScope = rememberCoroutineScope()
 
   var query by remember { mutableStateOf("") }
   var isFocused by remember { mutableStateOf(false) }
@@ -90,6 +109,205 @@ fun AirportSearchBar(
   var lonInput by remember { mutableStateOf("") }
   var coordError by remember { mutableStateOf<String?>(null) }
   var locationPermissionDeniedHint by remember { mutableStateOf(false) }
+
+  var isVoiceListening by remember { mutableStateOf(false) }
+  var handsFreeContinuous by remember { mutableStateOf(false) }
+  var voiceRms by remember { mutableFloatStateOf(0f) }
+  var voiceTranscript by remember { mutableStateOf("") }
+  var voiceStatusText by remember { mutableStateOf<String?>(null) }
+  var lastVoiceResult by remember { mutableStateOf<VoiceAerodromeCommandResult?>(null) }
+  val speechHolder = remember { mutableStateOf<SpeechRecognizer?>(null) }
+
+  DisposableEffect(Unit) {
+    onDispose {
+      runCatching { speechHolder.value?.cancel() }
+      runCatching { speechHolder.value?.destroy() }
+      speechHolder.value = null
+    }
+  }
+
+  fun pick(ru: String, en: String, tk: String): String = LocalizationManager.pick(lang, ru, en, tk)
+
+  fun handleSpokenPhrase(spoken: String) {
+    val parsed = VoiceAerodromeCommandParser.parse(spoken, favoriteIcaos)
+    lastVoiceResult = parsed
+    voiceTranscript = spoken
+    voiceStatusText = parsed.localizedSummary(lang)
+    if (parsed.hasMatch) {
+      if (parsed.resolvedIcao != null && parsed.action == VoiceAerodromeAction.SWITCH_AIRPORT) {
+        onSelectStation(parsed.resolvedIcao)
+        query = ""
+      } else {
+        parsed.resolvedIcao?.let { query = it }
+      }
+      onExecuteVoiceCommand(parsed)
+    } else if (spoken.trim().length in 2..20) {
+      query = spoken.trim().uppercase().take(24)
+    }
+  }
+
+  fun stopVoiceRecognition(disableContinuous: Boolean = false) {
+    if (disableContinuous) handsFreeContinuous = false
+    runCatching { speechHolder.value?.stopListening() }
+    isVoiceListening = false
+    voiceRms = 0f
+  }
+
+  fun startVoiceRecognition() {
+    val available = runCatching { SpeechRecognizer.isRecognitionAvailable(context) }.getOrDefault(false)
+    if (!available) {
+      isVoiceListening = false
+      voiceStatusText = pick(
+        "Распознавание речи на устройстве недоступно — введите фразу или ICAO (напр. «Uniform Tango Alpha Mike»).",
+        "On-device speech service unavailable — type phrase or ICAO above.",
+        "Enjamda ses tanamak elýeterli däl — ýokarda ICAO ýa-da sözlem ýazyň.",
+      )
+      return
+    }
+    runCatching { speechHolder.value?.destroy() }
+    val sr = runCatching { SpeechRecognizer.createSpeechRecognizer(context) }.getOrNull()
+    if (sr == null) {
+      isVoiceListening = false
+      voiceStatusText = pick(
+        "Не удалось инициализировать микрофон для голосового поиска.",
+        "Unable to initialize SpeechRecognizer.",
+        "Mikrofon moduly işledilip bilinmedi.",
+      )
+      return
+    }
+    speechHolder.value = sr
+    sr.setRecognitionListener(object : RecognitionListener {
+      override fun onReadyForSpeech(params: Bundle?) {
+        isVoiceListening = true
+        voiceStatusText = pick(
+          "Слушаю… Назовите ICAO (UTAA), город (Мары) или команду (NOTAM / сравнить)",
+          "Listening… Say ICAO (UTAM), NATO phonetic, city or command (NOTAM / compare)",
+          "Diňleýärin… ICAO (UTAM), şäher ýa-da buýruk (NOTAM) aýdyň",
+        )
+      }
+
+      override fun onBeginningOfSpeech() {}
+      override fun onRmsChanged(rmsdB: Float) {
+        voiceRms = ((rmsdB + 2f) / 12f).coerceIn(0f, 1f)
+      }
+
+      override fun onBufferReceived(buffer: ByteArray?) {}
+      override fun onEndOfSpeech() {
+        isVoiceListening = false
+        voiceRms = 0f
+      }
+
+      override fun onError(error: Int) {
+        isVoiceListening = false
+        voiceRms = 0f
+        if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
+          handsFreeContinuous = false
+          voiceStatusText = pick(
+            "Требуется разрешение на микрофон (RECORD_AUDIO).",
+            "Microphone permission required (RECORD_AUDIO).",
+            "Mikrofon rugsady (RECORD_AUDIO) gerek.",
+          )
+          return
+        }
+        voiceStatusText = when (error) {
+          SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> pick(
+            "Речь не распознана — повторите голосом или введите запрос.",
+            "No speech detected — speak again or type query.",
+            "Ses tanalmady — täzeden aýdyň ýa-da ýazyň.",
+          )
+          else -> pick(
+            "Ошибка микрофона (код $error). Повторите попытку.",
+            "Speech recognition error ($error). Try again.",
+            "Mikrofon ýalňyşy ($error). Täzeden synanyşyň.",
+          )
+        }
+        if (handsFreeContinuous &&
+          (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT)
+        ) {
+          voiceScope.launch {
+            delay(650)
+            if (handsFreeContinuous) startVoiceRecognition()
+          }
+        }
+      }
+
+      override fun onResults(results: Bundle?) {
+        isVoiceListening = false
+        voiceRms = 0f
+        val best = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
+        if (best.isNotBlank()) {
+          handleSpokenPhrase(best)
+        }
+        if (handsFreeContinuous) {
+          voiceScope.launch {
+            delay(850)
+            if (handsFreeContinuous) startVoiceRecognition()
+          }
+        }
+      }
+
+      override fun onPartialResults(partialResults: Bundle?) {
+        val partial = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
+        if (!partial.isNullOrBlank()) {
+          voiceTranscript = partial
+        }
+      }
+
+      override fun onEvent(eventType: Int, params: Bundle?) {}
+    })
+
+    val speechLocaleTag = when (lang) {
+      AppLanguage.RU -> "ru-RU"
+      AppLanguage.EN -> "en-US"
+      AppLanguage.TK -> "ru-RU"
+    }
+    val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+      putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+      putExtra(RecognizerIntent.EXTRA_LANGUAGE, speechLocaleTag)
+      putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+      putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
+    }
+    runCatching { sr.startListening(intent) }
+      .onFailure {
+        isVoiceListening = false
+        voiceStatusText = pick(
+          "Не удалось запустить голосовой ввод.",
+          "Could not start voice search.",
+          "Ses gözlegini başlap bolmady.",
+        )
+      }
+  }
+
+  val voicePermissionLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.RequestPermission(),
+  ) { granted ->
+    if (granted) {
+      startVoiceRecognition()
+    } else {
+      handsFreeContinuous = false
+      voiceStatusText = pick(
+        "Доступ к микрофону отклонён. Разрешите RECORD_AUDIO или введите код аэропорта вручную.",
+        "Microphone access denied. Grant RECORD_AUDIO permission or type airport code manually.",
+        "Mikrofon rugsady berilmedi. RECORD_AUDIO rugsat beriň ýa-da el bilen giriziň.",
+      )
+    }
+  }
+
+  fun toggleMicVoiceSearch() {
+    if (isVoiceListening) {
+      stopVoiceRecognition(disableContinuous = true)
+    } else {
+      val hasAudioPerm = ContextCompat.checkSelfPermission(
+        context,
+        Manifest.permission.RECORD_AUDIO,
+      ) == PackageManager.PERMISSION_GRANTED
+      if (hasAudioPerm) {
+        startVoiceRecognition()
+      } else {
+        voicePermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+      }
+    }
+  }
 
   val locationPermissionLauncher = rememberLauncherForActivityResult(
     contract = ActivityResultContracts.RequestMultiplePermissions(),
@@ -136,16 +354,37 @@ fun AirportSearchBar(
   val hasExactSuggestion = suggestions.any { it.icao.equals(normalizedLetters, ignoreCase = true) }
 
   fun submit(targetIcao: String? = null) {
-    val candidate = (targetIcao ?: when {
-      isValidIcao -> normalizedLetters
-      suggestions.size == 1 && query.isNotBlank() -> suggestions.first().icao
-      else -> null
-    }) ?: return
-    onSelectStation(candidate)
-    query = ""
-    isFocused = false
-    focusManager.clearFocus()
-    keyboardController?.hide()
+    if (targetIcao != null) {
+      onSelectStation(targetIcao)
+      query = ""
+      isFocused = false
+      focusManager.clearFocus()
+      keyboardController?.hide()
+      return
+    }
+    if (isValidIcao && query.trim().length <= 4) {
+      onSelectStation(normalizedLetters)
+      query = ""
+      isFocused = false
+      focusManager.clearFocus()
+      keyboardController?.hide()
+      return
+    }
+    if (suggestions.size == 1 && query.isNotBlank()) {
+      onSelectStation(suggestions.first().icao)
+      query = ""
+      isFocused = false
+      focusManager.clearFocus()
+      keyboardController?.hide()
+      return
+    }
+    val voiceParsed = VoiceAerodromeCommandParser.parse(query, favoriteIcaos)
+    if (voiceParsed.hasMatch) {
+      handleSpokenPhrase(query)
+      isFocused = false
+      focusManager.clearFocus()
+      keyboardController?.hide()
+    }
   }
 
   fun submitCoordinates() {
@@ -215,7 +454,7 @@ fun AirportSearchBar(
         BasicTextField(
           value = query,
           onValueChange = { raw ->
-            query = raw.uppercase().take(24)
+            query = raw.uppercase().take(48)
           },
           singleLine = true,
           textStyle = TextStyle(
@@ -255,7 +494,8 @@ fun AirportSearchBar(
         }
       }
 
-      val canSubmit = isValidIcao || (suggestions.size == 1 && query.isNotBlank())
+      val canSubmit = isValidIcao || (suggestions.size == 1 && query.isNotBlank()) ||
+        (query.isNotBlank() && VoiceAerodromeCommandParser.parse(query, favoriteIcaos).hasMatch)
       Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(5.dp),
@@ -287,10 +527,52 @@ fun AirportSearchBar(
           )
         }
         Text(
-          text = if (isValidIcao) "METAR $normalizedLetters" else tr("Найти", "Search"),
+          text = if (isValidIcao && query.trim().length <= 4) "METAR $normalizedLetters" else tr("Найти", "Search"),
           color = if (canSubmit) palette.textPrimary else palette.textMuted,
           fontSize = 12.sp,
           fontWeight = if (canSubmit) FontWeight.Bold else FontWeight.Medium,
+          maxLines = 1,
+        )
+      }
+
+      // Hands-Free Voice-to-Text Microphone button for Controllers
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        modifier = Modifier
+          .heightIn(min = 48.dp)
+          .testTag("airport_voice_search_mic_button")
+          .clip(RoundedCornerShape(3.dp))
+          .background(if (isVoiceListening) palette.tailwindNegative.copy(alpha = 0.2f) else palette.buttonBackground)
+          .border(
+            width = if (isVoiceListening) 1.5.dp else 1.dp,
+            color = if (isVoiceListening) palette.tailwindNegative else palette.accentCyan,
+            shape = RoundedCornerShape(3.dp),
+          )
+          .clickable { toggleMicVoiceSearch() }
+          .padding(horizontal = 10.dp, vertical = 8.dp),
+      ) {
+        Icon(
+          imageVector = if (isVoiceListening) Icons.Filled.Stop else Icons.Filled.Mic,
+          contentDescription = pick(
+            "Голосовой поиск аэродрома (без рук)",
+            "Hands-free voice airport search",
+            "Elsiz ses bilen aerodrom gözlegi",
+          ),
+          tint = if (isVoiceListening) palette.tailwindNegative else palette.accentCyan,
+          modifier = Modifier.size(17.dp),
+        )
+        Text(
+          text = if (isVoiceListening) {
+            if (voiceRms > 0.3f) "● REC" else "○ REC"
+          } else if (compactMode) {
+            ""
+          } else {
+            pick("Голос", "Voice", "Ses")
+          },
+          color = if (isVoiceListening) palette.tailwindNegative else palette.accentCyan,
+          fontSize = 11.5.sp,
+          fontWeight = FontWeight.Bold,
           maxLines = 1,
         )
       }
@@ -357,6 +639,99 @@ fun AirportSearchBar(
           fontWeight = FontWeight.Bold,
           maxLines = 1,
         )
+      }
+    }
+
+    AnimatedVisibility(visible = isVoiceListening || voiceStatusText != null || voiceTranscript.isNotBlank()) {
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier
+          .fillMaxWidth()
+          .testTag("voice_search_status_strip")
+          .background(palette.panelSurface, RoundedCornerShape(3.dp))
+          .border(
+            width = 1.dp,
+            color = if (isVoiceListening) palette.tailwindNegative else palette.accentCyan,
+            shape = RoundedCornerShape(3.dp),
+          )
+          .padding(horizontal = 10.dp, vertical = 6.dp),
+      ) {
+        Icon(
+          imageVector = if (isVoiceListening) Icons.Filled.GraphicEq else Icons.Filled.Mic,
+          contentDescription = null,
+          tint = if (isVoiceListening) palette.tailwindNegative else palette.accentCyan,
+          modifier = Modifier.size(16.dp),
+        )
+        Column(modifier = Modifier.weight(1f)) {
+          if (voiceTranscript.isNotBlank()) {
+            Text(
+              text = "«$voiceTranscript»",
+              color = palette.textPrimary,
+              fontSize = 11.5.sp,
+              fontWeight = FontWeight.Bold,
+              fontFamily = FontFamily.Monospace,
+              maxLines = 1,
+            )
+          }
+          Text(
+            text = voiceStatusText
+              ?: lastVoiceResult?.localizedSummary(lang)
+              ?: pick("Голосовой поиск готов", "Voice search ready", "Ses gözlegi taýýar"),
+            color = if (lastVoiceResult?.hasMatch == true) palette.headwindPositive else palette.textSecondary,
+            fontSize = 11.sp,
+          )
+        }
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          modifier = Modifier
+            .heightIn(min = 48.dp)
+            .testTag("voice_hands_free_toggle_button")
+            .clip(RoundedCornerShape(3.dp))
+            .background(if (handsFreeContinuous) palette.buttonActiveBackground else palette.secondaryFieldBackground)
+            .border(
+              1.dp,
+              if (handsFreeContinuous) palette.accentCyan else palette.border,
+              RoundedCornerShape(3.dp),
+            )
+            .clickable {
+              handsFreeContinuous = !handsFreeContinuous
+              if (handsFreeContinuous && !isVoiceListening) {
+                toggleMicVoiceSearch()
+              }
+            }
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        ) {
+          Text(
+            text = if (handsFreeContinuous) {
+              pick("Hands-Free: ВКЛ", "Hands-Free: ON", "Elsiz: AÇYK")
+            } else {
+              pick("Hands-Free", "Hands-Free", "Elsiz")
+            },
+            color = if (handsFreeContinuous) palette.accentCyan else palette.textSecondary,
+            fontSize = 10.5.sp,
+            fontWeight = FontWeight.Bold,
+          )
+        }
+        if (!isVoiceListening) {
+          IconButton(
+            onClick = {
+              voiceTranscript = ""
+              voiceStatusText = null
+              lastVoiceResult = null
+            },
+            modifier = Modifier
+              .size(48.dp)
+              .testTag("voice_search_clear_strip"),
+          ) {
+            Icon(
+              imageVector = Icons.Filled.Close,
+              contentDescription = pick("Скрыть панель голоса", "Hide voice bar", "Ses zolagyny ýap"),
+              tint = palette.textMuted,
+              modifier = Modifier.size(16.dp),
+            )
+          }
+        }
       }
     }
 

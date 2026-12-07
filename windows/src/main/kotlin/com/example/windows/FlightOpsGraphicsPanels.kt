@@ -594,19 +594,21 @@ class WindComponentTrendDesktopCard(
 }
 
 class AerodromePerformanceDesktopCard : JPanel(BorderLayout(8, 8)) {
-  private val titleLabel = JLabel("Высота плотности (DA) и ЛТХ аэродрома")
+  private val titleLabel = JLabel("Облачная база (LCL) и Высота плотности (DA)")
   private val subLabel = JLabel("")
   private val daLabel = JLabel("DA: --")
+  private val cloudBaseLabel = JLabel("LCL: --")
   private val paLabel = JLabel("PA: --")
   private val isaLabel = JLabel("ΔISA: --")
   private val rhLabel = JLabel("RH / T-DP: --")
+  private val ceilingCompLabel = JLabel("Ceiling: --")
   private val marginLabel = JLabel("")
 
   init {
     titleLabel.font = Font("Segoe UI", Font.BOLD, 14)
     subLabel.font = Font("Segoe UI", Font.PLAIN, 11)
     subLabel.putClientProperty("themeRole", "secondary")
-    listOf(daLabel, paLabel, isaLabel, rhLabel, marginLabel).forEach {
+    listOf(daLabel, cloudBaseLabel, paLabel, isaLabel, rhLabel, ceilingCompLabel, marginLabel).forEach {
       it.font = Font("Consolas", Font.BOLD, 12)
     }
 
@@ -615,12 +617,14 @@ class AerodromePerformanceDesktopCard : JPanel(BorderLayout(8, 8)) {
       add(titleLabel)
       add(subLabel)
     }
-    val grid = JPanel(java.awt.GridLayout(2, 2, 8, 6)).apply {
+    val grid = JPanel(java.awt.GridLayout(3, 2, 8, 6)).apply {
       isOpaque = false
       add(daLabel)
+      add(cloudBaseLabel)
       add(paLabel)
       add(isaLabel)
       add(rhLabel)
+      add(ceilingCompLabel)
     }
     add(head, BorderLayout.NORTH)
     add(grid, BorderLayout.CENTER)
@@ -631,7 +635,8 @@ class AerodromePerformanceDesktopCard : JPanel(BorderLayout(8, 8)) {
     val pal = state.palette
     val lang = state.appLanguage
     val perf = com.example.domain.AviationPerformanceCalculator.calculate(state.station, state.weather)
-    val hasWarn = perf.highDensityAltitudeWarning || perf.fogRiskWarning || perf.icingRiskWarning
+    val lowCloudBase = (perf.calculatedCloudBaseMeters ?: Int.MAX_VALUE) <= 450
+    val hasWarn = perf.highDensityAltitudeWarning || perf.fogRiskWarning || perf.icingRiskWarning || lowCloudBase
     DesktopThemeHelper.styleCard(
       this,
       pal,
@@ -641,15 +646,35 @@ class AerodromePerformanceDesktopCard : JPanel(BorderLayout(8, 8)) {
 
     titleLabel.text = com.example.domain.LocalizationManager.pick(
       lang,
-      "Высота плотности (DA) и ЛТХ аэродрома",
-      "Density Altitude (DA) & Performance",
-      "Dykyzlyk beýikligi (DA) we görkezijiler",
+      "Облачная база (LCL) и Высота плотности (DA)",
+      "Cloud Base (LCL) & Density Altitude (DA)",
+      "Bulut esasy (LCL) we Dykyzlyk beýikligi (DA)",
     )
     subLabel.text = "${state.station.icao} · ${com.example.domain.LocalizationManager.pick(lang, "Превыш.", "Elev", "Beýik.")} ${com.example.domain.UnitConverter.formatElevation(state.station.elevationMeters, state.cloudAltitudeUnit)} · ${perf.advisorySummary(lang)}"
     daLabel.text = "DA: ${perf.densityAltitudeFeet?.let { "$it ft (${com.example.domain.UnitConverter.feetToMeters(it)} m)" } ?: "--"}"
+    cloudBaseLabel.text = if (perf.calculatedCloudBaseMeters != null && perf.calculatedCloudBaseFeet != null) {
+      val lclPrefix = com.example.domain.LocalizationManager.pick(lang, "База LCL", "LCL Base", "LCL Esas")
+      if (state.cloudAltitudeUnit == com.example.model.CloudAltitudeUnit.METERS) {
+        "$lclPrefix: ${perf.calculatedCloudBaseMeters} m (${perf.calculatedCloudBaseFeet} ft)"
+      } else {
+        "$lclPrefix: ${perf.calculatedCloudBaseFeet} ft (${perf.calculatedCloudBaseMeters} m)"
+      }
+    } else {
+      "${com.example.domain.LocalizationManager.pick(lang, "База LCL", "LCL Base", "LCL Esas")}: --"
+    }
+    cloudBaseLabel.putClientProperty("preserveForeground", true)
+    cloudBaseLabel.foreground = if (lowCloudBase) pal.metarAmber else pal.headwindPositive
+
     paLabel.text = "PA: ${perf.pressureAltitudeFeet?.let { "$it ft (${com.example.domain.UnitConverter.feetToMeters(it)} m)" } ?: "--"}"
     isaLabel.text = "ΔISA: ${perf.isaDeviationC?.let { String.format(Locale.US, "%+d °C", it) } ?: "--"}"
     rhLabel.text = "RH: ${perf.relativeHumidityPercent?.let { "$it%" } ?: "--"} · Δ(T-DP): ${perf.dewPointSpreadC?.let { "$it°C" } ?: "--"}"
+    val (cVal, cUnit) = com.example.domain.UnitConverter.formatCeilingValueAndUnit(
+      state.weather.ceilingMeters,
+      state.weather.ceilingFeet,
+      state.weather.isCavok,
+      state.cloudAltitudeUnit,
+    )
+    ceilingCompLabel.text = "${com.example.domain.LocalizationManager.pick(lang, "ВНГО факт", "Obs Ceil", "Faktiki")}: $cVal $cUnit"
 
     val limKt = if (state.alertConfig.crosswindWarningEnabled && state.alertConfig.maxCrosswindKt > 0) state.alertConfig.maxCrosswindKt else 25
     val curXwKt = state.primaryRunwayCalc.crosswindKt

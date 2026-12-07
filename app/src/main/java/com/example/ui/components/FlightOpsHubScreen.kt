@@ -13,6 +13,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AltRoute
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.CompareArrows
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.FlightLand
 import androidx.compose.material.icons.filled.GraphicEq
@@ -55,6 +56,7 @@ fun FlightOpsHubScreen(
   onFetchRouteWeather: (String, String, String?) -> Unit,
   modifier: Modifier = Modifier,
   onSelectWindUnit: ((WindSpeedUnit) -> Unit)? = null,
+  onOpenComparison: () -> Unit = {},
 ) {
   BackHandler(onBack = onBackToBoard)
 
@@ -174,6 +176,28 @@ fun FlightOpsHubScreen(
           modifier = Modifier.height(36.dp),
         )
       }
+      AssistChip(
+        onClick = onOpenComparison,
+        leadingIcon = {
+          Icon(
+            Icons.Filled.CompareArrows,
+            contentDescription = null,
+            tint = palette.accentCyan,
+            modifier = Modifier.size(16.dp),
+          )
+        },
+        label = {
+          Text(
+            text = LocalizationManager.pick(lang, "Сравнить", "Compare", "Deňeşdir"),
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Bold,
+            color = palette.accentCyan,
+          )
+        },
+        modifier = Modifier
+          .height(36.dp)
+          .testTag("ops_hub_compare_button"),
+      )
     }
 
     // Scrollable Operational Cards Grid
@@ -272,6 +296,7 @@ fun FlightOpsHubScreen(
                 activeRunway = uiState.primaryRunwayCalc,
                 selectedPreset = brakingPreset,
                 onSelectPreset = { brakingPreset = it },
+                alertConfig = uiState.alertConfig,
                 modifier = Modifier.weight(0.9f),
               )
             }
@@ -295,6 +320,7 @@ fun FlightOpsHubScreen(
                 activeRunway = uiState.primaryRunwayCalc,
                 selectedPreset = brakingPreset,
                 onSelectPreset = { brakingPreset = it },
+                alertConfig = uiState.alertConfig,
               )
             }
           }

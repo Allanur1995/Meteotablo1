@@ -113,9 +113,9 @@ fun PressureConversionUtilityDialog(
         )
         Text(
           text = tr(
-            "Калькулятор давления и скорости",
-            "Pressure & Speed Calculator",
-            "Basyş we Tizlik Kalkulýatory",
+            "Калькулятор-конвертер",
+            "Unit Calculator",
+            "Kalkulýator-öwüriji",
           ),
           fontSize = 16.sp,
           fontWeight = FontWeight.Bold,
@@ -241,15 +241,42 @@ fun PressureConversionUtilityPanel(
       tagPrefix = "pressure_utility",
     )
 
-    if (calcCategory == UnitCalcCategory.SPEED) {
-      SpeedUnitCalculatorBody(
-        station = station,
-        weather = weather,
-        boardWindUnit = boardWindUnit,
-        onSelectBoardWindUnit = onSelectBoardWindUnit,
-        tagPrefix = "pressure_utility",
-      )
-      return@Column
+    when (calcCategory) {
+      UnitCalcCategory.SPEED -> {
+        SpeedUnitCalculatorBody(
+          station = station,
+          weather = weather,
+          boardWindUnit = boardWindUnit,
+          onSelectBoardWindUnit = onSelectBoardWindUnit,
+          tagPrefix = "pressure_utility",
+        )
+        return@Column
+      }
+      UnitCalcCategory.DISTANCE -> {
+        DistanceUnitCalculatorBody(
+          station = station,
+          weather = weather,
+          tagPrefix = "pressure_utility",
+        )
+        return@Column
+      }
+      UnitCalcCategory.ANGLE -> {
+        AngleUnitCalculatorBody(
+          station = station,
+          weather = weather,
+          tagPrefix = "pressure_utility",
+        )
+        return@Column
+      }
+      UnitCalcCategory.TEMPERATURE -> {
+        TemperatureUnitCalculatorBody(
+          station = station,
+          weather = weather,
+          tagPrefix = "pressure_utility",
+        )
+        return@Column
+      }
+      UnitCalcCategory.PRESSURE -> Unit
     }
 
     // Live METAR auto-update banner + switch
@@ -848,9 +875,9 @@ fun InlineQnhQfeConverterCard(
         Column {
           Text(
             text = tr(
-              "КАЛЬКУЛЯТОР ДАВЛЕНИЯ И СКОРОСТИ",
-              "PRESSURE & SPEED CONVERTER",
-              "BASYŞ WE TIZLIK KONWERTERI",
+              "КАЛЬКУЛЯТОР-КОНВЕРТЕР",
+              "UNIT CALCULATOR",
+              "KALKULÝATOR-ÖWÜRIJI",
             ),
             color = palette.textPrimary,
             fontSize = 12.sp,
@@ -918,15 +945,42 @@ fun InlineQnhQfeConverterCard(
       tagPrefix = "main_qnh_qfe",
     )
 
-    if (calcCategory == UnitCalcCategory.SPEED) {
-      SpeedUnitCalculatorBody(
-        station = station,
-        weather = weather,
-        boardWindUnit = boardWindUnit,
-        onSelectBoardWindUnit = onSelectBoardWindUnit,
-        tagPrefix = "main_qnh_qfe",
-      )
-      return@Column
+    when (calcCategory) {
+      UnitCalcCategory.SPEED -> {
+        SpeedUnitCalculatorBody(
+          station = station,
+          weather = weather,
+          boardWindUnit = boardWindUnit,
+          onSelectBoardWindUnit = onSelectBoardWindUnit,
+          tagPrefix = "main_qnh_qfe",
+        )
+        return@Column
+      }
+      UnitCalcCategory.DISTANCE -> {
+        DistanceUnitCalculatorBody(
+          station = station,
+          weather = weather,
+          tagPrefix = "main_qnh_qfe",
+        )
+        return@Column
+      }
+      UnitCalcCategory.ANGLE -> {
+        AngleUnitCalculatorBody(
+          station = station,
+          weather = weather,
+          tagPrefix = "main_qnh_qfe",
+        )
+        return@Column
+      }
+      UnitCalcCategory.TEMPERATURE -> {
+        TemperatureUnitCalculatorBody(
+          station = station,
+          weather = weather,
+          tagPrefix = "main_qnh_qfe",
+        )
+        return@Column
+      }
+      UnitCalcCategory.PRESSURE -> Unit
     }
 
     // Input row: Elevation + Pressure + Direction toggle + Reset/STD

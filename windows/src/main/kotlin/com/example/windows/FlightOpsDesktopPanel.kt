@@ -6,10 +6,13 @@ import com.example.domain.FlightCategory
 import com.example.domain.LocalizationManager
 import com.example.domain.RunwayBrakingAnalyzer
 import com.example.domain.UnitConverter
+import com.example.domain.UnitConverter.AngleUnit
+import com.example.domain.UnitConverter.LengthUnit
 import com.example.domain.UnitConverter.PressureCalcUnit
+import com.example.domain.UnitConverter.SpeedCalcUnit
+import com.example.domain.UnitConverter.TemperatureUnit
 import com.example.model.AppLanguage
 import com.example.model.PressureUnit
-import com.example.model.WindSpeedUnit
 import java.awt.BorderLayout
 import java.awt.CardLayout
 import java.awt.Color
@@ -43,6 +46,14 @@ enum class DesktopOpsHubCategory {
   WIND_PRESSURE,
 }
 
+enum class DesktopConvMode(val cardName: String) {
+  PRESS("PRESS"),
+  SPEED("SPEED"),
+  DIST("DIST"),
+  ANGLE("ANGLE"),
+  TEMP("TEMP"),
+}
+
 class FlightOpsDesktopPanel(
   private val onBackToBoard: () -> Unit,
   private val onOpenRunways: () -> Unit,
@@ -65,18 +76,26 @@ class FlightOpsDesktopPanel(
   @Volatile
   private var isSpeakingAtis: Boolean = false
 
-  // Inline QNH <-> QFE & Wind Speed Calculator state (moved off Main Board)
-  private var convSpeedMode = false
+  // Inline 5-mode Aviation Calculator-Converter state
+  private var convMode = DesktopConvMode.PRESS
   private var convAutoSync = true
   private var convFromQnhToQfe = true
   private var convCalcUnit = PressureCalcUnit.HPA
   private var convElevFeetMode = false
   private var convTargetElevation = false
-  private var convSpeedUnit = WindSpeedUnit.KT
+  private var convSpeedUnit = SpeedCalcUnit.KNOTS
   private var convSpeedAutoSync = true
+  private var convDistUnit = LengthUnit.METERS
+  private var convDistAutoSync = true
+  private var convAngleUnit = AngleUnit.DEGREES
+  private var convAngleAutoSync = true
+  private var convTempUnit = TemperatureUnit.CELSIUS
+  private var convTempAutoSync = true
   private var lastConvSyncedIcao: String? = null
   private var lastConvSyncedQnh: Int? = null
   private var lastConvSyncedWind: Int? = null
+  private var lastConvSyncedVis: Int? = null
+  private var lastConvSyncedTemp: Int? = null
 
   // Header & Filter bar
   private val headerCard = JPanel(BorderLayout(8, 6))
@@ -126,11 +145,14 @@ class FlightOpsDesktopPanel(
   private val windTrendCard = WindComponentTrendDesktopCard(onToggleWindUnit)
   private val perfCard = AerodromePerformanceDesktopCard()
 
-  // Card 6: Calculator Converter (Pressure hPa/inHg/mmHg & Speed kt/m/s/km/h)
+  // Card 6: Calculator Converter (Pressure / Speed / Distance / Angle / Temperature)
   private val convCard = JPanel(BorderLayout(8, 8))
   private val convTitleLabel = JLabel("Калькулятор-конвертер")
   private val convModePressBtn = JButton("Давление")
   private val convModeSpeedBtn = JButton("Скорость")
+  private val convModeDistBtn = JButton("Дистанция")
+  private val convModeAngleBtn = JButton("Градусы")
+  private val convModeTempBtn = JButton("Темп.")
   private val convDirBtn = JButton("QNH → QFE")
   private val convUnitBtn = JButton("гПа")
   private val convElevUnitBtn = JButton("м")
@@ -141,6 +163,9 @@ class FlightOpsDesktopPanel(
   private val convModeCardsPanel = JPanel(convModeCardsLayout)
   private val convPressSubPanel = JPanel(BorderLayout(6, 6))
   private val convSpeedSubPanel = JPanel(BorderLayout(6, 6))
+  private val convDistSubPanel = JPanel(BorderLayout(6, 6))
+  private val convAngleSubPanel = JPanel(BorderLayout(6, 6))
+  private val convTempSubPanel = JPanel(BorderLayout(6, 6))
   private val convElevLabel = JLabel("Превыш.:")
   private val convPressLabel = JLabel("Давление:")
   private val convElevField = JTextField("222", 6)
@@ -150,16 +175,56 @@ class FlightOpsDesktopPanel(
   private val convPaRes = JLabel("PA: --")
   private val convDeltaRes = JLabel("Δ: --")
 
-  // Speed sub-panel components
+  // Speed sub-panel components (kt / m/s / km/h / mph)
   private val speedUnitKtBtn = JButton("kt")
   private val speedUnitMpsBtn = JButton("м/с")
   private val speedUnitKphBtn = JButton("км/ч")
+  private val speedUnitMphBtn = JButton("mph")
   private val speedInputField = JTextField("10", 7)
   private val speedSyncMetarBtn = JButton("METAR")
   private val speedSyncTafBtn = JButton("TAF")
   private val speedResKt = JLabel("kt: --")
   private val speedResMps = JLabel("м/с: --")
   private val speedResKph = JLabel("км/ч: --")
+  private val speedResMph = JLabel("mph: --")
+
+  // Distance sub-panel components (m / ft / km / NM / SM)
+  private val distUnitMBtn = JButton("м")
+  private val distUnitFtBtn = JButton("ft")
+  private val distUnitKmBtn = JButton("km")
+  private val distUnitNmBtn = JButton("NM")
+  private val distUnitSmBtn = JButton("SM")
+  private val distInputField = JTextField("9999", 8)
+  private val distSyncMorBtn = JButton("METAR MOR")
+  private val distSyncElevBtn = JButton("Elev.")
+  private val distResM = JLabel("m: --")
+  private val distResFt = JLabel("ft: --")
+  private val distResKm = JLabel("km: --")
+  private val distResNm = JLabel("NM: --")
+  private val distResSm = JLabel("SM: --")
+
+  // Angle sub-panel components (° / rad / ±180°)
+  private val angleUnitDegBtn = JButton("°")
+  private val angleUnitRadBtn = JButton("rad")
+  private val angleInputField = JTextField("180", 7)
+  private val angleSyncWindBtn = JButton("Wind")
+  private val angleSyncRwyBtn = JButton("RWY")
+  private val angleRecipBtn = JButton("+180°")
+  private val angleResDeg = JLabel("°: --")
+  private val angleResRad = JLabel("rad: --")
+  private val angleResRecip = JLabel("±180°: --")
+
+  // Temperature sub-panel components (°C / °F / K)
+  private val tempUnitCBtn = JButton("°C")
+  private val tempUnitFBtn = JButton("°F")
+  private val tempUnitKBtn = JButton("K")
+  private val tempInputField = JTextField("15", 7)
+  private val tempSyncTBtn = JButton("T")
+  private val tempSyncDpBtn = JButton("DP")
+  private val tempSyncIsaBtn = JButton("ISA 15°C")
+  private val tempResC = JLabel("°C: --")
+  private val tempResF = JLabel("°F: --")
+  private val tempResK = JLabel("K: --")
   private val keypadPanel = JPanel(GridLayout(4, 4, 4, 4))
 
   // Scrollable sections
@@ -270,12 +335,18 @@ class FlightOpsDesktopPanel(
     atisCard.add(atisHeader, BorderLayout.NORTH)
     atisCard.add(atisCenter, BorderLayout.CENTER)
 
-    // Converter Card (Calculator Style: Pressure + Wind Speed + Keypad)
+    // Converter Card (5-mode Aviation Calculator + Keypad)
     convTitleLabel.font = Font("Segoe UI", Font.BOLD, 14)
-    convElevField.font = Font("Consolas", Font.BOLD, 13)
-    convPressField.font = Font("Consolas", Font.BOLD, 13)
-    speedInputField.font = Font("Consolas", Font.BOLD, 14)
-    listOf(convQnhRes, convQfeRes, convPaRes, convDeltaRes, speedResKt, speedResMps, speedResKph).forEach {
+    listOf(convElevField, convPressField, speedInputField, distInputField, angleInputField, tempInputField).forEach {
+      it.font = Font("Consolas", Font.BOLD, 13)
+    }
+    listOf(
+      convQnhRes, convQfeRes, convPaRes, convDeltaRes,
+      speedResKt, speedResMps, speedResKph, speedResMph,
+      distResM, distResFt, distResKm, distResNm, distResSm,
+      angleResDeg, angleResRad, angleResRecip,
+      tempResC, tempResF, tempResK,
+    ).forEach {
       it.font = Font("Consolas", Font.BOLD, 12)
     }
 
@@ -284,15 +355,18 @@ class FlightOpsDesktopPanel(
       val topRow = JPanel(BorderLayout(6, 2)).apply {
         isOpaque = false
         add(convTitleLabel, BorderLayout.WEST)
-        add(
-          JPanel(WrapFlowLayout(FlowLayout.RIGHT, 4, 2)).apply {
-            isOpaque = false
-            add(convModePressBtn); add(convModeSpeedBtn); add(convFullBtn)
-          },
-          BorderLayout.EAST,
-        )
+        add(convFullBtn, BorderLayout.EAST)
+      }
+      val modeRow = JPanel(WrapFlowLayout(FlowLayout.LEFT, 4, 2)).apply {
+        isOpaque = false
+        add(convModePressBtn)
+        add(convModeSpeedBtn)
+        add(convModeDistBtn)
+        add(convModeAngleBtn)
+        add(convModeTempBtn)
       }
       add(topRow, BorderLayout.NORTH)
+      add(modeRow, BorderLayout.SOUTH)
     }
 
     // Pressure Sub-Panel
@@ -320,26 +394,89 @@ class FlightOpsDesktopPanel(
     // Speed Sub-Panel
     val speedTopBtns = JPanel(WrapFlowLayout(FlowLayout.LEFT, 4, 2)).apply {
       isOpaque = false
-      add(speedUnitKtBtn); add(speedUnitMpsBtn); add(speedUnitKphBtn)
+      add(speedUnitKtBtn); add(speedUnitMpsBtn); add(speedUnitKphBtn); add(speedUnitMphBtn)
       add(speedSyncMetarBtn); add(speedSyncTafBtn)
     }
     val speedInputRow = JPanel(FlowLayout(FlowLayout.LEFT, 8, 4)).apply {
       isOpaque = false
       add(speedInputField)
     }
-    val speedResultsRow = JPanel(GridLayout(1, 3, 8, 6)).apply {
+    val speedResultsRow = JPanel(GridLayout(2, 2, 8, 6)).apply {
       isOpaque = false
       border = BorderFactory.createEmptyBorder(4, 4, 4, 4)
-      add(speedResKt); add(speedResMps); add(speedResKph)
+      add(speedResKt); add(speedResMps); add(speedResKph); add(speedResMph)
     }
     convSpeedSubPanel.isOpaque = false
     convSpeedSubPanel.add(speedTopBtns, BorderLayout.NORTH)
     convSpeedSubPanel.add(speedInputRow, BorderLayout.CENTER)
     convSpeedSubPanel.add(speedResultsRow, BorderLayout.SOUTH)
 
+    // Distance Sub-Panel
+    val distTopBtns = JPanel(WrapFlowLayout(FlowLayout.LEFT, 4, 2)).apply {
+      isOpaque = false
+      add(distUnitMBtn); add(distUnitFtBtn); add(distUnitKmBtn); add(distUnitNmBtn); add(distUnitSmBtn)
+      add(distSyncMorBtn); add(distSyncElevBtn)
+    }
+    val distInputRow = JPanel(FlowLayout(FlowLayout.LEFT, 8, 4)).apply {
+      isOpaque = false
+      add(distInputField)
+    }
+    val distResultsRow = JPanel(GridLayout(2, 3, 8, 6)).apply {
+      isOpaque = false
+      border = BorderFactory.createEmptyBorder(4, 4, 4, 4)
+      add(distResM); add(distResFt); add(distResKm); add(distResNm); add(distResSm)
+    }
+    convDistSubPanel.isOpaque = false
+    convDistSubPanel.add(distTopBtns, BorderLayout.NORTH)
+    convDistSubPanel.add(distInputRow, BorderLayout.CENTER)
+    convDistSubPanel.add(distResultsRow, BorderLayout.SOUTH)
+
+    // Angle Sub-Panel
+    val angleTopBtns = JPanel(WrapFlowLayout(FlowLayout.LEFT, 4, 2)).apply {
+      isOpaque = false
+      add(angleUnitDegBtn); add(angleUnitRadBtn)
+      add(angleSyncWindBtn); add(angleSyncRwyBtn); add(angleRecipBtn)
+    }
+    val angleInputRow = JPanel(FlowLayout(FlowLayout.LEFT, 8, 4)).apply {
+      isOpaque = false
+      add(angleInputField)
+    }
+    val angleResultsRow = JPanel(GridLayout(1, 3, 8, 6)).apply {
+      isOpaque = false
+      border = BorderFactory.createEmptyBorder(4, 4, 4, 4)
+      add(angleResDeg); add(angleResRad); add(angleResRecip)
+    }
+    convAngleSubPanel.isOpaque = false
+    convAngleSubPanel.add(angleTopBtns, BorderLayout.NORTH)
+    convAngleSubPanel.add(angleInputRow, BorderLayout.CENTER)
+    convAngleSubPanel.add(angleResultsRow, BorderLayout.SOUTH)
+
+    // Temperature Sub-Panel
+    val tempTopBtns = JPanel(WrapFlowLayout(FlowLayout.LEFT, 4, 2)).apply {
+      isOpaque = false
+      add(tempUnitCBtn); add(tempUnitFBtn); add(tempUnitKBtn)
+      add(tempSyncTBtn); add(tempSyncDpBtn); add(tempSyncIsaBtn)
+    }
+    val tempInputRow = JPanel(FlowLayout(FlowLayout.LEFT, 8, 4)).apply {
+      isOpaque = false
+      add(tempInputField)
+    }
+    val tempResultsRow = JPanel(GridLayout(1, 3, 8, 6)).apply {
+      isOpaque = false
+      border = BorderFactory.createEmptyBorder(4, 4, 4, 4)
+      add(tempResC); add(tempResF); add(tempResK)
+    }
+    convTempSubPanel.isOpaque = false
+    convTempSubPanel.add(tempTopBtns, BorderLayout.NORTH)
+    convTempSubPanel.add(tempInputRow, BorderLayout.CENTER)
+    convTempSubPanel.add(tempResultsRow, BorderLayout.SOUTH)
+
     convModeCardsPanel.isOpaque = false
-    convModeCardsPanel.add(convPressSubPanel, "PRESS")
-    convModeCardsPanel.add(convSpeedSubPanel, "SPEED")
+    convModeCardsPanel.add(convPressSubPanel, DesktopConvMode.PRESS.cardName)
+    convModeCardsPanel.add(convSpeedSubPanel, DesktopConvMode.SPEED.cardName)
+    convModeCardsPanel.add(convDistSubPanel, DesktopConvMode.DIST.cardName)
+    convModeCardsPanel.add(convAngleSubPanel, DesktopConvMode.ANGLE.cardName)
+    convModeCardsPanel.add(convTempSubPanel, DesktopConvMode.TEMP.cardName)
 
     // Built-in Calculator Keypad
     keypadPanel.isOpaque = false
@@ -414,16 +551,16 @@ class FlightOpsDesktopPanel(
     }
     atisSpeakBtn.addActionListener { toggleAtisSpeech() }
 
-    convModePressBtn.addActionListener {
-      convSpeedMode = false
-      convModeCardsLayout.show(convModeCardsPanel, "PRESS")
+    val switchConvMode: (DesktopConvMode) -> Unit = { target ->
+      convMode = target
+      convModeCardsLayout.show(convModeCardsPanel, target.cardName)
       lastState?.let { recalculateConverter(it) }
     }
-    convModeSpeedBtn.addActionListener {
-      convSpeedMode = true
-      convModeCardsLayout.show(convModeCardsPanel, "SPEED")
-      lastState?.let { recalculateConverter(it) }
-    }
+    convModePressBtn.addActionListener { switchConvMode(DesktopConvMode.PRESS) }
+    convModeSpeedBtn.addActionListener { switchConvMode(DesktopConvMode.SPEED) }
+    convModeDistBtn.addActionListener { switchConvMode(DesktopConvMode.DIST) }
+    convModeAngleBtn.addActionListener { switchConvMode(DesktopConvMode.ANGLE) }
+    convModeTempBtn.addActionListener { switchConvMode(DesktopConvMode.TEMP) }
 
     convElevField.addFocusListener(object : java.awt.event.FocusAdapter() {
       override fun focusGained(e: java.awt.event.FocusEvent?) { convTargetElevation = true }
@@ -476,10 +613,11 @@ class FlightOpsDesktopPanel(
     }
     convFullBtn.addActionListener { onOpenFullPressure() }
 
-    val switchSpeedUnit: (WindSpeedUnit) -> Unit = { target ->
+    // Speed handlers
+    val switchSpeedUnit: (SpeedCalcUnit) -> Unit = { target ->
       val parsed = speedInputField.text.trim().replace(',', '.').toDoubleOrNull()
       if (parsed != null && target != convSpeedUnit) {
-        val conv = UnitConverter.convertWind(parsed, convSpeedUnit, target)
+        val conv = UnitConverter.convertSpeedAdvanced(parsed, convSpeedUnit, target)
         suppressingEvents = true
         speedInputField.text = String.format(Locale.US, "%.1f", conv).removeSuffix(".0")
         suppressingEvents = false
@@ -487,15 +625,16 @@ class FlightOpsDesktopPanel(
       convSpeedUnit = target
       lastState?.let { recalculateConverter(it) }
     }
-    speedUnitKtBtn.addActionListener { switchSpeedUnit(WindSpeedUnit.KT) }
-    speedUnitMpsBtn.addActionListener { switchSpeedUnit(WindSpeedUnit.MPS) }
-    speedUnitKphBtn.addActionListener { switchSpeedUnit(WindSpeedUnit.KPH) }
+    speedUnitKtBtn.addActionListener { switchSpeedUnit(SpeedCalcUnit.KNOTS) }
+    speedUnitMpsBtn.addActionListener { switchSpeedUnit(SpeedCalcUnit.MPS) }
+    speedUnitKphBtn.addActionListener { switchSpeedUnit(SpeedCalcUnit.KPH) }
+    speedUnitMphBtn.addActionListener { switchSpeedUnit(SpeedCalcUnit.MPH) }
     speedSyncMetarBtn.addActionListener {
       convSpeedAutoSync = true
       lastState?.let { st ->
         val kt = UnitConverter.extractFirstWindSpeedKt(st.weather.rawMetar) ?: st.weather.wind.speedKt.toDouble()
         suppressingEvents = true
-        speedInputField.text = String.format(Locale.US, "%.1f", UnitConverter.convertWindFromKnots(kt, convSpeedUnit)).removeSuffix(".0")
+        speedInputField.text = String.format(Locale.US, "%.1f", UnitConverter.convertSpeedAdvanced(kt, SpeedCalcUnit.KNOTS, convSpeedUnit)).removeSuffix(".0")
         suppressingEvents = false
         recalculateConverter(st)
       }
@@ -505,10 +644,147 @@ class FlightOpsDesktopPanel(
       lastState?.let { st ->
         val kt = UnitConverter.extractFirstWindSpeedKt(st.weather.rawTaf) ?: return@let
         suppressingEvents = true
-        speedInputField.text = String.format(Locale.US, "%.1f", UnitConverter.convertWindFromKnots(kt, convSpeedUnit)).removeSuffix(".0")
+        speedInputField.text = String.format(Locale.US, "%.1f", UnitConverter.convertSpeedAdvanced(kt, SpeedCalcUnit.KNOTS, convSpeedUnit)).removeSuffix(".0")
         suppressingEvents = false
         recalculateConverter(st)
       }
+    }
+
+    // Distance handlers
+    val switchDistUnit: (LengthUnit) -> Unit = { target ->
+      val parsed = distInputField.text.trim().replace(',', '.').toDoubleOrNull()
+      if (parsed != null && target != convDistUnit) {
+        val conv = UnitConverter.convertLength(parsed, convDistUnit, target)
+        val dec = if (target == LengthUnit.METERS || target == LengthUnit.FEET) 1 else 3
+        suppressingEvents = true
+        distInputField.text = formatCleanDesktopCalc(conv, dec)
+        suppressingEvents = false
+      }
+      convDistUnit = target
+      lastState?.let { recalculateConverter(it) }
+    }
+    distUnitMBtn.addActionListener { switchDistUnit(LengthUnit.METERS) }
+    distUnitFtBtn.addActionListener { switchDistUnit(LengthUnit.FEET) }
+    distUnitKmBtn.addActionListener { switchDistUnit(LengthUnit.KILOMETERS) }
+    distUnitNmBtn.addActionListener { switchDistUnit(LengthUnit.NAUTICAL_MILES) }
+    distUnitSmBtn.addActionListener { switchDistUnit(LengthUnit.STATUTE_MILES) }
+    distSyncMorBtn.addActionListener {
+      convDistAutoSync = true
+      lastState?.let { st ->
+        val visM = (st.weather.visibilityMeters ?: 9999).toDouble()
+        val dec = if (convDistUnit == LengthUnit.METERS || convDistUnit == LengthUnit.FEET) 1 else 3
+        suppressingEvents = true
+        distInputField.text = formatCleanDesktopCalc(UnitConverter.convertLength(visM, LengthUnit.METERS, convDistUnit), dec)
+        suppressingEvents = false
+        recalculateConverter(st)
+      }
+    }
+    distSyncElevBtn.addActionListener {
+      convDistAutoSync = false
+      lastState?.let { st ->
+        val elevM = st.station.elevationMeters.toDouble()
+        val dec = if (convDistUnit == LengthUnit.METERS || convDistUnit == LengthUnit.FEET) 1 else 3
+        suppressingEvents = true
+        distInputField.text = formatCleanDesktopCalc(UnitConverter.convertLength(elevM, LengthUnit.METERS, convDistUnit), dec)
+        suppressingEvents = false
+        recalculateConverter(st)
+      }
+    }
+
+    // Angle handlers
+    val switchAngleUnit: (AngleUnit) -> Unit = { target ->
+      val parsed = angleInputField.text.trim().replace(',', '.').toDoubleOrNull()
+      if (parsed != null && target != convAngleUnit) {
+        val conv = UnitConverter.convertAngle(parsed, convAngleUnit, target)
+        val dec = if (target == AngleUnit.DEGREES) 1 else 4
+        suppressingEvents = true
+        angleInputField.text = formatCleanDesktopCalc(conv, dec)
+        suppressingEvents = false
+      }
+      convAngleUnit = target
+      lastState?.let { recalculateConverter(it) }
+    }
+    angleUnitDegBtn.addActionListener { switchAngleUnit(AngleUnit.DEGREES) }
+    angleUnitRadBtn.addActionListener { switchAngleUnit(AngleUnit.RADIANS) }
+    angleSyncWindBtn.addActionListener {
+      convAngleAutoSync = true
+      lastState?.let { st ->
+        val deg = (st.weather.wind.directionDeg ?: st.primaryRunwayCalc.headingDeg).toDouble()
+        val dec = if (convAngleUnit == AngleUnit.DEGREES) 1 else 4
+        suppressingEvents = true
+        angleInputField.text = formatCleanDesktopCalc(UnitConverter.convertAngle(deg, AngleUnit.DEGREES, convAngleUnit), dec)
+        suppressingEvents = false
+        recalculateConverter(st)
+      }
+    }
+    angleSyncRwyBtn.addActionListener {
+      convAngleAutoSync = false
+      lastState?.let { st ->
+        val deg = st.primaryRunwayCalc.headingDeg.toDouble()
+        val dec = if (convAngleUnit == AngleUnit.DEGREES) 1 else 4
+        suppressingEvents = true
+        angleInputField.text = formatCleanDesktopCalc(UnitConverter.convertAngle(deg, AngleUnit.DEGREES, convAngleUnit), dec)
+        suppressingEvents = false
+        recalculateConverter(st)
+      }
+    }
+    angleRecipBtn.addActionListener {
+      convAngleAutoSync = false
+      val raw = angleInputField.text.trim().replace(',', '.').toDoubleOrNull() ?: return@addActionListener
+      val deg = UnitConverter.convertAngle(raw, convAngleUnit, AngleUnit.DEGREES)
+      val recip = UnitConverter.reciprocalCourse(deg)
+      val dec = if (convAngleUnit == AngleUnit.DEGREES) 1 else 4
+      suppressingEvents = true
+      angleInputField.text = formatCleanDesktopCalc(UnitConverter.convertAngle(recip, AngleUnit.DEGREES, convAngleUnit), dec)
+      suppressingEvents = false
+      lastState?.let { recalculateConverter(it) }
+    }
+
+    // Temperature handlers
+    val switchTempUnit: (TemperatureUnit) -> Unit = { target ->
+      val parsed = tempInputField.text.trim().replace(',', '.').toDoubleOrNull()
+      if (parsed != null && target != convTempUnit) {
+        val conv = UnitConverter.convertTemperature(parsed, convTempUnit, target)
+        val dec = if (target == TemperatureUnit.KELVIN) 2 else 1
+        suppressingEvents = true
+        tempInputField.text = formatCleanDesktopCalc(conv, dec)
+        suppressingEvents = false
+      }
+      convTempUnit = target
+      lastState?.let { recalculateConverter(it) }
+    }
+    tempUnitCBtn.addActionListener { switchTempUnit(TemperatureUnit.CELSIUS) }
+    tempUnitFBtn.addActionListener { switchTempUnit(TemperatureUnit.FAHRENHEIT) }
+    tempUnitKBtn.addActionListener { switchTempUnit(TemperatureUnit.KELVIN) }
+    tempSyncTBtn.addActionListener {
+      convTempAutoSync = true
+      lastState?.let { st ->
+        val tc = (st.weather.temperatureC ?: 15).toDouble()
+        val dec = if (convTempUnit == TemperatureUnit.KELVIN) 2 else 1
+        suppressingEvents = true
+        tempInputField.text = formatCleanDesktopCalc(UnitConverter.convertTemperature(tc, TemperatureUnit.CELSIUS, convTempUnit), dec)
+        suppressingEvents = false
+        recalculateConverter(st)
+      }
+    }
+    tempSyncDpBtn.addActionListener {
+      convTempAutoSync = false
+      lastState?.let { st ->
+        val dp = (st.weather.dewPointC ?: st.weather.temperatureC ?: 5).toDouble()
+        val dec = if (convTempUnit == TemperatureUnit.KELVIN) 2 else 1
+        suppressingEvents = true
+        tempInputField.text = formatCleanDesktopCalc(UnitConverter.convertTemperature(dp, TemperatureUnit.CELSIUS, convTempUnit), dec)
+        suppressingEvents = false
+        recalculateConverter(st)
+      }
+    }
+    tempSyncIsaBtn.addActionListener {
+      convTempAutoSync = false
+      val dec = if (convTempUnit == TemperatureUnit.KELVIN) 2 else 1
+      suppressingEvents = true
+      tempInputField.text = formatCleanDesktopCalc(UnitConverter.convertTemperature(15.0, TemperatureUnit.CELSIUS, convTempUnit), dec)
+      suppressingEvents = false
+      lastState?.let { recalculateConverter(it) }
     }
 
     val convDoc = object : DocumentListener {
@@ -522,6 +798,21 @@ class FlightOpsDesktopPanel(
       override fun insertUpdate(e: DocumentEvent?) = onSpeedTyped()
       override fun removeUpdate(e: DocumentEvent?) = onSpeedTyped()
       override fun changedUpdate(e: DocumentEvent?) = onSpeedTyped()
+    })
+    distInputField.document.addDocumentListener(object : DocumentListener {
+      override fun insertUpdate(e: DocumentEvent?) = onDistTyped()
+      override fun removeUpdate(e: DocumentEvent?) = onDistTyped()
+      override fun changedUpdate(e: DocumentEvent?) = onDistTyped()
+    })
+    angleInputField.document.addDocumentListener(object : DocumentListener {
+      override fun insertUpdate(e: DocumentEvent?) = onAngleTyped()
+      override fun removeUpdate(e: DocumentEvent?) = onAngleTyped()
+      override fun changedUpdate(e: DocumentEvent?) = onAngleTyped()
+    })
+    tempInputField.document.addDocumentListener(object : DocumentListener {
+      override fun insertUpdate(e: DocumentEvent?) = onTempTyped()
+      override fun removeUpdate(e: DocumentEvent?) = onTempTyped()
+      override fun changedUpdate(e: DocumentEvent?) = onTempTyped()
     })
   }
 
@@ -537,44 +828,91 @@ class FlightOpsDesktopPanel(
     lastState?.let { recalculateConverter(it) }
   }
 
+  private fun onDistTyped() {
+    if (suppressingEvents) return
+    convDistAutoSync = false
+    lastState?.let { recalculateConverter(it) }
+  }
+
+  private fun onAngleTyped() {
+    if (suppressingEvents) return
+    convAngleAutoSync = false
+    lastState?.let { recalculateConverter(it) }
+  }
+
+  private fun onTempTyped() {
+    if (suppressingEvents) return
+    convTempAutoSync = false
+    lastState?.let { recalculateConverter(it) }
+  }
+
   private fun handleCalculatorKeypad(keyLabel: String) {
     val state = lastState ?: return
     if (keyLabel == "METAR") {
-      if (convSpeedMode) speedSyncMetarBtn.doClick() else convSyncBtn.doClick()
+      when (convMode) {
+        DesktopConvMode.PRESS -> convSyncBtn.doClick()
+        DesktopConvMode.SPEED -> speedSyncMetarBtn.doClick()
+        DesktopConvMode.DIST -> distSyncMorBtn.doClick()
+        DesktopConvMode.ANGLE -> angleSyncWindBtn.doClick()
+        DesktopConvMode.TEMP -> tempSyncTBtn.doClick()
+      }
       return
     }
     val mappedKey = if (keyLabel == "±") "-" else keyLabel
-    if (convSpeedMode) {
-      convSpeedAutoSync = false
-      suppressingEvents = true
-      speedInputField.text = if (mappedKey == "00") {
-        (speedInputField.text + "00").take(8)
-      } else {
-        UnitConverter.applyCalculatorKey(speedInputField.text, mappedKey, allowNegative = false)
+    val targetField: JTextField
+    val allowNeg: Boolean
+    val maxLen: Int
+    when (convMode) {
+      DesktopConvMode.SPEED -> {
+        convSpeedAutoSync = false
+        targetField = speedInputField
+        allowNeg = false
+        maxLen = 8
       }
-      suppressingEvents = false
-      recalculateConverter(state)
-    } else if (convTargetElevation) {
-      convAutoSync = false
-      suppressingEvents = true
-      convElevField.text = if (mappedKey == "00") {
-        (convElevField.text + "00").take(5)
-      } else {
-        UnitConverter.applyCalculatorKey(convElevField.text, mappedKey, allowNegative = true, maxLength = 5)
+      DesktopConvMode.DIST -> {
+        convDistAutoSync = false
+        targetField = distInputField
+        allowNeg = false
+        maxLen = 9
       }
-      suppressingEvents = false
-      recalculateConverter(state)
-    } else {
-      convAutoSync = false
-      suppressingEvents = true
-      convPressField.text = if (mappedKey == "00") {
-        (convPressField.text + "00").take(8)
-      } else {
-        UnitConverter.applyCalculatorKey(convPressField.text, mappedKey, allowNegative = false)
+      DesktopConvMode.ANGLE -> {
+        convAngleAutoSync = false
+        targetField = angleInputField
+        allowNeg = true
+        maxLen = 8
       }
-      suppressingEvents = false
-      recalculateConverter(state)
+      DesktopConvMode.TEMP -> {
+        convTempAutoSync = false
+        targetField = tempInputField
+        allowNeg = true
+        maxLen = 7
+      }
+      DesktopConvMode.PRESS -> {
+        convAutoSync = false
+        if (convTargetElevation) {
+          targetField = convElevField
+          allowNeg = true
+          maxLen = 5
+        } else {
+          targetField = convPressField
+          allowNeg = false
+          maxLen = 8
+        }
+      }
     }
+    suppressingEvents = true
+    targetField.text = if (mappedKey == "00") {
+      (targetField.text + "00").take(maxLen)
+    } else {
+      UnitConverter.applyCalculatorKey(targetField.text, mappedKey, allowNegative = allowNeg, maxLength = maxLen)
+    }
+    suppressingEvents = false
+    recalculateConverter(state)
+  }
+
+  private fun formatCleanDesktopCalc(value: Double, decimals: Int): String {
+    val raw = String.format(Locale.US, "%.${decimals}f", value)
+    return if (raw.contains('.')) raw.trimEnd('0').trimEnd('.') else raw
   }
 
   private fun formatCalcPressure(hpa: Double, unit: PressureCalcUnit): String = when (unit) {
@@ -837,15 +1175,22 @@ class FlightOpsDesktopPanel(
   private fun syncConverterFromState(state: DesktopUiState, force: Boolean) {
     val qnhVal = state.weather.qnhHpa
     val windVal = state.weather.wind.speedKt
+    val visVal = state.weather.visibilityMeters
+    val tempVal = state.weather.temperatureC
     val stChanged = lastConvSyncedIcao != state.station.icao
     val qnhChanged = lastConvSyncedQnh != qnhVal
     val windChanged = lastConvSyncedWind != windVal
-    if (!force && !convAutoSync && !convSpeedAutoSync && !stChanged) return
+    val visChanged = lastConvSyncedVis != visVal
+    val tempChanged = lastConvSyncedTemp != tempVal
+    if (!force && !convAutoSync && !convSpeedAutoSync && !convDistAutoSync && !convAngleAutoSync && !convTempAutoSync && !stChanged) return
 
     lastConvSyncedIcao = state.station.icao
     if (stChanged) {
       convAutoSync = true
       convSpeedAutoSync = true
+      convDistAutoSync = true
+      convAngleAutoSync = true
+      convTempAutoSync = true
     }
 
     val prev = suppressingEvents
@@ -860,7 +1205,24 @@ class FlightOpsDesktopPanel(
       if (force || convSpeedAutoSync || stChanged || windChanged) {
         lastConvSyncedWind = windVal
         val metarKt = UnitConverter.extractFirstWindSpeedKt(state.weather.rawMetar) ?: windVal.toDouble()
-        speedInputField.text = String.format(Locale.US, "%.1f", UnitConverter.convertWindFromKnots(metarKt, convSpeedUnit)).removeSuffix(".0")
+        speedInputField.text = String.format(Locale.US, "%.1f", UnitConverter.convertSpeedAdvanced(metarKt, SpeedCalcUnit.KNOTS, convSpeedUnit)).removeSuffix(".0")
+      }
+      if (force || convDistAutoSync || stChanged || visChanged) {
+        lastConvSyncedVis = visVal
+        val visM = (visVal ?: 9999).toDouble()
+        val dec = if (convDistUnit == LengthUnit.METERS || convDistUnit == LengthUnit.FEET) 1 else 3
+        distInputField.text = formatCleanDesktopCalc(UnitConverter.convertLength(visM, LengthUnit.METERS, convDistUnit), dec)
+      }
+      if (force || convAngleAutoSync || stChanged) {
+        val deg = (state.weather.wind.directionDeg ?: state.primaryRunwayCalc.headingDeg).toDouble()
+        val dec = if (convAngleUnit == AngleUnit.DEGREES) 1 else 4
+        angleInputField.text = formatCleanDesktopCalc(UnitConverter.convertAngle(deg, AngleUnit.DEGREES, convAngleUnit), dec)
+      }
+      if (force || convTempAutoSync || stChanged || tempChanged) {
+        lastConvSyncedTemp = tempVal
+        val tc = (tempVal ?: 15).toDouble()
+        val dec = if (convTempUnit == TemperatureUnit.KELVIN) 2 else 1
+        tempInputField.text = formatCleanDesktopCalc(UnitConverter.convertTemperature(tc, TemperatureUnit.CELSIUS, convTempUnit), dec)
       }
     } finally {
       suppressingEvents = prev
@@ -873,9 +1235,15 @@ class FlightOpsDesktopPanel(
     convTitleLabel.text = LocalizationManager.pick(lang, "Калькулятор-конвертер", "Unit Calculator", "Kalkulýator-öwüriji")
     convModePressBtn.text = LocalizationManager.pick(lang, "Давление", "Pressure", "Basyş")
     convModeSpeedBtn.text = LocalizationManager.pick(lang, "Скорость", "Speed", "Tizlik")
-    DesktopThemeHelper.styleButton(convModePressBtn, pal, isActive = !convSpeedMode, accentBorder = if (!convSpeedMode) pal.metarAmber else null, padding = Insets(4, 10, 4, 10))
-    DesktopThemeHelper.styleButton(convModeSpeedBtn, pal, isActive = convSpeedMode, accentBorder = if (convSpeedMode) pal.accentCyan else null, padding = Insets(4, 10, 4, 10))
-    convModeCardsLayout.show(convModeCardsPanel, if (convSpeedMode) "SPEED" else "PRESS")
+    convModeDistBtn.text = LocalizationManager.pick(lang, "Дистанция", "Distance", "Uzaklyk")
+    convModeAngleBtn.text = LocalizationManager.pick(lang, "Градусы", "Angle", "Gradus")
+    convModeTempBtn.text = LocalizationManager.pick(lang, "Темп.", "Temp", "Temp.")
+    DesktopThemeHelper.styleButton(convModePressBtn, pal, isActive = convMode == DesktopConvMode.PRESS, accentBorder = if (convMode == DesktopConvMode.PRESS) pal.metarAmber else null, padding = Insets(4, 8, 4, 8))
+    DesktopThemeHelper.styleButton(convModeSpeedBtn, pal, isActive = convMode == DesktopConvMode.SPEED, accentBorder = if (convMode == DesktopConvMode.SPEED) pal.accentCyan else null, padding = Insets(4, 8, 4, 8))
+    DesktopThemeHelper.styleButton(convModeDistBtn, pal, isActive = convMode == DesktopConvMode.DIST, accentBorder = if (convMode == DesktopConvMode.DIST) pal.headwindPositive else null, padding = Insets(4, 8, 4, 8))
+    DesktopThemeHelper.styleButton(convModeAngleBtn, pal, isActive = convMode == DesktopConvMode.ANGLE, accentBorder = if (convMode == DesktopConvMode.ANGLE) pal.accentCyan else null, padding = Insets(4, 8, 4, 8))
+    DesktopThemeHelper.styleButton(convModeTempBtn, pal, isActive = convMode == DesktopConvMode.TEMP, accentBorder = if (convMode == DesktopConvMode.TEMP) pal.metarAmber else null, padding = Insets(4, 8, 4, 8))
+    convModeCardsLayout.show(convModeCardsPanel, convMode.cardName)
 
     // Pressure calculation
     convDirBtn.text = if (convFromQnhToQfe) "QNH → QFE" else "QFE → QNH"
@@ -908,31 +1276,119 @@ class FlightOpsDesktopPanel(
       convDeltaRes.putClientProperty("preserveForeground", true); convDeltaRes.foreground = pal.textSecondary
     }
 
-    // Speed calculation
-    speedUnitKtBtn.text = WindSpeedUnit.KT.localizedLabel(lang)
-    speedUnitMpsBtn.text = WindSpeedUnit.MPS.localizedLabel(lang)
-    speedUnitKphBtn.text = WindSpeedUnit.KPH.localizedLabel(lang)
-    DesktopThemeHelper.styleButton(speedUnitKtBtn, pal, isActive = convSpeedUnit == WindSpeedUnit.KT, padding = Insets(4, 8, 4, 8))
-    DesktopThemeHelper.styleButton(speedUnitMpsBtn, pal, isActive = convSpeedUnit == WindSpeedUnit.MPS, padding = Insets(4, 8, 4, 8))
-    DesktopThemeHelper.styleButton(speedUnitKphBtn, pal, isActive = convSpeedUnit == WindSpeedUnit.KPH, padding = Insets(4, 8, 4, 8))
+    // Speed calculation (kt / m/s / km/h / mph)
+    speedUnitKtBtn.text = SpeedCalcUnit.KNOTS.label
+    speedUnitMpsBtn.text = SpeedCalcUnit.MPS.localizedLabel(lang)
+    speedUnitKphBtn.text = SpeedCalcUnit.KPH.localizedLabel(lang)
+    speedUnitMphBtn.text = SpeedCalcUnit.MPH.localizedLabel(lang)
+    DesktopThemeHelper.styleButton(speedUnitKtBtn, pal, isActive = convSpeedUnit == SpeedCalcUnit.KNOTS, padding = Insets(4, 8, 4, 8))
+    DesktopThemeHelper.styleButton(speedUnitMpsBtn, pal, isActive = convSpeedUnit == SpeedCalcUnit.MPS, padding = Insets(4, 8, 4, 8))
+    DesktopThemeHelper.styleButton(speedUnitKphBtn, pal, isActive = convSpeedUnit == SpeedCalcUnit.KPH, padding = Insets(4, 8, 4, 8))
+    DesktopThemeHelper.styleButton(speedUnitMphBtn, pal, isActive = convSpeedUnit == SpeedCalcUnit.MPH, padding = Insets(4, 8, 4, 8))
     val tafKt = UnitConverter.extractFirstWindSpeedKt(state.weather.rawTaf)
     speedSyncMetarBtn.text = "METAR ${state.weather.wind.speedKt}kt"
     speedSyncTafBtn.isEnabled = tafKt != null
     speedSyncTafBtn.text = tafKt?.let { "TAF ${kotlin.math.round(it).toInt()}kt" } ?: "TAF --"
 
-    val enteredSpd = speedInputField.text.trim().replace(',', '.').toDoubleOrNull()?.coerceIn(0.0, 500.0)
+    val enteredSpd = speedInputField.text.trim().replace(',', '.').toDoubleOrNull()?.coerceIn(0.0, 999.0)
     if (enteredSpd == null) {
-      speedResKt.text = "kt: --"; speedResMps.text = "${WindSpeedUnit.MPS.localizedLabel(lang)}: --"; speedResKph.text = "${WindSpeedUnit.KPH.localizedLabel(lang)}: --"
+      speedResKt.text = "kt: --"
+      speedResMps.text = "${SpeedCalcUnit.MPS.localizedLabel(lang)}: --"
+      speedResKph.text = "${SpeedCalcUnit.KPH.localizedLabel(lang)}: --"
+      speedResMph.text = "${SpeedCalcUnit.MPH.localizedLabel(lang)}: --"
     } else {
-      val sKt = UnitConverter.convertWind(enteredSpd, convSpeedUnit, WindSpeedUnit.KT)
-      val sMps = UnitConverter.convertWind(enteredSpd, convSpeedUnit, WindSpeedUnit.MPS)
-      val sKph = UnitConverter.convertWind(enteredSpd, convSpeedUnit, WindSpeedUnit.KPH)
-      speedResKt.text = String.format(Locale.US, "%.1f %s", sKt, WindSpeedUnit.KT.localizedLabel(lang))
-      speedResMps.text = String.format(Locale.US, "%.1f %s", sMps, WindSpeedUnit.MPS.localizedLabel(lang))
-      speedResKph.text = String.format(Locale.US, "%.1f %s", sKph, WindSpeedUnit.KPH.localizedLabel(lang))
+      val sKt = UnitConverter.convertSpeedAdvanced(enteredSpd, convSpeedUnit, SpeedCalcUnit.KNOTS)
+      val sMps = UnitConverter.convertSpeedAdvanced(enteredSpd, convSpeedUnit, SpeedCalcUnit.MPS)
+      val sKph = UnitConverter.convertSpeedAdvanced(enteredSpd, convSpeedUnit, SpeedCalcUnit.KPH)
+      val sMph = UnitConverter.convertSpeedAdvanced(enteredSpd, convSpeedUnit, SpeedCalcUnit.MPH)
+      speedResKt.text = String.format(Locale.US, "%.1f %s", sKt, SpeedCalcUnit.KNOTS.label)
+      speedResMps.text = String.format(Locale.US, "%.1f %s", sMps, SpeedCalcUnit.MPS.localizedLabel(lang))
+      speedResKph.text = String.format(Locale.US, "%.1f %s", sKph, SpeedCalcUnit.KPH.localizedLabel(lang))
+      speedResMph.text = String.format(Locale.US, "%.1f %s", sMph, SpeedCalcUnit.MPH.localizedLabel(lang))
       speedResKt.putClientProperty("preserveForeground", true); speedResKt.foreground = pal.accentCyan
       speedResMps.putClientProperty("preserveForeground", true); speedResMps.foreground = pal.metarAmber
       speedResKph.putClientProperty("preserveForeground", true); speedResKph.foreground = pal.headwindPositive
+      speedResMph.putClientProperty("preserveForeground", true); speedResMph.foreground = pal.textPrimary
+    }
+
+    // Distance calculation (m / ft / km / NM / SM)
+    distUnitMBtn.text = if (lang == AppLanguage.RU) "м" else "m"
+    distUnitFtBtn.text = "ft"
+    distUnitKmBtn.text = if (lang == AppLanguage.RU) "км" else "km"
+    distUnitNmBtn.text = "NM"
+    distUnitSmBtn.text = "SM"
+    DesktopThemeHelper.styleButton(distUnitMBtn, pal, isActive = convDistUnit == LengthUnit.METERS, padding = Insets(4, 7, 4, 7))
+    DesktopThemeHelper.styleButton(distUnitFtBtn, pal, isActive = convDistUnit == LengthUnit.FEET, padding = Insets(4, 7, 4, 7))
+    DesktopThemeHelper.styleButton(distUnitKmBtn, pal, isActive = convDistUnit == LengthUnit.KILOMETERS, padding = Insets(4, 7, 4, 7))
+    DesktopThemeHelper.styleButton(distUnitNmBtn, pal, isActive = convDistUnit == LengthUnit.NAUTICAL_MILES, padding = Insets(4, 7, 4, 7))
+    DesktopThemeHelper.styleButton(distUnitSmBtn, pal, isActive = convDistUnit == LengthUnit.STATUTE_MILES, padding = Insets(4, 7, 4, 7))
+    distSyncMorBtn.text = "MOR ${state.weather.visibilityMeters ?: 9999}m"
+    distSyncElevBtn.text = "${LocalizationManager.pick(lang, "Прев.", "Elev.", "Beý.")} ${state.station.elevationMeters}m"
+
+    val enteredDist = distInputField.text.trim().replace(',', '.').toDoubleOrNull()?.coerceIn(0.0, 1_000_000.0)
+    if (enteredDist == null) {
+      distResM.text = "m: --"; distResFt.text = "ft: --"; distResKm.text = "km: --"; distResNm.text = "NM: --"; distResSm.text = "SM: --"
+    } else {
+      val dm = UnitConverter.convertLength(enteredDist, convDistUnit, LengthUnit.METERS)
+      val dft = UnitConverter.convertLength(enteredDist, convDistUnit, LengthUnit.FEET)
+      val dkm = UnitConverter.convertLength(enteredDist, convDistUnit, LengthUnit.KILOMETERS)
+      val dnm = UnitConverter.convertLength(enteredDist, convDistUnit, LengthUnit.NAUTICAL_MILES)
+      val dsm = UnitConverter.convertLength(enteredDist, convDistUnit, LengthUnit.STATUTE_MILES)
+      distResM.text = "${formatCleanDesktopCalc(dm, 1)} ${if (lang == AppLanguage.RU) "м" else "m"}"
+      distResFt.text = "${formatCleanDesktopCalc(dft, 1)} ft"
+      distResKm.text = "${formatCleanDesktopCalc(dkm, 3)} ${if (lang == AppLanguage.RU) "км" else "km"}"
+      distResNm.text = "${formatCleanDesktopCalc(dnm, 3)} NM"
+      distResSm.text = "${formatCleanDesktopCalc(dsm, 3)} SM"
+      distResM.putClientProperty("preserveForeground", true); distResM.foreground = pal.accentCyan
+      distResFt.putClientProperty("preserveForeground", true); distResFt.foreground = pal.metarAmber
+      distResKm.putClientProperty("preserveForeground", true); distResKm.foreground = pal.headwindPositive
+      distResNm.putClientProperty("preserveForeground", true); distResNm.foreground = pal.textPrimary
+      distResSm.putClientProperty("preserveForeground", true); distResSm.foreground = pal.textSecondary
+    }
+
+    // Angle calculation (° / rad / ±180°)
+    angleUnitDegBtn.text = LocalizationManager.pick(lang, "Град °", "Deg °", "Gradus °")
+    angleUnitRadBtn.text = "rad"
+    DesktopThemeHelper.styleButton(angleUnitDegBtn, pal, isActive = convAngleUnit == AngleUnit.DEGREES, padding = Insets(4, 8, 4, 8))
+    DesktopThemeHelper.styleButton(angleUnitRadBtn, pal, isActive = convAngleUnit == AngleUnit.RADIANS, padding = Insets(4, 8, 4, 8))
+    angleSyncWindBtn.text = LocalizationManager.pick(lang, "Ветер", "Wind", "Şemal")
+    angleSyncRwyBtn.text = "RWY ${state.primaryRunwayCalc.headingDeg}°"
+
+    val enteredAngle = angleInputField.text.trim().replace(',', '.').toDoubleOrNull()
+    if (enteredAngle == null) {
+      angleResDeg.text = "°: --"; angleResRad.text = "rad: --"; angleResRecip.text = "±180°: --"
+    } else {
+      val deg = UnitConverter.convertAngle(enteredAngle, convAngleUnit, AngleUnit.DEGREES)
+      val rad = UnitConverter.convertAngle(enteredAngle, convAngleUnit, AngleUnit.RADIANS)
+      val recip = UnitConverter.reciprocalCourse(deg)
+      angleResDeg.text = "${formatCleanDesktopCalc(deg, 1)}°"
+      angleResRad.text = "${formatCleanDesktopCalc(rad, 4)} rad"
+      angleResRecip.text = "±180°: ${formatCleanDesktopCalc(recip, 0)}°"
+      angleResDeg.putClientProperty("preserveForeground", true); angleResDeg.foreground = pal.accentCyan
+      angleResRad.putClientProperty("preserveForeground", true); angleResRad.foreground = pal.metarAmber
+      angleResRecip.putClientProperty("preserveForeground", true); angleResRecip.foreground = pal.headwindPositive
+    }
+
+    // Temperature calculation (°C / °F / K)
+    DesktopThemeHelper.styleButton(tempUnitCBtn, pal, isActive = convTempUnit == TemperatureUnit.CELSIUS, padding = Insets(4, 8, 4, 8))
+    DesktopThemeHelper.styleButton(tempUnitFBtn, pal, isActive = convTempUnit == TemperatureUnit.FAHRENHEIT, padding = Insets(4, 8, 4, 8))
+    DesktopThemeHelper.styleButton(tempUnitKBtn, pal, isActive = convTempUnit == TemperatureUnit.KELVIN, padding = Insets(4, 8, 4, 8))
+    tempSyncTBtn.text = "T ${state.weather.temperatureC?.let { "$it°C" } ?: "--"}"
+    tempSyncDpBtn.text = "DP ${state.weather.dewPointC?.let { "$it°C" } ?: "--"}"
+
+    val enteredTemp = tempInputField.text.trim().replace(',', '.').toDoubleOrNull()
+    if (enteredTemp == null) {
+      tempResC.text = "°C: --"; tempResF.text = "°F: --"; tempResK.text = "K: --"
+    } else {
+      val c = UnitConverter.convertTemperature(enteredTemp, convTempUnit, TemperatureUnit.CELSIUS)
+      val f = UnitConverter.convertTemperature(enteredTemp, convTempUnit, TemperatureUnit.FAHRENHEIT)
+      val k = UnitConverter.convertTemperature(enteredTemp, convTempUnit, TemperatureUnit.KELVIN)
+      tempResC.text = "${formatCleanDesktopCalc(c, 1)} °C"
+      tempResF.text = "${formatCleanDesktopCalc(f, 1)} °F"
+      tempResK.text = "${formatCleanDesktopCalc(k, 2)} K"
+      tempResC.putClientProperty("preserveForeground", true); tempResC.foreground = pal.accentCyan
+      tempResF.putClientProperty("preserveForeground", true); tempResF.foreground = pal.metarAmber
+      tempResK.putClientProperty("preserveForeground", true); tempResK.foreground = pal.headwindPositive
     }
   }
 }

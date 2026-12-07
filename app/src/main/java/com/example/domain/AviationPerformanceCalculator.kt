@@ -17,6 +17,8 @@ data class AviationPerformanceMetrics(
   val highDensityAltitudeWarning: Boolean,
   val fogRiskWarning: Boolean,
   val icingRiskWarning: Boolean,
+  val calculatedCloudBaseMeters: Int? = null,
+  val calculatedCloudBaseFeet: Int? = null,
 ) {
   fun advisorySummary(language: AppLanguage = AppLanguage.RU): String {
     val tags = buildList {
@@ -95,6 +97,8 @@ object AviationPerformanceCalculator {
       null
     }
     val spread = if (temp != null && dew != null) temp - dew else null
+    val cloudBaseMeters = spread?.let { ((it * 125).coerceAtLeast(0)) }
+    val cloudBaseFeet = spread?.let { ((it * 400).coerceAtLeast(0)) }
 
     val highDa = densityAltFt != null && (densityAltFt - elevationFeet) >= 1500
     val fogRisk = spread != null && spread <= 2
@@ -129,6 +133,8 @@ object AviationPerformanceCalculator {
       highDensityAltitudeWarning = highDa,
       fogRiskWarning = fogRisk,
       icingRiskWarning = icingRisk,
+      calculatedCloudBaseMeters = cloudBaseMeters,
+      calculatedCloudBaseFeet = cloudBaseFeet,
     )
   }
 

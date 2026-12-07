@@ -12,6 +12,31 @@ import com.example.model.WindSpeedUnit
 import java.util.Locale
 import kotlin.math.roundToInt
 
+enum class TafTimelineSeverity {
+  NORMAL,
+  CHANGE,
+  HAZARD,
+  CRITICAL,
+}
+
+data class TafTimelineSlot(
+  val startHourOffset: Int,
+  val endHourOffset: Int,
+  val startLabelUtc: String,
+  val endLabelUtc: String,
+  val badgeLabel: String,
+  val changeType: TafChangeType,
+  val severity: TafTimelineSeverity,
+  val hazardTags: List<String>,
+  val summaryText: String,
+)
+
+data class TafVisualTimeline(
+  val totalHours: Int,
+  val startHourUtc: Int,
+  val slots: List<TafTimelineSlot>,
+)
+
 object TafParser {
 
   private const val KT_TO_MPS = 0.514444
@@ -547,5 +572,127 @@ object TafParser {
     } else {
       "$d1 $h1:00Z – $d2 $h2:00Z"
     }
+  }
+
+  fun buildVisualTimeline(
+    decodedTaf: DecodedTaf,
+    alertConfig: WeatherAlertConfig = WeatherAlertConfig(),
+  ): TafVisualTimeline {
+    if (decodedTaf.isNil || decodedTaf.isCancelled || decodedTaf.periods.isEmpty()) {
+      return TafVisualTimeline(totalHours = 24, startHourUtc = 0, slots = emptyList())
+    }
+
+    val cleanTokens = decodedTaf.rawTaf.uppercase(Locale.US).split(" ").filter { it.isNotBlank() }
+    val globalValidToken = cleanTokens.firstOrNull { periodRangeRegex.matches(it) }
+    val globalMatch = globalValidToken?.let { periodRangeRegex.matchEntire(it) }
+    val startDay = globalMatch?.groupValues?.get(1)?.toIntOrNull() ?: 1
+    val startHour = globalMatch?.groupValues?.get(2)?.toIntOrNull() ?: 0
+    val endDay = globalMatch?.groupValues?.get(3)?.toIntOrNull() ?: startDay
+    val endHour = globalMatch?.groupValues?.get(4)?.toIntOrNull() ?: (startHour + 24)
+    val totalHours = (((endDay - startDay) * 24 + (endHour - startHour)).let {
+      if (it <= 0) it + 24 * 30 else it
+    }).coerceIn(6, 36)
+
+    fun toHourOffset(day: Int, hour: Int): Int {
+      var diff = (day - startDay) * 24 + (hour - startHour)
+      if (diff < -12) diff += 24 * 30
+      return diff.coerceIn(0, totalHours)
+    }
+
+    fun formatOffsetUtc(offset: Int): String = "%02dZ".format((startHour + offset) % 24)
+
+    val rawSlots = mutableListOf<TafTimelineSlot>()
+    decodedTaf.periods.forEachIndexed { idx, period ->
+      val upperRaw = period.rawSegment.uppercase(Locale.US)
+      val segRange = upperRaw.split(" ").firstNotNullOfOrNull { periodRangeRegex.matchEntire(it) }
+      val fmRange = upperRaw.split(" ").firstNotNullOfOrNull { fmTokenRegex.matchEntire(it) }
+
+      val (sOff, eOff) = when {
+        period.type == TafChangeType.BASE -> 0 to totalHours
+        fmRange != null -> {
+          val d = fmRange.groupValues[1].toIntOrNull() ?: startDay
+          val h = fmRange.groupValues[2].toIntOrNull() ?: startHour
+          val startO = toHourOffset(d, h)
+          val nextFm = decodedTaf.periods.drop(idx + 1).firstNotNullOfOrNull { p2 ->
+            p2.rawSegment.uppercase(Locale.US).split(" ").firstNotNullOfOrNull { fmTokenRegex.matchEntire(it) }
+          }
+          val endO = if (nextFm != null) {
+            val nd = nextFm.groupValues[1].toIntOrNull() ?: endDay
+            val nh = nextFm.groupValues[2].toIntOrNull() ?: endHour
+            toHourOffset(nd, nh).coerceAtLeast(startO + 1)
+          } else {
+            totalHours
+          }
+          startO to endO
+        }
+        segRange != null -> {
+          val d1 = segRange.groupValues[1].toIntOrNull() ?: startDay
+          val h1 = segRange.groupValues[2].toIntOrNull() ?: startHour
+          val d2 = segRange.groupValues[3].toIntOrNull() ?: d1
+          val h2 = segRange.groupValues[4].toIntOrNull() ?: h1
+          val s = toHourOffset(d1, h1)
+          val e = toHourOffset(d2, h2).coerceAtLeast((s + 1).coerceAtMost(totalHours))
+          s to e
+        }
+        else -> {
+          val s = (idx * 3).coerceAtMost(totalHours - 1)
+          s to (s + 4).coerceAtMost(totalHours)
+        }
+      }
+
+      val tags = buildList {
+        if (upperRaw.contains("TS")) add("TS")
+        if (upperRaw.contains("GR")) add("GR")
+        if (upperRaw.contains("SQ")) add("SQ")
+        if (upperRaw.contains("FZ")) add("FZ")
+        if (upperRaw.contains("SN")) add("SN")
+        if (upperRaw.contains("FG")) add("FG")
+        if (upperRaw.contains("+RA") || upperRaw.contains("+SHRA")) add("+RA")
+        if (period.isWindAlert || (period.gustKt ?: period.windSpeedKt ?: 0) >= alertConfig.tableWindAlertKt) add("WIND")
+        if (period.isVisibilityAlert || (period.visibilityMeters != null && period.visibilityMeters <= alertConfig.tableVisibilityAlertMeters)) add("VIS")
+      }.distinct()
+
+      val severity = when {
+        tags.any { it in setOf("TS", "GR", "SQ", "FZ") } ||
+          (period.isWindAlert && period.isVisibilityAlert) -> TafTimelineSeverity.CRITICAL
+        period.isHazardous || period.isWindAlert || period.isVisibilityAlert || tags.isNotEmpty() -> TafTimelineSeverity.HAZARD
+        period.type != TafChangeType.BASE -> TafTimelineSeverity.CHANGE
+        else -> TafTimelineSeverity.NORMAL
+      }
+
+      val summaryParts = listOfNotNull(
+        period.windSummary.takeIf { it.isNotBlank() && !it.equals("Без изменений", true) && !it.equals("No change", true) && !it.equals("Üýtgewsiz", true) },
+        period.visibilitySummary.takeIf { it.isNotBlank() && !it.equals("Без изменений", true) && !it.equals("No change", true) && !it.equals("Üýtgewsiz", true) },
+        period.phenomenaSummary.takeIf {
+          it.isNotBlank() &&
+            !it.contains("Без особых", true) &&
+            !it.contains("No significant", true) &&
+            !it.contains("Möhim hadysa ýok", true) &&
+            !it.contains("Без явлений", true) &&
+            !it.contains("No phenomena", true) &&
+            !it.contains("Hadysa ýok", true)
+        },
+      )
+
+      rawSlots.add(
+        TafTimelineSlot(
+          startHourOffset = sOff,
+          endHourOffset = eOff.coerceAtLeast(sOff + 1).coerceAtMost(totalHours),
+          startLabelUtc = formatOffsetUtc(sOff),
+          endLabelUtc = formatOffsetUtc(eOff),
+          badgeLabel = period.badgeLabel,
+          changeType = period.type,
+          severity = severity,
+          hazardTags = tags,
+          summaryText = summaryParts.joinToString(" · ").ifBlank { period.cloudsSummary },
+        ),
+      )
+    }
+
+    return TafVisualTimeline(
+      totalHours = totalHours,
+      startHourUtc = startHour,
+      slots = rawSlots,
+    )
   }
 }

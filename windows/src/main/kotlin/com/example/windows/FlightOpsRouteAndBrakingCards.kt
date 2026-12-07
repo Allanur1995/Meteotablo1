@@ -348,6 +348,7 @@ class RunwayBrakingDesktopCard(
   private val titleLabel = JLabel("Состояние ВПП и сцепление")
   private val subtitleLabel = JLabel("--")
   private val rwyccBadge = JLabel("RWYCC --", SwingConstants.CENTER)
+  private val snowtamAlertBanner = JLabel("", SwingConstants.LEFT)
   private val presetsPanel = JPanel(WrapFlowLayout(FlowLayout.LEFT, 5, 3))
   private val frictionTitleLabel = JLabel("μ --")
   private val qualityTitleLabel = JLabel("GOOD", SwingConstants.RIGHT)
@@ -370,6 +371,9 @@ class RunwayBrakingDesktopCard(
     subtitleLabel.putClientProperty("themeRole", "secondary")
     rwyccBadge.isOpaque = true
     rwyccBadge.font = Font("Consolas", Font.BOLD, 12)
+    snowtamAlertBanner.isOpaque = true
+    snowtamAlertBanner.font = Font("Segoe UI", Font.BOLD, 11)
+    snowtamAlertBanner.isVisible = false
     frictionTitleLabel.font = Font("Consolas", Font.BOLD, 12)
     qualityTitleLabel.font = Font("Segoe UI", Font.BOLD, 12)
     presetsPanel.isOpaque = false
@@ -395,6 +399,7 @@ class RunwayBrakingDesktopCard(
     val centerStack = JPanel().apply {
       layout = BoxLayout(this, BoxLayout.Y_AXIS)
       isOpaque = false
+      add(snowtamAlertBanner)
       add(presetsPanel)
       add(gaugeHeader)
       add(frictionGauge)
@@ -412,12 +417,14 @@ class RunwayBrakingDesktopCard(
     lastState = state
     val lang = state.appLanguage
     val pal = state.palette
-    val report = RunwayBrakingAnalyzer.analyze(
+    val dispatchAlert = RunwayBrakingAnalyzer.evaluateDispatcherAlert(
       weather = state.weather,
       primaryRunwayDesignator = state.primaryRunwayCalc.designator,
-      preset = selectedPreset,
+      alertConfig = state.alertConfig,
       language = lang,
+      preset = selectedPreset,
     )
+    val report = dispatchAlert.brakingReport
     val primary = report.primaryState
     val qCol = when (primary.quality) {
       BrakingQuality.GOOD, BrakingQuality.NOT_REPORTED -> pal.headwindPositive
@@ -438,6 +445,21 @@ class RunwayBrakingDesktopCard(
       BorderFactory.createLineBorder(qCol, 1),
       BorderFactory.createEmptyBorder(4, 10, 4, 10),
     )
+
+    snowtamAlertBanner.isVisible = dispatchAlert.isAlert
+    if (dispatchAlert.isAlert) {
+      val aCol = if (dispatchAlert.isCritical) pal.tailwindNegative else pal.metarAmber
+      val details = dispatchAlert.reasons.joinToString(" · ")
+      snowtamAlertBanner.text = "⚠ ${dispatchAlert.severityLabel}${if (details.isNotBlank()) " — $details" else ""}"
+      snowtamAlertBanner.putClientProperty("preserveForeground", true)
+      snowtamAlertBanner.putClientProperty("preserveBackground", true)
+      snowtamAlertBanner.foreground = aCol
+      snowtamAlertBanner.background = Color(aCol.red, aCol.green, aCol.blue, 36)
+      snowtamAlertBanner.border = BorderFactory.createCompoundBorder(
+        BorderFactory.createLineBorder(aCol, 1),
+        BorderFactory.createEmptyBorder(4, 8, 4, 8),
+      )
+    }
 
     presetsPanel.removeAll()
     BrakingSimulationPreset.entries.forEach { preset ->

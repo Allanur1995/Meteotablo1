@@ -44,8 +44,8 @@ class RunwayWindRosePanel(
   private var pulseTimer: Timer? = null
 
   init {
-    preferredSize = Dimension(280, 235)
-    minimumSize = Dimension(220, 185)
+    preferredSize = Dimension(320, 270)
+    minimumSize = Dimension(250, 215)
     cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
     addMouseListener(object : MouseAdapter() {
       override fun mouseClicked(e: MouseEvent?) {
@@ -174,7 +174,7 @@ class RunwayWindRosePanel(
     // Compass ring
     val cx = width / 2.0
     val cy = height / 2.0 + 4.0
-    val radius = minOf(width, height) * 0.35
+    val radius = minOf(width, height) * 0.39
     val tickOuter = radius * 1.07
 
     g2.color = palette.compassStroke

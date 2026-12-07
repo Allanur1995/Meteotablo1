@@ -2,6 +2,7 @@ package com.example.domain
 
 import com.example.model.AppLanguage
 import com.example.model.DecodedWeather
+import com.example.model.WeatherAlertConfig
 import java.util.Locale
 
 enum class BrakingSimulationPreset(
@@ -69,9 +70,117 @@ data class RunwayBrakingReport(
   val advisoryNote: String,
 )
 
+data class DispatcherBrakingRvrAlert(
+  val isAlert: Boolean,
+  val isCritical: Boolean,
+  val snowtamBrakingAlert: Boolean,
+  val rvrMinimumAlert: Boolean,
+  val severityLabel: String,
+  val reasons: List<String>,
+  val worstRwycc: Int?,
+  val minRvrMeters: Int?,
+  val brakingReport: RunwayBrakingReport,
+)
+
 object RunwayBrakingAnalyzer {
 
   private val motneRegex = Regex("""\bR(\d{2}[LRC]?)/(CLRD|/{4}|\d{4})(\d{2}|//)(?=$|[\s=;,])""")
+
+  fun evaluateDispatcherAlert(
+    weather: DecodedWeather,
+    primaryRunwayDesignator: String,
+    alertConfig: WeatherAlertConfig,
+    language: AppLanguage = AppLanguage.RU,
+    preset: BrakingSimulationPreset = BrakingSimulationPreset.LIVE_METAR,
+  ): DispatcherBrakingRvrAlert {
+    val report = analyze(
+      weather = weather,
+      primaryRunwayDesignator = primaryRunwayDesignator,
+      preset = preset,
+      language = language,
+    )
+    val minRvr = listOfNotNull(weather.rvrPrimaryMeters, weather.rvrReciprocalMeters).minOrNull()
+    val rvrBreach = (alertConfig.snowtamAlertsEnabled || alertConfig.tableAlertsEnabled) &&
+      minRvr != null && minRvr <= alertConfig.rvrAlertMeters
+
+    val allRwyccs = report.allStates.mapNotNull { it.rwycc }
+    val worstRwycc = allRwyccs.minOrNull() ?: report.primaryState.rwycc
+    val worstQuality = report.allStates.maxByOrNull { qOrder(it.quality) }?.quality ?: report.primaryState.quality
+    val worstFriction = report.allStates.mapNotNull { it.frictionCoeff }.minOrNull() ?: report.primaryState.frictionCoeff
+    val closedRwy = report.allStates.any {
+      it.rawToken.contains("/99") || it.depthLabel.equals("Closed", true) ||
+        it.depthLabel.equals("Закрыта", true) || it.depthLabel.equals("Ýapyk", true)
+    }
+
+    val rwyccBreach = alertConfig.snowtamAlertsEnabled && (
+      closedRwy ||
+        worstQuality in setOf(BrakingQuality.MEDIUM_TO_POOR, BrakingQuality.POOR, BrakingQuality.UNRELIABLE) ||
+        (worstRwycc != null && worstRwycc <= alertConfig.minRwyccAlert) ||
+        (worstFriction != null && worstFriction < 0.36) ||
+        report.weatherInferredWetOrIce
+      )
+
+    val reasons = buildList {
+      if (closedRwy) {
+        add(LocalizationManager.pick(language, "ВПП закрыта (SNOWTAM 99)", "Runway closed (SNOWTAM 99)", "UGZ ýapyk (SNOWTAM 99)"))
+      }
+      if (rwyccBreach && !closedRwy) {
+        val rwyccPart = worstRwycc?.let { "RWYCC $it" } ?: report.primaryState.quality.localizedLabel(language)
+        val muPart = worstFriction?.let { String.format(Locale.US, " · μ %.2f", it) }.orEmpty()
+        add(
+          LocalizationManager.pick(
+            language,
+            "Низкое сцепление ВПП: $rwyccPart$muPart",
+            "Low braking action: $rwyccPart$muPart",
+            "Pes tormozlanma: $rwyccPart$muPart",
+          ),
+        )
+      }
+      if (rvrBreach && minRvr != null) {
+        add(
+          LocalizationManager.pick(
+            language,
+            "Низкий RVR: ${minRvr}м (порог ≤${alertConfig.rvrAlertMeters}м)",
+            "Low RVR: ${minRvr}m (limit ≤${alertConfig.rvrAlertMeters}m)",
+            "Pes RVR: ${minRvr}m (çäk ≤${alertConfig.rvrAlertMeters}m)",
+          ),
+        )
+      }
+    }
+
+    val isCritical = closedRwy ||
+      worstQuality in setOf(BrakingQuality.POOR, BrakingQuality.UNRELIABLE) ||
+      (worstRwycc != null && worstRwycc <= 1) ||
+      (minRvr != null && minRvr <= 350 && alertConfig.snowtamAlertsEnabled)
+
+    val severityLabel = when {
+      isCritical -> LocalizationManager.pick(language, "КРИТИЧЕСКИЙ SNOWTAM / RVR", "CRITICAL SNOWTAM / RVR", "HOWPLY SNOWTAM / RVR")
+      rwyccBreach || rvrBreach -> LocalizationManager.pick(language, "ДИСПЕТЧЕР: SNOWTAM / RVR", "DISPATCH ALERT: SNOWTAM / RVR", "DISPETÇER DUÝDURYŞY: SNOWTAM / RVR")
+      else -> LocalizationManager.pick(language, "ВПП И RVR В НОРМЕ", "RWY & RVR NORMAL", "UGZ WE RVR KADALY")
+    }
+
+    return DispatcherBrakingRvrAlert(
+      isAlert = rwyccBreach || rvrBreach,
+      isCritical = isCritical,
+      snowtamBrakingAlert = rwyccBreach,
+      rvrMinimumAlert = rvrBreach,
+      severityLabel = severityLabel,
+      reasons = reasons,
+      worstRwycc = worstRwycc,
+      minRvrMeters = minRvr,
+      brakingReport = report,
+    )
+  }
+
+  private fun qOrder(q: BrakingQuality): Int = when (q) {
+    BrakingQuality.GOOD -> 0
+    BrakingQuality.NOT_REPORTED -> 1
+    BrakingQuality.MEDIUM_TO_GOOD -> 2
+    BrakingQuality.MEDIUM -> 3
+    BrakingQuality.MEDIUM_TO_POOR -> 4
+    BrakingQuality.POOR -> 5
+    BrakingQuality.UNRELIABLE -> 6
+  }
 
   fun analyze(
     weather: DecodedWeather,

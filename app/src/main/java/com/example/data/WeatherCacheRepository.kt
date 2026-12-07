@@ -48,6 +48,7 @@ interface WeatherCacheRepository {
     weather: DecodedWeather,
     cachedAtMillis: Long = System.currentTimeMillis(),
   )
+  suspend fun clearAll() {}
 }
 
 class InMemoryWeatherCacheRepository : WeatherCacheRepository {
@@ -76,6 +77,10 @@ class InMemoryWeatherCacheRepository : WeatherCacheRepository {
       observationTimeUtc = weather.observationTimeUtc,
       cachedAtMillis = cachedAtMillis,
     )
+  }
+
+  override suspend fun clearAll() {
+    cache.clear()
   }
 }
 

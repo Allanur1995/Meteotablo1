@@ -34,6 +34,7 @@ import com.example.domain.RunwayBrakingAnalyzer
 import com.example.model.AirportStation
 import com.example.model.DecodedWeather
 import com.example.model.RunwayCalculation
+import com.example.model.WeatherAlertConfig
 import com.example.ui.theme.LocalAppLanguage
 import com.example.ui.theme.LocalMeteoPalette
 import java.util.Locale
@@ -46,18 +47,21 @@ fun RunwayBrakingActionCard(
   selectedPreset: BrakingSimulationPreset,
   onSelectPreset: (BrakingSimulationPreset) -> Unit,
   modifier: Modifier = Modifier,
+  alertConfig: WeatherAlertConfig = WeatherAlertConfig(),
 ) {
   val palette = LocalMeteoPalette.current
   val lang = LocalAppLanguage.current
 
-  val report = remember(weather, activeRunway.designator, selectedPreset, lang) {
-    RunwayBrakingAnalyzer.analyze(
+  val dispatchAlert = remember(weather, activeRunway.designator, alertConfig, selectedPreset, lang) {
+    RunwayBrakingAnalyzer.evaluateDispatcherAlert(
       weather = weather,
       primaryRunwayDesignator = activeRunway.designator,
-      preset = selectedPreset,
+      alertConfig = alertConfig,
       language = lang,
+      preset = selectedPreset,
     )
   }
+  val report = dispatchAlert.brakingReport
   val primary = report.primaryState
 
   val qualityColor = when (primary.quality) {
@@ -152,6 +156,43 @@ fun RunwayBrakingActionCard(
       }
 
       // Preset Chips (Live METAR vs Contamination Presets)
+      if (dispatchAlert.isAlert) {
+        val alertCol = if (dispatchAlert.isCritical) palette.tailwindNegative else palette.metarAmber
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+          modifier = Modifier
+            .fillMaxWidth()
+            .testTag("snowtam_rvr_alert_badge")
+            .clip(RoundedCornerShape(8.dp))
+            .background(alertCol.copy(alpha = 0.14f))
+            .border(1.2.dp, alertCol, RoundedCornerShape(8.dp))
+            .padding(horizontal = 10.dp, vertical = 7.dp),
+        ) {
+          Icon(
+            imageVector = Icons.Filled.Warning,
+            contentDescription = dispatchAlert.severityLabel,
+            tint = alertCol,
+            modifier = Modifier.size(18.dp),
+          )
+          Column(modifier = Modifier.weight(1f)) {
+            Text(
+              text = dispatchAlert.severityLabel,
+              color = alertCol,
+              fontSize = 11.5.sp,
+              fontWeight = FontWeight.ExtraBold,
+            )
+            if (dispatchAlert.reasons.isNotEmpty()) {
+              Text(
+                text = dispatchAlert.reasons.joinToString(" · "),
+                color = palette.textPrimary,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+              )
+            }
+          }
+        }
+      }
       Row(
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         modifier = Modifier

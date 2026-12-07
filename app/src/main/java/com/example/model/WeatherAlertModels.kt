@@ -84,6 +84,9 @@ data class WeatherAlertConfig(
   val aircraftTypeId: String = AircraftTypePreset.ATR_72.id,
   val customAircraftName: String = "Мой самолёт",
   val maxCrosswindKt: Int = AircraftTypePreset.ATR_72.defaultMaxCrosswindKt,
+  val rvrAlertMeters: Int = 550,
+  val minRwyccAlert: Int = 3,
+  val snowtamAlertsEnabled: Boolean = true,
 ) {
   fun resolvedVfrMonitoredIcaos(favoriteIcaos: List<String>): List<String> {
     val source = if (vfrMonitorAllFavorites) favoriteIcaos else vfrMonitoredIcaos

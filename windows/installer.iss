@@ -1,8 +1,7 @@
 [Setup]
 AppName=Meteotablo
-AppVersion=1.0.0
-AppPublisher=Allanur Saparow (@Allanur1995)
-AppPublisherURL=https://github.com/Allanur1995
+AppVersion=2.0.0
+AppPublisher=Allanur Saparow
 AppCopyright=Copyright (C) 2026 Allanur Saparow
 DefaultDirName={autopf}\Meteotablo
 DefaultGroupName=Meteotablo

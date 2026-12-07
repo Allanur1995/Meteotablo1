@@ -32,6 +32,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.data.SharedPreferencesAirportRunwaysStorage
+import com.example.data.SharedPreferencesFavoriteRunwaysStorage
 import com.example.data.SharedPreferencesFavoriteStorage
 import com.example.data.SharedPreferencesRecentSearchesStorage
 import com.example.data.SharedPreferencesSchemaMigrator
@@ -85,6 +86,8 @@ class MainActivity : ComponentActivity() {
                 MeteoDatabase.getInstance(applicationContext).cachedWeatherDao()
               },
               airportRunwaysStorage = SharedPreferencesAirportRunwaysStorage(applicationContext),
+              clearV1Caches = clearV1Caches,
+              favoriteRunwaysStorage = SharedPreferencesFavoriteRunwaysStorage(applicationContext),
             ) as T
           }
         },

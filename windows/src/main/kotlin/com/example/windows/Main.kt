@@ -33,6 +33,7 @@ fun main() {
       recentSearchesStorage = DesktopRecentSearchesStorage(),
       weatherCacheRepository = DesktopWeatherCacheStorage(),
       airportRunwaysStorage = DesktopAirportRunwaysStorage(),
+      favoriteRunwaysStorage = DesktopFavoriteRunwaysStorage(),
     )
     controllerRef = controller
     DesktopThemeHelper.syncUiManagerDefaults(controller.state.palette)

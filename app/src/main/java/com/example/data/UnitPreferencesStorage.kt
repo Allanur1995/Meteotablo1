@@ -23,6 +23,9 @@ enum class AutoRefreshInterval(
   val millis: Long
     get() = seconds * 1000L
 
+  val stateCode: Int
+    get() = if (seconds < 60) -seconds else minutes
+
   val tagKey: String
     get() = if (minutes >= 1) minutes.toString() else "${seconds}s"
 

@@ -483,4 +483,36 @@ object UnitConverter {
       SpeedCalcUnit.MPH -> knots * 1.150779
     }
   }
+
+  enum class TemperatureUnit(val symbol: String, val ruLabel: String, val enLabel: String, val tkLabel: String) {
+    CELSIUS("°C", "Цельсий (°C)", "Celsius (°C)", "Selsiý (°C)"),
+    FAHRENHEIT("°F", "Фаренгейт (°F)", "Fahrenheit (°F)", "Farengeýt (°F)"),
+    KELVIN("K", "Кельвин (K)", "Kelvin (K)", "Kelwin (K)");
+
+    fun localizedLabel(lang: com.example.model.AppLanguage): String = when (lang) {
+      com.example.model.AppLanguage.RU -> ruLabel
+      com.example.model.AppLanguage.EN -> enLabel
+      com.example.model.AppLanguage.TK -> tkLabel
+    }
+  }
+
+  fun convertTemperature(value: Double, from: TemperatureUnit, to: TemperatureUnit): Double {
+    if (from == to) return value
+    val celsius = when (from) {
+      TemperatureUnit.CELSIUS -> value
+      TemperatureUnit.FAHRENHEIT -> (value - 32.0) * (5.0 / 9.0)
+      TemperatureUnit.KELVIN -> value - 273.15
+    }
+    return when (to) {
+      TemperatureUnit.CELSIUS -> celsius
+      TemperatureUnit.FAHRENHEIT -> celsius * (9.0 / 5.0) + 32.0
+      TemperatureUnit.KELVIN -> celsius + 273.15
+    }
+  }
+
+  fun reciprocalCourse(degrees: Double): Double {
+    val norm = ((degrees % 360.0) + 360.0) % 360.0
+    val reciprocal = (norm + 180.0) % 360.0
+    return if (reciprocal == 0.0) 360.0 else reciprocal
+  }
 }

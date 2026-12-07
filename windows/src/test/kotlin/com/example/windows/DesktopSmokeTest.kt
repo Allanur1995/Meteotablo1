@@ -1311,8 +1311,242 @@ class DesktopSmokeTest {
       0.1,
     )
   }
+
+  @Test
+  fun `desktop persists sub-minute auto-refresh intervals and clears weather cache cleanly`() {
+    val tmpFile = File.createTempFile("meteotablo_win_refresh", ".properties")
+    tmpFile.deleteOnExit()
+    tmpFile.delete()
+
+    val unitStorage = DesktopUnitPreferencesStorage(tmpFile)
+    val prefsTen = com.example.data.UnitPreferences(
+      autoRefreshIntervalMinutes = com.example.data.AutoRefreshInterval.TEN_SEC.minutes,
+      autoRefreshIntervalSeconds = com.example.data.AutoRefreshInterval.TEN_SEC.seconds,
+    )
+    unitStorage.savePreferences(prefsTen)
+    assertEquals(com.example.data.AutoRefreshInterval.TEN_SEC, unitStorage.loadPreferences().resolvedAutoRefreshInterval())
+
+    val prefsThirty = prefsTen.copy(
+      autoRefreshIntervalMinutes = com.example.data.AutoRefreshInterval.THIRTY_SEC.minutes,
+      autoRefreshIntervalSeconds = com.example.data.AutoRefreshInterval.THIRTY_SEC.seconds,
+    )
+    unitStorage.savePreferences(prefsThirty)
+    assertEquals(com.example.data.AutoRefreshInterval.THIRTY_SEC, DesktopUnitPreferencesStorage(tmpFile).loadPreferences().resolvedAutoRefreshInterval())
+
+    val cacheFile = File.createTempFile("meteotablo_cache_test", ".properties")
+    cacheFile.deleteOnExit()
+    cacheFile.delete()
+    val cacheStorage = DesktopWeatherCacheStorage(cacheFile)
+    val utam = com.example.data.AirportCatalog.findKnown("UTAM")!!
+    val decoded = com.example.domain.AviationWeatherParser.parse(
+      rawMetarInput = "METAR UTAM 041800Z 12004KT 6000 BR SCT012 06/05 Q1018",
+      rawTafInput = "TAF UTAM 041635Z 0418/0518 04008KT 4000 BR BKN012",
+      station = utam,
+      sourceLabel = "test",
+    )
+    kotlinx.coroutines.runBlocking {
+      cacheStorage.saveWeather(utam, decoded)
+      assertTrue(cacheStorage.getCachedWeather("UTAM") != null)
+      cacheStorage.clearAll()
+      assertTrue(cacheStorage.getCachedWeather("UTAM") == null)
+    }
+
+    // Verify Temperature, Distance, Angle, and MPH conversions shared with Windows panels
+    assertEquals(68.0, com.example.domain.UnitConverter.convertTemperature(20.0, com.example.domain.UnitConverter.TemperatureUnit.CELSIUS, com.example.domain.UnitConverter.TemperatureUnit.FAHRENHEIT), 0.01)
+    assertEquals(293.15, com.example.domain.UnitConverter.convertTemperature(20.0, com.example.domain.UnitConverter.TemperatureUnit.CELSIUS, com.example.domain.UnitConverter.TemperatureUnit.KELVIN), 0.01)
+    assertEquals(1852.0, com.example.domain.UnitConverter.convertLength(1.0, com.example.domain.UnitConverter.LengthUnit.NAUTICAL_MILES, com.example.domain.UnitConverter.LengthUnit.METERS), 0.1)
+    assertEquals(170.0, com.example.domain.UnitConverter.reciprocalCourse(350.0), 0.01)
+    assertEquals(23.02, com.example.domain.UnitConverter.convertSpeedAdvanced(20.0, com.example.domain.UnitConverter.SpeedCalcUnit.KNOTS, com.example.domain.UnitConverter.SpeedCalcUnit.MPH), 0.1)
+  }
+
+  @Test
+  fun `desktop favorite runways persist across restarts and trends panel renders wind direction and hours`() {
+    val favFile = File.createTempFile("meteotablo_fav_runways", ".properties")
+    favFile.deleteOnExit()
+    favFile.delete()
+
+    val controller1 = DesktopController(
+      favoriteRunwaysStorage = DesktopFavoriteRunwaysStorage(favFile),
+      autoFetch = false,
+    )
+    try {
+      assertTrue(controller1.addFavoriteRunway(icao = "UTAA", designator = "12L", headingDeg = 122, note = "Ashgabat"))
+      controller1.toggleActiveRunwayFavorite() // saves UTAM 35L
+      assertEquals(2, controller1.state.favoriteRunways.size)
+    } finally {
+      controller1.shutdown()
+    }
+
+    val controller2 = DesktopController(
+      favoriteRunwaysStorage = DesktopFavoriteRunwaysStorage(favFile),
+      autoFetch = false,
+    )
+    try {
+      assertEquals(2, controller2.state.favoriteRunways.size)
+      controller2.selectFavoriteRunway("UTAA_12L_122")
+      assertEquals("UTAA", controller2.state.station.icao)
+      assertEquals("12L", controller2.state.activeRunwayPair.primaryDesignator)
+
+      assertTrue(controller2.updateFavoriteRunway("UTAA_12L_122", "12L", 124, "East"))
+      assertTrue(controller2.state.favoriteRunways.any { it.id == "UTAA_12L_124" && it.note == "East" })
+      controller2.removeFavoriteRunway("UTAA_12L_124")
+      assertEquals(1, controller2.state.favoriteRunways.size)
+
+      // Verify WindPressure24hChartPanel renders WIND_DIR & hour filter buttons
+      val trendsPanel = WindPressure24hChartPanel(
+        onBackToBoard = {},
+        onSelectAirport = {},
+        onRefreshHistory = {},
+        onSelectUnitSystem = {},
+        onOpenExport = {},
+      )
+      trendsPanel.applyState(controller2.state)
+      val sixHourBtn = collectDescendants(trendsPanel)
+        .filterIsInstance<javax.swing.JButton>()
+        .firstOrNull { it.text == "6ч" || it.text == "6h" || it.text == "6 sag" }
+      assertTrue(sixHourBtn != null)
+      sixHourBtn!!.doClick()
+      trendsPanel.setSize(900, 560)
+      trendsPanel.doLayout()
+      val img = java.awt.image.BufferedImage(900, 560, java.awt.image.BufferedImage.TYPE_INT_ARGB)
+      val g2 = img.createGraphics()
+      try {
+        trendsPanel.paint(g2)
+      } finally {
+        g2.dispose()
+      }
+    } finally {
+      controller2.shutdown()
+    }
+  }
+
+  @Test
+  fun `desktop supports multi-airport comparison, cloud base, taf timeline, daylight duration, and snowtam rvr alerts`() {
+    val utam = com.example.data.AirportCatalog.findKnown("UTAM")!!
+    val sun = com.example.domain.SolarCalculator.calculateSunriseSunset(
+      latitude = utam.latitude,
+      longitude = utam.longitude,
+      utcOffsetHours = utam.utcOffsetHours,
+      appendZuluSuffix = true,
+    )
+    assertTrue(sun.daylightMinutes in 480..960)
+    assertTrue(sun.solarNoonLocal.endsWith("Z"))
+
+    val controller = DesktopController(autoFetch = false)
+    try {
+      controller.setAppLanguage(com.example.model.AppLanguage.TK)
+      controller.selectStation("UTAM")
+      controller.applyCustomMetar(
+        rawMetar = "METAR UTAM 061000Z 26024G34KT 0400 R35L/0350 +SN BKN004 02/M04 Q1004 R35L/791222",
+        rawTaf = "TAF UTAM 060900Z 0612/0712 26014KT 6000 SCT020 TEMPO 0614/0618 26026G36KT 0900 +TSRA BKN006CB",
+      )
+
+      val perf = com.example.domain.AviationPerformanceCalculator.calculate(utam, controller.state.weather)
+      assertEquals(750, perf.calculatedCloudBaseMeters)
+
+      val alert = com.example.domain.RunwayBrakingAnalyzer.evaluateDispatcherAlert(
+        weather = controller.state.weather,
+        primaryRunwayDesignator = "35L",
+        alertConfig = controller.state.alertConfig,
+        language = com.example.model.AppLanguage.TK,
+      )
+      assertTrue(alert.isAlert)
+      assertTrue(alert.snowtamBrakingAlert)
+      assertTrue(alert.rvrMinimumAlert)
+
+      val rows = DesktopDialogs.buildTableRows(
+        station = utam,
+        weather = controller.state.weather,
+        windUnit = WindSpeedUnit.KT,
+        pressureUnit = PressureUnit.HPA,
+        cloudAltitudeUnit = com.example.model.CloudAltitudeUnit.METERS,
+        visibilityUnit = com.example.model.VisibilityUnit.METERS,
+        language = com.example.model.AppLanguage.TK,
+        selectedRunwayIndex = 0,
+        alertConfig = controller.state.alertConfig,
+      )
+      assertEquals(8, rows.size)
+      assertTrue(rows[1][2].contains("⚠") || rows[2][2].contains("⚠"))
+      assertTrue(rows[7][0].contains("SNOWTAM"))
+
+      val decodedTaf = com.example.domain.TafParser.parse(
+        rawTafInput = controller.state.weather.rawTaf,
+        alertConfig = controller.state.alertConfig,
+        language = com.example.model.AppLanguage.TK,
+      )
+      val timeline = com.example.domain.TafParser.buildVisualTimeline(
+        decodedTaf = decodedTaf,
+        alertConfig = controller.state.alertConfig,
+      )
+      assertTrue(timeline.slots.size >= 2)
+
+      val comparePanel = MultiAirportComparisonPanel(
+        onBackToBoard = {},
+        onOpenStationOnBoard = {},
+        onRefreshAirports = {},
+        onFetchSingleAirport = {},
+      )
+      comparePanel.applyState(controller.state)
+      assertEquals(11, comparePanel.tableRowCount())
+      assertTrue(comparePanel.currentComparedIcaos().contains("UTAM"))
+      comparePanel.setSize(1000, 620)
+      comparePanel.doLayout()
+      val img = java.awt.image.BufferedImage(1000, 620, java.awt.image.BufferedImage.TYPE_INT_ARGB)
+      val g2 = img.createGraphics()
+      try {
+        comparePanel.paint(g2)
+      } finally {
+        g2.dispose()
+      }
+    } finally {
+      controller.shutdown()
+    }
+  }
+
+  @Test
+  fun `desktop controller parses station NOTAMs paints cards and resolves voice commands`() {
+    val controller = DesktopController(autoFetch = false)
+    try {
+      controller.setAppLanguage(com.example.model.AppLanguage.EN)
+      controller.selectStation("UTAA")
+
+      // Voice command parsing with NATO phonetic switches station and returns OPEN_NOTAMS
+      val voiceCmd = controller.executeVoiceAerodromeCommand("open notams Uniform Tango Alpha Mike")
+      assertEquals(com.example.domain.VoiceAerodromeAction.OPEN_NOTAMS, voiceCmd.action)
+      assertEquals("UTAM", voiceCmd.resolvedIcao)
+      assertEquals("UTAM", controller.state.station.icao)
+
+      // Apply custom NOTAM bulletin filtering strictly to selected station UTAM
+      controller.applyCustomNotamFeed(
+        """
+          (A0412/26 NOTAMN
+          Q) UTAA/QMRLC/IV/NBO/A/000/999/
+          A) UTAM B) 2612070600 C) 2612071800
+          E) RWY 35L CLSD DUE MAINT)
+
+          (B0999/26 NOTAMN
+          A) OMDB B) 2612070600 C) 2612071800
+          E) TWY K CLSD)
+        """.trimIndent(),
+      )
+      assertEquals(1, controller.state.notamNotices.size)
+      assertEquals("A0412/26", controller.state.notamNotices.first().id)
+      assertEquals(com.example.model.NotamSeverity.CRITICAL, controller.state.notamNotices.first().severity)
+
+      // Verify NotamDesktopSection binds and paints cleanly onto Graphics2D
+      val notamPanel = NotamDesktopSection(onRefresh = {}, onApplyRawFeed = {})
+      notamPanel.applyState(controller.state)
+      notamPanel.setSize(960, 210)
+      notamPanel.doLayout()
+      val img = java.awt.image.BufferedImage(960, 210, java.awt.image.BufferedImage.TYPE_INT_ARGB)
+      val g2 = img.createGraphics()
+      try {
+        notamPanel.paint(g2)
+      } finally {
+        g2.dispose()
+      }
+    } finally {
+      controller.shutdown()
+    }
+  }
 }
-
-
-
-

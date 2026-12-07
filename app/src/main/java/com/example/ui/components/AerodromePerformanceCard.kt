@@ -24,6 +24,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -103,6 +104,7 @@ fun AerodromePerformanceCard(
       .border(1.dp, palette.borderStrong, RoundedCornerShape(12.dp))
       .padding(12.dp),
   ) {
+    val lowCloudBase = (perf.calculatedCloudBaseMeters ?: Int.MAX_VALUE) <= 450
     Row(
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.SpaceBetween,
@@ -115,16 +117,16 @@ fun AerodromePerformanceCard(
       ) {
         Icon(
           imageVector = Icons.Filled.Speed,
-          contentDescription = pick("Лётные характеристики и высота плотности", "Density altitude and performance", "Uçuş öndürijiligi we dykyzlyk beýikligi"),
+          contentDescription = pick("Облачная база (LCL) и высота плотности (DA)", "Cloud base (LCL) & density altitude", "Bulut esasy (LCL) we dykyzlyk beýikligi"),
           tint = accentColor,
           modifier = Modifier.size(20.dp),
         )
         Column {
           Text(
             text = pick(
-              "Высота плотности (DA) и ЛТХ аэродрома",
-              "Density Altitude (DA) & Aerodrome Performance",
-              "Dykyzlyk beýikligi (DA) we aerodrom görkezijileri",
+              "Облачная база (LCL) и Высота плотности (DA)",
+              "Cloud Base (LCL) & Density Altitude (DA)",
+              "Bulut esasy (LCL) we Dykyzlyk beýikligi (DA)",
             ),
             color = palette.textPrimary,
             fontSize = 13.5.sp,
@@ -139,7 +141,7 @@ fun AerodromePerformanceCard(
         }
       }
 
-      if (hasAnyAdvisory) {
+      if (hasAnyAdvisory || lowCloudBase) {
         Icon(
           imageVector = Icons.Filled.Warning,
           contentDescription = null,
@@ -147,6 +149,16 @@ fun AerodromePerformanceCard(
           modifier = Modifier.size(18.dp),
         )
       }
+    }
+
+    val cloudBaseValue = if (perf.calculatedCloudBaseMeters != null && perf.calculatedCloudBaseFeet != null) {
+      if (cloudAltitudeUnit == CloudAltitudeUnit.METERS) {
+        "${perf.calculatedCloudBaseMeters} ${pick("м", "m", "m")} (${perf.calculatedCloudBaseFeet} ft)"
+      } else {
+        "${perf.calculatedCloudBaseFeet} ft (${perf.calculatedCloudBaseMeters} ${pick("м", "m", "m")})"
+      }
+    } else {
+      "--"
     }
 
     FlowRow(
@@ -159,6 +171,14 @@ fun AerodromePerformanceCard(
         value = formatAlt(perf.densityAltitudeFeet),
         accent = if (perf.highDensityAltitudeWarning) palette.metarAmber else palette.accentCyan,
         modifier = Modifier.weight(1f, fill = true),
+      )
+      PerfMetricTile(
+        title = pick("База облаков (LCL)", "Cloud Base (LCL)", "Bulut esasy (LCL)"),
+        value = cloudBaseValue,
+        accent = if (lowCloudBase) palette.metarAmber else palette.headwindPositive,
+        modifier = Modifier
+          .weight(1f, fill = true)
+          .testTag("perf_cloud_base_tile"),
       )
       PerfMetricTile(
         title = pick("Барометр. выс. (PA)", "Pressure Alt (PA)", "Basyş beýik. (PA)"),
@@ -248,6 +268,7 @@ private fun PerfMetricTile(
   Column(
     verticalArrangement = Arrangement.spacedBy(2.dp),
     modifier = modifier
+      .semantics(mergeDescendants = true) {}
       .clip(RoundedCornerShape(8.dp))
       .background(palette.fieldBackground)
       .border(0.8.dp, palette.border, RoundedCornerShape(8.dp))

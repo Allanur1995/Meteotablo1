@@ -15,6 +15,11 @@ object SolarCalculator {
   data class SunTimes(
     val sunriseLocal: String,
     val sunsetLocal: String,
+    val daylightDurationFormatted: String = "--:--",
+    val daylightMinutes: Int? = null,
+    val solarNoonLocal: String = "--:--",
+    val civilDawnLocal: String = "--:--",
+    val civilDuskLocal: String = "--:--",
   )
 
   fun calculateSunriseSunset(
@@ -29,13 +34,37 @@ object SolarCalculator {
     val day = calendar.get(Calendar.DAY_OF_MONTH)
 
     val dayOfYear = dayOfYear(year, month, day)
-    val sunriseMinutes = calcEventMinutes(dayOfYear, latitude, longitude, utcOffsetHours, isSunrise = true)
-    val sunsetMinutes = calcEventMinutes(dayOfYear, latitude, longitude, utcOffsetHours, isSunrise = false)
+    val sunriseMinutes = calcEventMinutes(dayOfYear, latitude, longitude, utcOffsetHours, isSunrise = true, zenith = 90.833)
+    val sunsetMinutes = calcEventMinutes(dayOfYear, latitude, longitude, utcOffsetHours, isSunrise = false, zenith = 90.833)
+    val dawnMinutes = calcEventMinutes(dayOfYear, latitude, longitude, utcOffsetHours, isSunrise = true, zenith = 96.0)
+    val duskMinutes = calcEventMinutes(dayOfYear, latitude, longitude, utcOffsetHours, isSunrise = false, zenith = 96.0)
     val suffix = if (appendZuluSuffix) "Z" else ""
 
+    val daylightMins = if (sunriseMinutes != null && sunsetMinutes != null) {
+      val diff = sunsetMinutes - sunriseMinutes
+      if (diff >= 0) diff else diff + 1440
+    } else {
+      null
+    }
+    val noonMinutes = if (sunriseMinutes != null && sunsetMinutes != null && daylightMins != null) {
+      (sunriseMinutes + daylightMins / 2) % 1440
+    } else {
+      null
+    }
+    val daylightFmt = daylightMins?.let { mins ->
+      "%02d:%02d".format(mins / 60, mins % 60)
+    } ?: "--:--"
+
+    fun fmt(mins: Int?): String = formatMinutes(mins).let { if (it == "--:--") it else "$it$suffix" }
+
     return SunTimes(
-      sunriseLocal = formatMinutes(sunriseMinutes).let { if (it == "--:--") it else "$it$suffix" },
-      sunsetLocal = formatMinutes(sunsetMinutes).let { if (it == "--:--") it else "$it$suffix" },
+      sunriseLocal = fmt(sunriseMinutes),
+      sunsetLocal = fmt(sunsetMinutes),
+      daylightDurationFormatted = daylightFmt,
+      daylightMinutes = daylightMins,
+      solarNoonLocal = fmt(noonMinutes),
+      civilDawnLocal = fmt(dawnMinutes),
+      civilDuskLocal = fmt(duskMinutes),
     )
   }
 
@@ -52,8 +81,8 @@ object SolarCalculator {
     lon: Double,
     utcOffsetHours: Int,
     isSunrise: Boolean,
+    zenith: Double = 90.833,
   ): Int? {
-    val zenith = 90.833
     val lngHour = lon / 15.0
     val t = if (isSunrise) n + ((6.0 - lngHour) / 24.0) else n + ((18.0 - lngHour) / 24.0)
 

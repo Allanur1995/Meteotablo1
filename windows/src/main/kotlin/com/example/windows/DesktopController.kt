@@ -8,7 +8,10 @@ import com.example.data.AviationWeatherRepository
 import com.example.data.CustomMeteoServerClient
 import com.example.data.DataSourceMode
 import com.example.data.FavoriteAirportsStorage
+import com.example.data.FavoriteRunwaysSerializer
+import com.example.data.FavoriteRunwaysStorage
 import com.example.data.InMemoryAirportRunwaysStorage
+import com.example.data.InMemoryFavoriteRunwaysStorage
 import com.example.data.InMemoryFavoriteStorage
 import com.example.data.InMemoryServerConfigStorage
 import com.example.data.InMemoryUnitPreferencesStorage
@@ -44,6 +47,7 @@ import com.example.model.AppLanguage
 import com.example.model.CloudAltitudeUnit
 import com.example.model.CockpitThemeMode
 import com.example.model.DecodedWeather
+import com.example.model.FavoriteRunway
 import com.example.model.FavoriteWeatherSnapshot
 import com.example.model.LogEntry
 import com.example.model.PressureUnit
@@ -95,9 +99,11 @@ data class DesktopUiState(
   val visibilityUnit: VisibilityUnit = VisibilityUnit.METERS,
   val autoRefreshEnabled: Boolean = true,
   val autoRefreshIntervalMinutes: Int = AutoRefreshInterval.ONE_MIN.minutes,
+  val autoRefreshIntervalSeconds: Int = AutoRefreshInterval.ONE_MIN.seconds,
   val nextAutoRefreshEpochMs: Long? = null,
   val lastAutoRefreshUtc: String? = null,
   val favoriteIcaos: List<String> = emptyList(),
+  val favoriteRunways: List<FavoriteRunway> = emptyList(),
   val recentSearches: List<String> = emptyList(),
   val savedPresets: List<SavedWeatherPreset> = emptyList(),
   val serverConfig: ServerConfig = ServerConfig(),
@@ -106,6 +112,9 @@ data class DesktopUiState(
   val latestWeatherAlert: WeatherChangeAlert? = null,
   val activeSigmets: List<SigmetAlert> = emptyList(),
   val isLoadingSigmets: Boolean = false,
+  val notamNotices: List<com.example.model.NotamNotice> = emptyList(),
+  val isLoadingNotams: Boolean = false,
+  val notamStatusMessage: String? = null,
   val windTrend: WindTrendSummary = WindTrendAnalyzer.analyze("UTAM", emptyList()),
   val weatherHistory24h: List<WeatherHistoryEntry> = emptyList(),
   val weatherHistoryByIcaoMap: Map<String, List<WeatherHistoryEntry>> = emptyMap(),
@@ -148,6 +157,9 @@ data class DesktopUiState(
 
   val palette: DesktopPalette
     get() = desktopPaletteFor(themeMode)
+
+  fun resolvedAutoRefreshInterval(): AutoRefreshInterval =
+    AutoRefreshInterval.resolve(autoRefreshIntervalSeconds, autoRefreshIntervalMinutes)
 }
 
 class DesktopController(
@@ -163,6 +175,7 @@ class DesktopController(
   private val recentSearchesStorage: RecentSearchesStorage = InMemoryRecentSearchesStorage(),
   private val weatherCacheRepository: WeatherCacheRepository = InMemoryWeatherCacheRepository(),
   private val airportRunwaysStorage: AirportRunwaysStorage = InMemoryAirportRunwaysStorage(),
+  private val favoriteRunwaysStorage: FavoriteRunwaysStorage = InMemoryFavoriteRunwaysStorage(),
 ) {
   private val repository = AviationWeatherRepository()
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -185,6 +198,8 @@ class DesktopController(
   private var activeFetchJob: Job? = null
   @Volatile
   private var activeCoordFetchJob: Job? = null
+  @Volatile
+  private var notamFetchJob: Job? = null
   private var autoRefreshFuture: ScheduledFuture<*>? = null
 
   @Volatile
@@ -193,6 +208,7 @@ class DesktopController(
 
   init {
     val initialFavorites = favoriteStorage.loadFavorites()
+    val initialFavoriteRunways = favoriteRunwaysStorage.loadFavoriteRunways()
     val initialRecentSearches = RecentSearchSerializer.normalizeIcaos(recentSearchesStorage.loadRecentSearches())
     val initialUnitPrefs = unitPreferencesStorage.loadPreferences()
     val initialLang = initialUnitPrefs.appLanguage
@@ -214,6 +230,7 @@ class DesktopController(
     val initialAllHist = snapshotAllHistory24h()
     val initialD3Icao = initialFavorites.firstOrNull() ?: defaultStation.icao
 
+    val initialRefreshInterval = initialUnitPrefs.resolvedAutoRefreshInterval()
     state = DesktopUiState(
       station = defaultStation,
       selectedRunwayPairIndex = 0,
@@ -229,8 +246,10 @@ class DesktopController(
       cloudAltitudeUnit = initialUnitPrefs.cloudAltitudeUnit,
       visibilityUnit = initialUnitPrefs.visibilityUnit,
       autoRefreshEnabled = initialUnitPrefs.autoRefreshEnabled,
-      autoRefreshIntervalMinutes = AutoRefreshInterval.fromMinutes(initialUnitPrefs.autoRefreshIntervalMinutes).minutes,
+      autoRefreshIntervalMinutes = initialRefreshInterval.minutes,
+      autoRefreshIntervalSeconds = initialRefreshInterval.seconds,
       favoriteIcaos = initialFavorites,
+      favoriteRunways = initialFavoriteRunways,
       recentSearches = initialRecentSearches,
       savedPresets = presetStorage.loadPresets(),
       serverConfig = serverConfigStorage.loadConfig().also { NetworkProxyHelper.updateActiveConfig(it) },
@@ -332,10 +351,11 @@ class DesktopController(
       updateState { it.copy(nextAutoRefreshEpochMs = null) }
       return
     }
-    val intervalMs = AutoRefreshInterval.fromMinutes(state.autoRefreshIntervalMinutes).minutes * 60_000L
+    val resolvedInterval = state.resolvedAutoRefreshInterval()
+    val intervalMs = resolvedInterval.millis
     updateState { it.copy(nextAutoRefreshEpochMs = System.currentTimeMillis() + intervalMs) }
     if (!autoFetch) return
-    val intervalSec = intervalMs / 1000L
+    val intervalSec = resolvedInterval.seconds.toLong()
     autoRefreshFuture = scheduler.scheduleAtFixedRate(
       {
         if (state.autoRefreshEnabled) {
@@ -381,19 +401,22 @@ class DesktopController(
     themeMode: CockpitThemeMode = state.themeMode,
     preferredNightTheme: CockpitThemeMode = state.preferredNightTheme,
     appLanguage: AppLanguage = state.appLanguage,
+    autoRefreshIntervalSeconds: Int = state.autoRefreshIntervalSeconds,
   ) {
+    val resolvedInterval = AutoRefreshInterval.resolve(autoRefreshIntervalSeconds, autoRefreshIntervalMinutes)
     unitPreferencesStorage.savePreferences(
       UnitPreferences(
         windUnit = windUnit,
         pressureUnit = pressureUnit,
         autoRefreshEnabled = autoRefreshEnabled,
-        autoRefreshIntervalMinutes = AutoRefreshInterval.fromMinutes(autoRefreshIntervalMinutes).minutes,
+        autoRefreshIntervalMinutes = resolvedInterval.minutes,
         isNightMode = themeMode.isNight,
         cloudAltitudeUnit = cloudAltitudeUnit,
         visibilityUnit = visibilityUnit,
         themeMode = themeMode,
         preferredNightTheme = preferredNightTheme,
         appLanguage = appLanguage,
+        autoRefreshIntervalSeconds = resolvedInterval.seconds,
       ),
     )
   }
@@ -706,19 +729,21 @@ class DesktopController(
   fun setAutoRefreshEnabled(enabled: Boolean) {
     updateState { cur ->
       if (cur.autoRefreshEnabled == enabled) return@updateState cur
+      val interval = cur.resolvedAutoRefreshInterval()
       persistUnitPreferences(
         windUnit = cur.windUnit,
         pressureUnit = cur.pressureUnit,
         autoRefreshEnabled = enabled,
-        autoRefreshIntervalMinutes = cur.autoRefreshIntervalMinutes,
+        autoRefreshIntervalMinutes = interval.minutes,
         isNightMode = cur.isNightMode,
         cloudAltitudeUnit = cur.cloudAltitudeUnit,
         visibilityUnit = cur.visibilityUnit,
         themeMode = cur.themeMode,
         preferredNightTheme = cur.preferredNightTheme,
         appLanguage = cur.appLanguage,
+        autoRefreshIntervalSeconds = interval.seconds,
       )
-      val intervalLabel = AutoRefreshInterval.fromMinutes(cur.autoRefreshIntervalMinutes).descriptionLabel
+      val intervalLabel = interval.localizedDescriptionLabel(cur.appLanguage)
       val msg = if (enabled) {
         "Автообновление включено ($intervalLabel)"
       } else {
@@ -732,26 +757,35 @@ class DesktopController(
     rescheduleAutoRefreshLoop()
   }
 
+  fun setAutoRefreshInterval(interval: AutoRefreshInterval) {
+    setAutoRefreshInterval(interval.stateCode)
+  }
+
   fun setAutoRefreshInterval(minutes: Int) {
     val interval = AutoRefreshInterval.fromMinutes(minutes)
-    val valid = interval.minutes
     updateState { cur ->
-      if (cur.autoRefreshIntervalMinutes == valid) return@updateState cur
+      if (cur.autoRefreshIntervalMinutes == interval.minutes &&
+        cur.autoRefreshIntervalSeconds == interval.seconds
+      ) {
+        return@updateState cur
+      }
       persistUnitPreferences(
         windUnit = cur.windUnit,
         pressureUnit = cur.pressureUnit,
         autoRefreshEnabled = cur.autoRefreshEnabled,
-        autoRefreshIntervalMinutes = valid,
+        autoRefreshIntervalMinutes = interval.minutes,
         isNightMode = cur.isNightMode,
         cloudAltitudeUnit = cur.cloudAltitudeUnit,
         visibilityUnit = cur.visibilityUnit,
         themeMode = cur.themeMode,
         preferredNightTheme = cur.preferredNightTheme,
         appLanguage = cur.appLanguage,
+        autoRefreshIntervalSeconds = interval.seconds,
       )
       cur.copy(
-        autoRefreshIntervalMinutes = valid,
-        logs = appendLog(cur.logs, "NET", "Интервал автообновления: ${interval.descriptionLabel}", cur.station),
+        autoRefreshIntervalMinutes = interval.minutes,
+        autoRefreshIntervalSeconds = interval.seconds,
+        logs = appendLog(cur.logs, "NET", "Интервал автообновления: ${interval.localizedDescriptionLabel(cur.appLanguage)}", cur.station),
       )
     }
     rescheduleAutoRefreshLoop()
@@ -865,6 +899,7 @@ class DesktopController(
     stationLockSeq.incrementAndGet()
     activeFetchJob?.cancel()
     activeCoordFetchJob?.cancel()
+    notamFetchJob?.cancel()
     val station = canonicalizeStation(resolvedStationsByIcao[clean] ?: AirportCatalog.findOrDefault(clean))
     resolvedStationsByIcao[clean] = station
     val cachedWeather = state.mapWeatherByIcao[station.icao]
@@ -895,6 +930,9 @@ class DesktopController(
         weatherHistory24h = nextHistory,
         qnhTrend24h = WeatherHistoryAnalyzer.buildQnhTrend(station.icao, nextHistory),
         historyStatusMessage = null,
+        notamNotices = emptyList(),
+        isLoadingNotams = false,
+        notamStatusMessage = null,
         mapStations = buildMapStationList(station, cur.favoriteIcaos),
         liveLocalClock = AviationWeatherParser.currentUtcTimeString(),
         aiSummaryText = null,
@@ -1004,6 +1042,7 @@ class DesktopController(
         evaluateFavoriteObservation(resolved, fetched.weather)
         if (stationLockSeq.get() == coordLockSeq) {
           refreshSigmets(targetStation = resolved, force = false)
+          refreshNotams(targetStation = resolved, force = false)
         }
       }.onFailure { err ->
         val msg = err.message ?: LocalizationManager.pick(
@@ -1106,6 +1145,185 @@ class DesktopController(
     }
   }
 
+  fun addFavoriteRunway(
+    icao: String = state.station.icao,
+    designator: String,
+    headingDeg: Int,
+    note: String = "",
+    selectAfterAdd: Boolean = false,
+  ): Boolean {
+    val entry = FavoriteRunwaysSerializer.createNormalized(
+      icaoInput = icao,
+      designatorInput = designator,
+      headingDegInput = headingDeg,
+      noteInput = note,
+    ) ?: return false
+    updateState { cur ->
+      val updated = (listOf(entry) + cur.favoriteRunways.filterNot { it.id == entry.id }).distinctBy { it.id }
+      favoriteRunwaysStorage.saveFavoriteRunways(updated)
+      cur.copy(
+        favoriteRunways = updated,
+        logs = appendLog(cur.logs, "INFO", "Избранная ВПП сохранена: ${entry.localizedChipLabel(cur.appLanguage)}", cur.station),
+      )
+    }
+    if (selectAfterAdd) {
+      selectFavoriteRunway(entry.id)
+    }
+    return true
+  }
+
+  fun updateFavoriteRunway(
+    id: String,
+    designator: String,
+    headingDeg: Int,
+    note: String = "",
+  ): Boolean {
+    val existing = state.favoriteRunways.firstOrNull { it.id == id } ?: return false
+    val rebuilt = FavoriteRunwaysSerializer.createNormalized(
+      icaoInput = existing.icao,
+      designatorInput = designator,
+      headingDegInput = headingDeg,
+      noteInput = note,
+      addedAtMillis = existing.addedAtMillis,
+    ) ?: return false
+    updateState { cur ->
+      val updated = cur.favoriteRunways.map { if (it.id == id) rebuilt else it }.distinctBy { it.id }
+      favoriteRunwaysStorage.saveFavoriteRunways(updated)
+      cur.copy(
+        favoriteRunways = updated,
+        logs = appendLog(cur.logs, "INFO", "Обновлена избранная ВПП: ${rebuilt.localizedChipLabel(cur.appLanguage)}", cur.station),
+      )
+    }
+    return true
+  }
+
+  fun removeFavoriteRunway(id: String) {
+    updateState { cur ->
+      val removed = cur.favoriteRunways.firstOrNull { it.id == id } ?: return@updateState cur
+      val updated = cur.favoriteRunways.filterNot { it.id == id }
+      favoriteRunwaysStorage.saveFavoriteRunways(updated)
+      cur.copy(
+        favoriteRunways = updated,
+        logs = appendLog(cur.logs, "INFO", "Удалена избранная ВПП: ${removed.localizedChipLabel(cur.appLanguage)}", cur.station),
+      )
+    }
+  }
+
+  fun toggleActiveRunwayFavorite() {
+    val cur = state
+    val pair = cur.activeRunwayPair
+    val existing = cur.favoriteRunways.firstOrNull { fav ->
+      fav.icao.equals(cur.station.icao, ignoreCase = true) && (
+        (fav.designator.equals(pair.primaryDesignator, ignoreCase = true) && fav.normalizedHeading() == pair.primaryHeadingDeg) ||
+          (fav.designator.equals(pair.reciprocalDesignator, ignoreCase = true) && fav.normalizedHeading() == pair.reciprocalHeadingDeg)
+        )
+    }
+    if (existing != null) {
+      removeFavoriteRunway(existing.id)
+    } else {
+      addFavoriteRunway(
+        icao = cur.station.icao,
+        designator = pair.primaryDesignator,
+        headingDeg = pair.primaryHeadingDeg,
+      )
+    }
+  }
+
+  fun selectFavoriteRunway(id: String) {
+    val cur = state
+    val fav = cur.favoriteRunways.firstOrNull { it.id == id } ?: return
+    val targetIcao = fav.icao.trim().uppercase()
+    var targetStation = canonicalizeStation(resolvedStationsByIcao[targetIcao] ?: AirportCatalog.findOrDefault(targetIcao))
+    val normHeading = fav.normalizedHeading()
+    val cleanDes = fav.designator.trim().uppercase()
+    var matchedIdx = targetStation.runways.indexOfFirst { pair ->
+      (pair.primaryDesignator.equals(cleanDes, ignoreCase = true) && pair.primaryHeadingDeg == normHeading) ||
+        (pair.reciprocalDesignator.equals(cleanDes, ignoreCase = true) && pair.reciprocalHeadingDeg == normHeading)
+    }
+    if (matchedIdx < 0) {
+      val byDes = targetStation.runways.indexOfFirst { pair ->
+        pair.primaryDesignator.equals(cleanDes, ignoreCase = true) ||
+          pair.reciprocalDesignator.equals(cleanDes, ignoreCase = true)
+      }
+      if (byDes >= 0) {
+        matchedIdx = byDes
+      } else {
+        val newPair = AirportRunwaysSerializer.buildRunwayPair(cleanDes, normHeading)
+        val updatedRunways = targetStation.runways + newPair
+        synchronized(customRunwaysByIcao) {
+          customRunwaysByIcao[targetIcao] = updatedRunways
+        }
+        airportRunwaysStorage.saveForAirport(targetIcao, updatedRunways)
+        targetStation = targetStation.copy(runways = updatedRunways)
+        matchedIdx = updatedRunways.lastIndex
+      }
+    }
+    resolvedStationsByIcao[targetIcao] = targetStation
+
+    val sameStation = cur.station.icao.equals(targetIcao, ignoreCase = true)
+    if (sameStation) {
+      updateState { current ->
+        val safeIdx = matchedIdx.coerceIn(0, targetStation.runways.lastIndex)
+        val (pCalc, rCalc) = computeRunwayCalcs(targetStation.runways[safeIdx], current.weather)
+        current.copy(
+          station = targetStation,
+          selectedRunwayPairIndex = safeIdx,
+          primaryRunwayCalc = pCalc,
+          reciprocalRunwayCalc = rCalc,
+          mapStations = buildMapStationList(targetStation, current.favoriteIcaos),
+          logs = appendLog(current.logs, "INFO", "Выбрана избранная ВПП ${fav.localizedChipLabel(current.appLanguage)}", targetStation),
+        )
+      }
+      return
+    }
+
+    stationLockSeq.incrementAndGet()
+    activeFetchJob?.cancel()
+    activeCoordFetchJob?.cancel()
+    notamFetchJob?.cancel()
+    val cachedWeather = cur.mapWeatherByIcao[targetIcao]
+    val curLang = cur.appLanguage
+    val emptyWeather = cachedWeather ?: repository.createEmptyWeather(
+      station = targetStation,
+      sourceLabel = if (autoFetch) {
+        LocalizationManager.pick(curLang, "загрузка с сервера...", "fetching from server...", "serwerden ýüklenýär...")
+      } else {
+        LocalizationManager.pick(curLang, "ожидание обновления", "awaiting update", "täzelenmä garaşylýar")
+      },
+      language = curLang,
+    )
+    val safeIdx = matchedIdx.coerceIn(0, targetStation.runways.lastIndex)
+    val (pCalc, rCalc) = computeRunwayCalcs(targetStation.runways[safeIdx], emptyWeather)
+    val nextHistory = currentHistory24hFor(targetIcao)
+    updateState { current ->
+      val updatedRecent = RecentSearchSerializer.recordQuery(current.recentSearches, targetIcao)
+      recentSearchesStorage.saveRecentSearches(updatedRecent)
+      current.copy(
+        station = targetStation,
+        selectedRunwayPairIndex = safeIdx,
+        weather = emptyWeather,
+        primaryRunwayCalc = pCalc,
+        reciprocalRunwayCalc = rCalc,
+        recentSearches = updatedRecent,
+        windTrend = currentTrendFor(targetIcao),
+        weatherHistory24h = nextHistory,
+        qnhTrend24h = WeatherHistoryAnalyzer.buildQnhTrend(targetIcao, nextHistory),
+        historyStatusMessage = null,
+        notamNotices = emptyList(),
+        isLoadingNotams = false,
+        notamStatusMessage = null,
+        mapStations = buildMapStationList(targetStation, current.favoriteIcaos),
+        liveLocalClock = AviationWeatherParser.currentUtcTimeString(),
+        aiSummaryText = null,
+        statusBanner = null,
+        logs = appendLog(current.logs, "INFO", "Выбрана избранная ВПП ${fav.localizedChipLabel(current.appLanguage)}", targetStation),
+      )
+    }
+    if (autoFetch) {
+      fetchLiveForStation(targetStation)
+    }
+  }
+
   fun saveCurrentSetup(customName: String? = null) {
     updateState { cur ->
       val pair = cur.activeRunwayPair
@@ -1146,6 +1364,7 @@ class DesktopController(
       stationLockSeq.incrementAndGet()
       activeFetchJob?.cancel()
       activeCoordFetchJob?.cancel()
+      notamFetchJob?.cancel()
     }
     val nextServerConfig = target.sourceMode?.let { mode ->
       val cfg = state.serverConfig.withMode(mode)
@@ -1184,6 +1403,9 @@ class DesktopController(
         windTrend = currentTrendFor(station.icao),
         weatherHistory24h = nextHistory,
         qnhTrend24h = WeatherHistoryAnalyzer.buildQnhTrend(station.icao, nextHistory),
+        notamNotices = if (sameStation) cur.notamNotices else emptyList(),
+        isLoadingNotams = if (sameStation) cur.isLoadingNotams else false,
+        notamStatusMessage = if (sameStation) cur.notamStatusMessage else null,
         liveLocalClock = if (sameStation) cur.liveLocalClock else baseWeather.receivedTimeLocal,
         statusBanner = null,
         logs = appendLog(cur.logs, "INFO", "Загружен профиль: ${target.name}", station),
@@ -1625,6 +1847,7 @@ class DesktopController(
         evaluateFavoriteObservation(resolved, fetched.weather)
         if (stillActive) {
           refreshSigmets(targetStation = resolved, force = false)
+          refreshNotams(targetStation = resolved, force = false)
         }
       }.onFailure { err ->
         val msg = err.message ?: LocalizationManager.pick(
@@ -1709,6 +1932,130 @@ class DesktopController(
         }
       }
     }
+  }
+
+  fun refreshNotams(
+    targetStation: AirportStation = state.station,
+    force: Boolean = true,
+  ) {
+    if (!autoFetch && !force) return
+    notamFetchJob?.cancel()
+    val lockSeq = stationLockSeq.get()
+    notamFetchJob = scope.launch {
+      updateState { cur ->
+        if (!cur.station.icao.equals(targetStation.icao, ignoreCase = true)) {
+          cur
+        } else {
+          cur.copy(isLoadingNotams = true, notamStatusMessage = null)
+        }
+      }
+      val lang = state.appLanguage
+      repository.fetchActiveNotams(targetStation, state.serverConfig, lang).onSuccess { notices ->
+        updateState { cur ->
+          if (stationLockSeq.get() != lockSeq || !cur.station.icao.equals(targetStation.icao, ignoreCase = true)) {
+            cur.copy(isLoadingNotams = false)
+          } else {
+            val status = if (notices.isEmpty()) {
+              LocalizationManager.pick(
+                cur.appLanguage,
+                "Активных NOTAM для ${targetStation.icao} в источнике не обнаружено",
+                "No active NOTAMs returned for ${targetStation.icao}",
+                "${targetStation.icao} üçin işjeň NOTAM tapylmady",
+              )
+            } else {
+              LocalizationManager.pick(
+                cur.appLanguage,
+                "NOTAM (${targetStation.icao}): ${notices.size}",
+                "NOTAMs (${targetStation.icao}): ${notices.size}",
+                "NOTAM (${targetStation.icao}): ${notices.size}",
+              )
+            }
+            cur.copy(
+              notamNotices = notices,
+              isLoadingNotams = false,
+              notamStatusMessage = status,
+              logs = appendLog(cur.logs, "NOTAM", "NOTAM для ${targetStation.icao}: ${notices.size}", targetStation),
+            )
+          }
+        }
+      }.onFailure { err ->
+        updateState { cur ->
+          if (!cur.station.icao.equals(targetStation.icao, ignoreCase = true)) {
+            cur.copy(isLoadingNotams = false)
+          } else {
+            val msg = err.message ?: LocalizationManager.pick(
+              cur.appLanguage,
+              "Ошибка загрузки NOTAM",
+              "NOTAM load error",
+              "NOTAM ýükleme ýalňyşlygy",
+            )
+            cur.copy(
+              isLoadingNotams = false,
+              notamStatusMessage = msg,
+              logs = appendLog(cur.logs, "NOTAM", "NOTAM ошибка: $msg", targetStation),
+            )
+          }
+        }
+      }
+    }
+  }
+
+  fun applyCustomNotamFeed(rawNotamText: String) {
+    if (rawNotamText.isBlank()) return
+    updateState { cur ->
+      val parsed = com.example.domain.NotamFeedParser.parseFeed(
+        rawFeed = rawNotamText,
+        station = cur.station,
+        sourceLabel = LocalizationManager.pick(
+          cur.appLanguage,
+          "импорт бюллетеня",
+          "bulletin import",
+          "býulleten importy",
+        ),
+        language = cur.appLanguage,
+        onlyRelevantToStation = true,
+      )
+      val status = if (parsed.isEmpty()) {
+        LocalizationManager.pick(
+          cur.appLanguage,
+          "Вставленный бюллетень не содержит NOTAM для ${cur.station.icao}",
+          "No NOTAMs matching ${cur.station.icao} found in pasted bulletin",
+          "Girizilen tekstde ${cur.station.icao} üçin NOTAM tapylmady",
+        )
+      } else {
+        LocalizationManager.pick(
+          cur.appLanguage,
+          "Разобрано NOTAM для ${cur.station.icao}: ${parsed.size}",
+          "Parsed ${parsed.size} NOTAMs for ${cur.station.icao}",
+          "${cur.station.icao} üçin ${parsed.size} NOTAM derňeldi",
+        )
+      }
+      cur.copy(
+        notamNotices = parsed,
+        isLoadingNotams = false,
+        notamStatusMessage = status,
+        logs = appendLog(cur.logs, "NOTAM", status, cur.station),
+      )
+    }
+  }
+
+  fun executeVoiceAerodromeCommand(spokenPhrase: String): com.example.domain.VoiceAerodromeCommandResult {
+    val cur = state
+    val cmd = com.example.domain.VoiceAerodromeCommandParser.parse(spokenPhrase, cur.favoriteIcaos)
+    if (cmd.resolvedIcao != null && !cmd.resolvedIcao.equals(cur.station.icao, ignoreCase = true)) {
+      selectStation(cmd.resolvedIcao)
+    }
+    if (cmd.action == com.example.domain.VoiceAerodromeAction.REFRESH_WEATHER) {
+      refresh()
+    } else if (cmd.action == com.example.domain.VoiceAerodromeAction.OPEN_NOTAMS) {
+      refreshNotams(force = true)
+    }
+    updateState { latest ->
+      latest.copy(
+        logs = appendLog(latest.logs, "VOICE", "${cmd.localizedSummary(latest.appLanguage)} («$spokenPhrase»)", latest.station),
+      )
+    }
+    return cmd
   }
 
   private fun withCustomRunways(station: AirportStation): AirportStation {
@@ -2027,6 +2374,68 @@ class DesktopController(
           mapStations = buildMapStationList(cur.station, cur.favoriteIcaos),
           mapWeatherByIcao = updatedWeather.toMap(),
           logs = appendLog(cur.logs, "MAP", "Карта: загружена погода для $loadedCount из ${stations.size} аэродромов", cur.station),
+        )
+      }
+    }
+  }
+
+  fun refreshComparisonAirports(icaos: List<String>) {
+    if (!autoFetch) return
+    val cleanIcaos = icaos
+      .map { it.trim().uppercase() }
+      .filter { it.length == 4 && it.all { ch -> ch.isLetter() } }
+      .distinct()
+    if (cleanIcaos.isEmpty()) return
+    val targets = cleanIcaos.map { code ->
+      resolvedStationsByIcao[code] ?: AirportCatalog.findOrDefault(code)
+    }
+    scope.launch {
+      updateState { it.copy(isRefreshingMap = true) }
+      val serverCfg = state.serverConfig
+      val lang = state.appLanguage
+      val results = coroutineScope {
+        targets.map { st ->
+          async {
+            st.icao to repository.fetchLiveWeather(st, serverCfg, lang)
+          }
+        }.awaitAll()
+      }
+      var loadedCount = 0
+      val updatedWeather = state.mapWeatherByIcao.toMutableMap()
+      var activeResolvedStation: AirportStation? = null
+      var activeFetchedWeather: DecodedWeather? = null
+      val activeIcao = state.station.icao
+      results.forEach { (icao, res) ->
+        res.onSuccess { fetched ->
+          loadedCount++
+          resolvedStationsByIcao[icao] = fetched.resolvedStation
+          runCatching { weatherCacheRepository.saveWeather(fetched.resolvedStation, fetched.weather) }
+          updatedWeather[icao] = fetched.weather
+          if (icao.equals(activeIcao, ignoreCase = true)) {
+            activeResolvedStation = fetched.resolvedStation
+            activeFetchedWeather = fetched.weather
+          }
+          recordWindObservation(icao, fetched.weather)
+          recordWeatherHistory(icao, fetched.weather)
+          evaluateFavoriteObservation(fetched.resolvedStation, fetched.weather)
+        }
+      }
+      val allHist = snapshotAllHistory24h()
+      updateState { cur ->
+        val nextStation = activeResolvedStation ?: cur.station
+        val nextWeather = activeFetchedWeather ?: cur.weather
+        val pair = nextStation.runways.getOrElse(cur.selectedRunwayPairIndex) { nextStation.runways.first() }
+        val (pCalc, rCalc) = computeRunwayCalcs(pair, nextWeather)
+        cur.copy(
+          station = nextStation,
+          weather = nextWeather,
+          primaryRunwayCalc = pCalc,
+          reciprocalRunwayCalc = rCalc,
+          isRefreshingMap = false,
+          weatherHistoryByIcaoMap = allHist,
+          mapStations = buildMapStationList(nextStation, cur.favoriteIcaos),
+          mapWeatherByIcao = updatedWeather.toMap(),
+          logs = appendLog(cur.logs, "CMP", "Сравнение: обновлено $loadedCount из ${targets.size} аэродромов", nextStation),
         )
       }
     }

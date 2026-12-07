@@ -14,6 +14,11 @@ import com.example.domain.GlossaryCategory
 import com.example.domain.LocalizationManager
 import com.example.domain.MetarTafDecoder
 import com.example.domain.UnitConverter
+import com.example.domain.UnitConverter.AngleUnit
+import com.example.domain.UnitConverter.LengthUnit
+import com.example.domain.UnitConverter.PressureCalcUnit
+import com.example.domain.UnitConverter.SpeedCalcUnit
+import com.example.domain.UnitConverter.TemperatureUnit
 import com.example.domain.VoiceWeatherDictationParser
 import com.example.domain.WeatherExportPayload
 import com.example.domain.WeatherReportFormatter
@@ -26,6 +31,7 @@ import com.example.model.DecodedWeather
 import com.example.model.PressureUnit
 import com.example.model.UnitSystem
 import com.example.model.VisibilityUnit
+import com.example.model.WeatherAlertConfig
 import com.example.model.WindData
 import com.example.model.WindSpeedUnit
 import java.awt.BorderLayout
@@ -35,10 +41,13 @@ import java.awt.Dimension
 import java.awt.FlowLayout
 import java.awt.Font
 import java.awt.Frame
+import java.awt.Graphics
+import java.awt.Graphics2D
 import java.awt.GridBagConstraints
 import java.awt.GridBagLayout
 import java.awt.GridLayout
 import java.awt.Insets
+import java.awt.RenderingHints
 import java.awt.Toolkit
 import java.awt.datatransfer.StringSelection
 import java.awt.event.WindowAdapter
@@ -569,7 +578,7 @@ object DesktopDialogs {
     }
     val intervalCombo = JComboBox(AutoRefreshInterval.entries.map { autoRefreshLabel(it, lang) }.toTypedArray()).apply {
       selectedIndex = AutoRefreshInterval.entries.indexOf(
-        AutoRefreshInterval.fromMinutes(state.autoRefreshIntervalMinutes),
+        state.resolvedAutoRefreshInterval(),
       ).coerceAtLeast(0)
     }
 
@@ -927,7 +936,7 @@ object DesktopDialogs {
             AutoRefreshInterval.ONE_MIN
           }
           controller.setAutoRefreshEnabled(autoRefreshCheck.isSelected)
-          controller.setAutoRefreshInterval(interval.minutes)
+          controller.setAutoRefreshInterval(interval)
           val activeUrl = if (resetToDefaultInternal) ServerConfig.DEFAULT_SERVER_URL else cfg.url
           val activeUser = if (resetToDefaultInternal) ServerConfig.DEFAULT_USERNAME else cfg.username
           val activePass = if (resetToDefaultInternal) ServerConfig.DEFAULT_PASSWORD else cfg.password
@@ -1101,6 +1110,44 @@ object DesktopDialogs {
       horizontalScrollBarPolicy = JScrollPane.HORIZONTAL_SCROLLBAR_NEVER
       border = BorderFactory.createTitledBorder(tr(initLang, "Мои аэропорты", "My Airports", "Aerodromlarym"))
     }
+    val favoriteRunwaysBar = JPanel(WrapFlowLayout(FlowLayout.LEFT, 4, 4))
+    val toggleActiveRunwayFavBtn = JButton().apply {
+      font = Font("Segoe UI", Font.BOLD, 11)
+      margin = Insets(2, 8, 2, 8)
+      addActionListener { controller.toggleActiveRunwayFavorite() }
+    }
+    val rwyIcaoField = JTextField(controller.state.station.icao, 5)
+    val rwyDesField = JTextField(controller.state.activeRunwayPair.primaryDesignator, 4)
+    val rwyHdgField = JTextField(controller.state.activeRunwayPair.primaryHeadingDeg.toString(), 4)
+    val rwyNoteField = JTextField(8)
+    val addFavRwyBtn = JButton(tr(initLang, "+ ВПП", "+ RWY", "+ UGZ")).apply {
+      font = Font("Segoe UI", Font.BOLD, 11)
+      margin = Insets(2, 8, 2, 8)
+      addActionListener {
+        val icaoVal = rwyIcaoField.text.trim().uppercase().ifBlank { controller.state.station.icao }
+        val hdgVal = rwyHdgField.text.trim().toIntOrNull()
+        val desVal = rwyDesField.text.trim().uppercase()
+        if (icaoVal.length == 4 && desVal.isNotBlank() && hdgVal != null && hdgVal in 1..360) {
+          controller.addFavoriteRunway(
+            icao = icaoVal,
+            designator = desVal,
+            headingDeg = hdgVal,
+            note = rwyNoteField.text.trim(),
+            selectAfterAdd = true,
+          )
+          rwyNoteField.text = ""
+        }
+      }
+    }
+    val favRunwaysWrapper = ScrollableCardColumn(unitIncrementPx = 20).apply {
+      layout = BorderLayout()
+      add(favoriteRunwaysBar, BorderLayout.NORTH)
+    }
+    val favRunwaysScroll = JScrollPane(favRunwaysWrapper).apply {
+      preferredSize = Dimension(120, 66)
+      horizontalScrollBarPolicy = JScrollPane.HORIZONTAL_SCROLLBAR_NEVER
+      border = BorderFactory.createTitledBorder(tr(initLang, "Избранные ВПП", "Favorite Runways", "Saýlanan UGZ-lar"))
+    }
     val (tableVoiceBar, updateTableVoiceBar) = createVoiceDictationPanel(
       lang = initLang,
       stationIcaoProvider = { controller.state.station.icao },
@@ -1125,7 +1172,7 @@ object DesktopDialogs {
         font = Font("Consolas", Font.BOLD, 11)
         margin = Insets(3, 8, 3, 8)
         addActionListener {
-          controller.setAutoRefreshInterval(interval.minutes)
+          controller.setAutoRefreshInterval(interval)
           if (!controller.state.autoRefreshEnabled) {
             controller.setAutoRefreshEnabled(true)
           }
@@ -1152,6 +1199,8 @@ object DesktopDialogs {
       add(headerBar)
       add(favScroll)
       add(Box.createVerticalStrut(4))
+      add(favRunwaysScroll)
+      add(Box.createVerticalStrut(4))
       add(tableAutoRefreshBar)
       add(Box.createVerticalStrut(4))
       add(tableVoiceBar)
@@ -1169,6 +1218,21 @@ object DesktopDialogs {
     var lastTableLang: AppLanguage? = initLang
     var windBreached = false
     var visBreached = false
+    var snowtamBreached = false
+
+    val tableAlertBanner = JPanel(BorderLayout(8, 4)).apply {
+      isVisible = false
+      isOpaque = true
+      putClientProperty("preserveBackground", true)
+      border = BorderFactory.createEmptyBorder(5, 10, 5, 10)
+    }
+    val tableAlertLabel = JLabel().apply {
+      font = Font("Segoe UI", Font.BOLD, 12)
+      putClientProperty("preserveForeground", true)
+    }
+    tableAlertBanner.add(tableAlertLabel, BorderLayout.CENTER)
+    topStack.add(Box.createVerticalStrut(4))
+    topStack.add(tableAlertBanner)
 
     val table = JTable(tableModel).apply {
       rowHeight = 32
@@ -1181,7 +1245,7 @@ object DesktopDialogs {
       columnModel.getColumn(3).preferredWidth = 90
       val wrappedRenderer = MultiLineTableCellRenderer { t, row, column, isSelected ->
         val pal = controller.state.palette
-        val isRowAlert = (row == 1 && windBreached) || (row == 2 && visBreached)
+        val isRowAlert = (row == 1 && windBreached) || (row == 2 && visBreached) || (row == 7 && snowtamBreached)
         val bg = when {
           isSelected -> t.selectionBackground
           isRowAlert -> Color(217, 119, 6, 48)
@@ -1205,6 +1269,8 @@ object DesktopDialogs {
       })
     }
 
+    val tafTimelinePanel = TafTimelineDesktopPanel()
+
     val rawArea = JTextArea(3, 40).apply {
       isEditable = false
       lineWrap = true
@@ -1217,6 +1283,12 @@ object DesktopDialogs {
       horizontalScrollBarPolicy = JScrollPane.HORIZONTAL_SCROLLBAR_NEVER
     }
 
+    val southTafStack = JPanel(BorderLayout(6, 6)).apply {
+      isOpaque = false
+      add(tafTimelinePanel, BorderLayout.NORTH)
+      add(rawScroll, BorderLayout.CENTER)
+    }
+
     val centerSplit = JPanel(BorderLayout(10, 8)).apply {
       add(windRosePanel, BorderLayout.WEST)
       add(
@@ -1225,7 +1297,7 @@ object DesktopDialogs {
         },
         BorderLayout.CENTER,
       )
-      add(rawScroll, BorderLayout.SOUTH)
+      add(southTafStack, BorderLayout.SOUTH)
     }
 
     root.add(topStack, BorderLayout.NORTH)
@@ -1259,6 +1331,8 @@ object DesktopDialogs {
       addFavBtn.text = tr(lang, "+ Добавить", "+ Add", "+ Goş")
       closeBtn.text = tr(lang, "Закрыть", "Close", "Ýap")
       favScroll.border = BorderFactory.createTitledBorder(tr(lang, "Мои аэропорты", "My Airports", "Aerodromlarym"))
+      favRunwaysScroll.border = BorderFactory.createTitledBorder(tr(lang, "Избранные ВПП", "Favorite Runways", "Saýlanan UGZ-lar"))
+      addFavRwyBtn.text = tr(lang, "+ ВПП", "+ RWY", "+ UGZ")
 
       if (lastTableLang != lang) {
         lastTableLang = lang
@@ -1275,9 +1349,54 @@ object DesktopDialogs {
         w.isCavok -> 10000
         else -> w.visibilityMeters
       }
-      windBreached = st.alertConfig.tableAlertsEnabled && windPeakKt >= st.alertConfig.tableWindAlertKt
-      visBreached = st.alertConfig.tableAlertsEnabled &&
-        visMeters != null && visMeters <= st.alertConfig.tableVisibilityAlertMeters
+      val xwPrimaryExceeded = st.alertConfig.isCrosswindExceeded(
+        st.primaryRunwayCalc.crosswindKt,
+        w.wind.gustKt?.let { g ->
+          if (w.wind.speedKt > 0) st.primaryRunwayCalc.crosswindKt * (g.toDouble() / w.wind.speedKt.toDouble()) else null
+        },
+      )
+      val xwRecipExceeded = st.alertConfig.isCrosswindExceeded(
+        st.reciprocalRunwayCalc.crosswindKt,
+        w.wind.gustKt?.let { g ->
+          if (w.wind.speedKt > 0) st.reciprocalRunwayCalc.crosswindKt * (g.toDouble() / w.wind.speedKt.toDouble()) else null
+        },
+      )
+      val dispatcherAlert = com.example.domain.RunwayBrakingAnalyzer.evaluateDispatcherAlert(
+        weather = w,
+        primaryRunwayDesignator = st.primaryRunwayCalc.designator,
+        alertConfig = st.alertConfig,
+        language = lang,
+      )
+      windBreached = (st.alertConfig.tableAlertsEnabled && windPeakKt >= st.alertConfig.tableWindAlertKt) ||
+        xwPrimaryExceeded || xwRecipExceeded
+      visBreached = (st.alertConfig.tableAlertsEnabled &&
+        visMeters != null && visMeters <= st.alertConfig.tableVisibilityAlertMeters) ||
+        dispatcherAlert.rvrMinimumAlert
+      snowtamBreached = dispatcherAlert.snowtamBrakingAlert
+
+      val alertReasons = buildList {
+        if (st.alertConfig.tableAlertsEnabled && windPeakKt >= st.alertConfig.tableWindAlertKt) {
+          add("${tr(lang, "Ветер", "Wind", "Şemal")} ≥ ${st.alertConfig.tableWindAlertKt} kt")
+        }
+        if (xwPrimaryExceeded || xwRecipExceeded) {
+          val maxXwKt = maxOf(st.primaryRunwayCalc.crosswindKt, st.reciprocalRunwayCalc.crosswindKt)
+          add("${tr(lang, "Бок. ветер", "Crosswind", "Gapdal şemal")} ${String.format(Locale.US, "%.1f", maxXwKt)} > ${st.alertConfig.maxCrosswindKt} kt")
+        }
+        if (st.alertConfig.tableAlertsEnabled && visMeters != null && visMeters <= st.alertConfig.tableVisibilityAlertMeters) {
+          add("${tr(lang, "Видимость", "Vis", "Görüş")} ≤ ${st.alertConfig.tableVisibilityAlertMeters}m")
+        }
+        addAll(dispatcherAlert.reasons)
+      }
+      tableAlertBanner.isVisible = alertReasons.isNotEmpty()
+      if (alertReasons.isNotEmpty()) {
+        tableAlertBanner.background = Color(pal.tailwindNegative.red, pal.tailwindNegative.green, pal.tailwindNegative.blue, 34)
+        tableAlertBanner.border = BorderFactory.createCompoundBorder(
+          BorderFactory.createLineBorder(pal.tailwindNegative, 1),
+          BorderFactory.createEmptyBorder(4, 10, 4, 10),
+        )
+        tableAlertLabel.foreground = pal.tailwindNegative
+        tableAlertLabel.text = "⚠ ${tr(lang, "ПРЕВЫШЕНИЕ ПОРОГОВ", "THRESHOLD ALERT", "HOWP ÇÄKDEN GEÇDI")}: ${alertReasons.joinToString(" · ")}"
+      }
 
       favoritesBar.removeAll()
       st.favoriteIcaos.forEach { icao ->
@@ -1307,6 +1426,61 @@ object DesktopDialogs {
       favoritesBar.revalidate()
       favoritesBar.repaint()
 
+      val curPair = st.activeRunwayPair
+      val isCurRwyFav = st.favoriteRunways.any { fav ->
+        fav.icao.equals(st.station.icao, ignoreCase = true) && (
+          (fav.designator.equals(curPair.primaryDesignator, ignoreCase = true) && fav.normalizedHeading() == curPair.primaryHeadingDeg) ||
+            (fav.designator.equals(curPair.reciprocalDesignator, ignoreCase = true) && fav.normalizedHeading() == curPair.reciprocalHeadingDeg)
+          )
+      }
+      toggleActiveRunwayFavBtn.text = if (isCurRwyFav) {
+        "★ ${tr(lang, "ВПП", "RWY", "UGZ")} ${curPair.primaryDesignator}"
+      } else {
+        "☆ ${tr(lang, "ВПП", "RWY", "UGZ")} ${curPair.primaryDesignator}"
+      }
+      toggleActiveRunwayFavBtn.putClientProperty("preserveForeground", true)
+      toggleActiveRunwayFavBtn.foreground = if (isCurRwyFav) pal.metarAmber else pal.textPrimary
+      favoriteRunwaysBar.removeAll()
+      favoriteRunwaysBar.add(toggleActiveRunwayFavBtn)
+      st.favoriteRunways.forEach { favRwy ->
+        val isSelRwy = favRwy.icao.equals(st.station.icao, ignoreCase = true) && (
+          (favRwy.designator.equals(curPair.primaryDesignator, ignoreCase = true) && favRwy.normalizedHeading() == curPair.primaryHeadingDeg) ||
+            (favRwy.designator.equals(curPair.reciprocalDesignator, ignoreCase = true) && favRwy.normalizedHeading() == curPair.reciprocalHeadingDeg)
+          )
+        val noteText = if (favRwy.note.isNotBlank()) " · ${favRwy.note}" else ""
+        val rwyChip = JButton("${if (isSelRwy) "★ " else ""}${favRwy.localizedChipLabel(lang)}$noteText").apply {
+          font = Font("Consolas", if (isSelRwy) Font.BOLD else Font.PLAIN, 11)
+          margin = Insets(2, 6, 2, 6)
+          putClientProperty("preserveForeground", true)
+          foreground = if (isSelRwy) pal.metarAmber else pal.textPrimary
+          addActionListener { controller.selectFavoriteRunway(favRwy.id) }
+        }
+        val rmRwyBtn = JButton("×").apply {
+          font = Font("Segoe UI", Font.BOLD, 11)
+          margin = Insets(2, 4, 2, 4)
+          toolTipText = tr(
+            lang,
+            "Удалить ВПП ${favRwy.designator} из избранного",
+            "Remove RWY ${favRwy.designator} from favorites",
+            "UGZ ${favRwy.designator} saýlananlardan aýyr",
+          )
+          addActionListener { controller.removeFavoriteRunway(favRwy.id) }
+        }
+        favoriteRunwaysBar.add(rwyChip)
+        favoriteRunwaysBar.add(rmRwyBtn)
+      }
+      favoriteRunwaysBar.add(JLabel(" ICAO:"))
+      favoriteRunwaysBar.add(rwyIcaoField)
+      favoriteRunwaysBar.add(JLabel(tr(lang, " ВПП:", " RWY:", " UGZ:")))
+      favoriteRunwaysBar.add(rwyDesField)
+      favoriteRunwaysBar.add(JLabel(" °:"))
+      favoriteRunwaysBar.add(rwyHdgField)
+      favoriteRunwaysBar.add(JLabel(tr(lang, " Заметка:", " Note:", " Bellik:")))
+      favoriteRunwaysBar.add(rwyNoteField)
+      favoriteRunwaysBar.add(addFavRwyBtn)
+      favoriteRunwaysBar.revalidate()
+      favoriteRunwaysBar.repaint()
+
       windRosePanel.updateData(st.weather.wind, st.windUnit, pal, st.metarFetchSeq, isEnglish = lang == AppLanguage.EN, language = lang)
       tableModel.rowCount = 0
       buildTableRows(
@@ -1317,10 +1491,26 @@ object DesktopDialogs {
         st.cloudAltitudeUnit,
         st.visibilityUnit,
         language = lang,
+        selectedRunwayIndex = st.selectedRunwayPairIndex,
+        alertConfig = st.alertConfig,
       ).forEach { row ->
         tableModel.addRow(row)
       }
       adjustWrappedTableRowHeights(table, minRowHeight = 30)
+      val parsedTafForTimeline = com.example.domain.TafParser.parse(
+        rawTafInput = st.weather.rawTaf,
+        windUnit = st.windUnit,
+        alertConfig = st.alertConfig,
+        pressureUnit = st.pressureUnit,
+        cloudAltitudeUnit = st.cloudAltitudeUnit,
+        visibilityUnit = st.visibilityUnit,
+        language = lang,
+      )
+      tafTimelinePanel.updateData(
+        timeline = com.example.domain.TafParser.buildVisualTimeline(parsedTafForTimeline, st.alertConfig),
+        pal = pal,
+        lang = lang,
+      )
       rawArea.background = pal.fieldBackground
       rawArea.foreground = pal.textPrimary
       rawArea.text = "${st.weather.rawMetar}\n${st.weather.rawTaf}"
@@ -1328,11 +1518,11 @@ object DesktopDialogs {
       autoRefreshCheck.isSelected = st.autoRefreshEnabled
       autoRefreshCheck.text = tr(lang, "Автообновление METAR/TAF", "METAR/TAF Auto-Refresh", "METAR/TAF awtotäzeleme")
       tableRefreshNowBtn.text = if (st.isLoading) {
-        tr(lang, "Загрузка...", "Loading...", "Ýüklenýär...")
+        tr(lang, "⟳ Загрузка…", "⟳ Loading…", "⟳ Ýüklenýär…")
       } else {
         tr(lang, "↻ Обновить", "↻ Refresh", "↻ Täzele")
       }
-      tableRefreshNowBtn.isEnabled = !st.isLoading
+      tableRefreshNowBtn.isEnabled = true
       tableAutoRefreshBar.border = BorderFactory.createCompoundBorder(
         BorderFactory.createLineBorder(if (st.autoRefreshEnabled) pal.borderStrong else pal.border, 1),
         BorderFactory.createEmptyBorder(3, 6, 3, 6),
@@ -1354,9 +1544,10 @@ object DesktopDialogs {
 
       DesktopThemeHelper.applyThemeTree(root, pal)
       tableAutoRefreshBar.background = pal.panelSurface
+      val resolvedTableInterval = st.resolvedAutoRefreshInterval()
       intervalButtons.forEach { (interval, btn) ->
         btn.text = interval.localizedLabel(lang)
-        val isSel = interval.minutes == st.autoRefreshIntervalMinutes
+        val isSel = interval == resolvedTableInterval
         btn.putClientProperty("preserveBackground", true)
         btn.putClientProperty("preserveForeground", true)
         btn.background = if (isSel && st.autoRefreshEnabled) pal.buttonActiveBackground else pal.buttonBackground
@@ -1767,6 +1958,11 @@ object DesktopDialogs {
     dialog.isVisible = true
   }
 
+  private fun formatCleanCalcNumber(value: Double, decimals: Int = 2): String {
+    val raw = String.format(Locale.US, "%.${decimals}f", value)
+    return if ('.' in raw) raw.trimEnd('0').trimEnd('.') else raw
+  }
+
   fun showPressureConverterDialog(
     owner: Frame,
     controller: DesktopController,
@@ -1778,23 +1974,47 @@ object DesktopDialogs {
       owner,
       tr(
         lang,
-        "Калькулятор-конвертер: Давление (hPa / inHg / mmHg) и Скорость (kt / м/с / км/ч)",
-        "Calculator Converter: Pressure (hPa / inHg / mmHg) & Speed (kt / m/s / km/h)",
-        "Kalkulýator-öwüriji: Basyş (hPa / inHg / mmHg) we Tizlik (kt / m/s / km/sag)",
+        "Калькулятор-конвертер (Давление · Скорость · Дистанция · Угол · Температура)",
+        "Unit Calculator (Pressure · Speed · Distance · Angle · Temperature)",
+        "Kalkulýator-öwüriji (Basyş · Tizlik · Uzaklyk · Gradus · Temperatura)",
       ),
       true,
     )
     dialog.defaultCloseOperation = JDialog.DISPOSE_ON_CLOSE
-    fitDialogToScreen(dialog, owner, 680, 620)
+    fitDialogToScreen(dialog, owner, 760, 680)
 
     val initialQnh = st.weather.qnhHpa?.toDouble() ?: 1013.25
     val initialKt = UnitConverter.extractFirstWindSpeedKt(st.weather.rawMetar) ?: st.weather.wind.speedKt.toDouble()
-    val qnhHpaField = JTextField(String.format(Locale.US, "%.2f", initialQnh), 10)
-    val qnhInHgField = JTextField(String.format(Locale.US, "%.2f", UnitConverter.convertHpaToInHg(initialQnh)), 10)
+    val initialDistM = (st.weather.visibilityMeters ?: st.station.elevationMeters).toDouble()
+    val initialDeg = (st.station.runways.firstOrNull()?.primaryHeadingDeg ?: st.weather.wind.directionDeg ?: 0).toDouble()
+    val initialTempC = (st.weather.temperatureC ?: 15).toDouble()
+
+    // Pressure fields
+    val qnhHpaField = JTextField(formatCleanCalcNumber(initialQnh, 2), 10)
+    val qnhInHgField = JTextField(formatCleanCalcNumber(UnitConverter.convertHpaToInHg(initialQnh), 2), 10)
     val elevField = JTextField(st.station.elevationMeters.toString(), 8)
-    val speedKtField = JTextField(String.format(Locale.US, "%.1f", initialKt).removeSuffix(".0"), 8)
-    val speedMpsField = JTextField(String.format(Locale.US, "%.1f", UnitConverter.convertWindFromKnots(initialKt, WindSpeedUnit.MPS)), 8)
-    val speedKphField = JTextField(String.format(Locale.US, "%.1f", UnitConverter.convertWindFromKnots(initialKt, WindSpeedUnit.KPH)), 8)
+
+    // Speed fields (kt, m/s, km/h, mph)
+    val speedKtField = JTextField(formatCleanCalcNumber(initialKt, 1), 8)
+    val speedMpsField = JTextField(formatCleanCalcNumber(UnitConverter.convertSpeedAdvanced(initialKt, SpeedCalcUnit.KNOTS, SpeedCalcUnit.MPS), 1), 8)
+    val speedKphField = JTextField(formatCleanCalcNumber(UnitConverter.convertSpeedAdvanced(initialKt, SpeedCalcUnit.KNOTS, SpeedCalcUnit.KPH), 1), 8)
+    val speedMphField = JTextField(formatCleanCalcNumber(UnitConverter.convertSpeedAdvanced(initialKt, SpeedCalcUnit.KNOTS, SpeedCalcUnit.MPH), 1), 8)
+
+    // Distance fields (m, ft, km, NM, SM)
+    val distMetersField = JTextField(formatCleanCalcNumber(initialDistM, 1), 10)
+    val distFeetField = JTextField(formatCleanCalcNumber(UnitConverter.convertLength(initialDistM, LengthUnit.METERS, LengthUnit.FEET), 1), 10)
+    val distKmField = JTextField(formatCleanCalcNumber(UnitConverter.convertLength(initialDistM, LengthUnit.METERS, LengthUnit.KILOMETERS), 3), 10)
+    val distNmField = JTextField(formatCleanCalcNumber(UnitConverter.convertLength(initialDistM, LengthUnit.METERS, LengthUnit.NAUTICAL_MILES), 3), 10)
+    val distSmField = JTextField(formatCleanCalcNumber(UnitConverter.convertLength(initialDistM, LengthUnit.METERS, LengthUnit.STATUTE_MILES), 3), 10)
+
+    // Angle fields (degrees, radians)
+    val angleDegField = JTextField(formatCleanCalcNumber(initialDeg, 1), 10)
+    val angleRadField = JTextField(formatCleanCalcNumber(UnitConverter.convertAngle(initialDeg, AngleUnit.DEGREES, AngleUnit.RADIANS), 4), 10)
+
+    // Temperature fields (°C, °F, K)
+    val tempCField = JTextField(formatCleanCalcNumber(initialTempC, 1), 10)
+    val tempFField = JTextField(formatCleanCalcNumber(UnitConverter.convertTemperature(initialTempC, TemperatureUnit.CELSIUS, TemperatureUnit.FAHRENHEIT), 1), 10)
+    val tempKField = JTextField(formatCleanCalcNumber(UnitConverter.convertTemperature(initialTempC, TemperatureUnit.CELSIUS, TemperatureUnit.KELVIN), 2), 10)
 
     val qfeResultLabel = createWrappedCardText(
       text = "",
@@ -1814,11 +2034,28 @@ object DesktopDialogs {
       fg = pal.accentCyan,
       themeRole = "cyan",
     )
+    val distSummaryLabel = createWrappedCardText(
+      text = "",
+      fontSpec = Font("Consolas", Font.BOLD, 13),
+      fg = pal.accentCyan,
+      themeRole = "cyan",
+    )
+    val angleSummaryLabel = createWrappedCardText(
+      text = "",
+      fontSpec = Font("Consolas", Font.BOLD, 13),
+      fg = pal.accentCyan,
+      themeRole = "cyan",
+    )
+    val tempSummaryLabel = createWrappedCardText(
+      text = "",
+      fontSpec = Font("Consolas", Font.BOLD, 13),
+      fg = pal.accentCyan,
+      themeRole = "cyan",
+    )
 
     var updating = false
     var autoSyncMetar = true
     var activeField: JTextField = qnhHpaField
-    var speedModeSelected = false
 
     fun updateDerived(qnhHpa: Double, curLang: AppLanguage = controller.state.appLanguage) {
       val elevM = elevField.text.trim().toIntOrNull() ?: controller.state.station.elevationMeters
@@ -1841,22 +2078,63 @@ object DesktopDialogs {
     }
 
     fun updateSpeedFromKt(kt: Double, exclude: JTextField? = null, curLang: AppLanguage = controller.state.appLanguage) {
-      val mps = UnitConverter.convertWindFromKnots(kt, WindSpeedUnit.MPS)
-      val kph = UnitConverter.convertWindFromKnots(kt, WindSpeedUnit.KPH)
+      val mps = UnitConverter.convertSpeedAdvanced(kt, SpeedCalcUnit.KNOTS, SpeedCalcUnit.MPS)
+      val kph = UnitConverter.convertSpeedAdvanced(kt, SpeedCalcUnit.KNOTS, SpeedCalcUnit.KPH)
+      val mph = UnitConverter.convertSpeedAdvanced(kt, SpeedCalcUnit.KNOTS, SpeedCalcUnit.MPH)
       updating = true
-      if (exclude !== speedKtField) speedKtField.text = String.format(Locale.US, "%.1f", kt).removeSuffix(".0")
-      if (exclude !== speedMpsField) speedMpsField.text = String.format(Locale.US, "%.1f", mps)
-      if (exclude !== speedKphField) speedKphField.text = String.format(Locale.US, "%.1f", kph)
+      if (exclude !== speedKtField) speedKtField.text = formatCleanCalcNumber(kt, 1)
+      if (exclude !== speedMpsField) speedMpsField.text = formatCleanCalcNumber(mps, 1)
+      if (exclude !== speedKphField) speedKphField.text = formatCleanCalcNumber(kph, 1)
+      if (exclude !== speedMphField) speedMphField.text = formatCleanCalcNumber(mph, 1)
       speedSummaryLabel.text = String.format(
         Locale.US,
-        "%.1f %s  =  %.1f %s  =  %.1f %s",
+        "%.1f %s  =  %.1f %s  =  %.1f %s  =  %.1f %s",
         kt,
         WindSpeedUnit.KT.localizedLabel(curLang),
         mps,
         WindSpeedUnit.MPS.localizedLabel(curLang),
         kph,
         WindSpeedUnit.KPH.localizedLabel(curLang),
+        mph,
+        SpeedCalcUnit.MPH.label,
       )
+      updating = false
+    }
+
+    fun updateDistanceFromMeters(meters: Double, exclude: JTextField? = null) {
+      val ft = UnitConverter.convertLength(meters, LengthUnit.METERS, LengthUnit.FEET)
+      val km = UnitConverter.convertLength(meters, LengthUnit.METERS, LengthUnit.KILOMETERS)
+      val nm = UnitConverter.convertLength(meters, LengthUnit.METERS, LengthUnit.NAUTICAL_MILES)
+      val sm = UnitConverter.convertLength(meters, LengthUnit.METERS, LengthUnit.STATUTE_MILES)
+      updating = true
+      if (exclude !== distMetersField) distMetersField.text = formatCleanCalcNumber(meters, 1)
+      if (exclude !== distFeetField) distFeetField.text = formatCleanCalcNumber(ft, 1)
+      if (exclude !== distKmField) distKmField.text = formatCleanCalcNumber(km, 3)
+      if (exclude !== distNmField) distNmField.text = formatCleanCalcNumber(nm, 3)
+      if (exclude !== distSmField) distSmField.text = formatCleanCalcNumber(sm, 3)
+      distSummaryLabel.text = "${formatCleanCalcNumber(meters, 1)} м = ${formatCleanCalcNumber(ft, 1)} ft = ${formatCleanCalcNumber(km, 3)} km = ${formatCleanCalcNumber(nm, 3)} NM = ${formatCleanCalcNumber(sm, 3)} SM"
+      updating = false
+    }
+
+    fun updateAngleFromDeg(deg: Double, exclude: JTextField? = null, curLang: AppLanguage = controller.state.appLanguage) {
+      val rad = UnitConverter.convertAngle(deg, AngleUnit.DEGREES, AngleUnit.RADIANS)
+      val recip = UnitConverter.reciprocalCourse(deg)
+      updating = true
+      if (exclude !== angleDegField) angleDegField.text = formatCleanCalcNumber(deg, 1)
+      if (exclude !== angleRadField) angleRadField.text = formatCleanCalcNumber(rad, 4)
+      val recipWord = tr(curLang, "Обратный ±180°", "Reciprocal ±180°", "Ters ugur ±180°")
+      angleSummaryLabel.text = "${formatCleanCalcNumber(deg, 2)}° = ${formatCleanCalcNumber(rad, 4)} rad · $recipWord: ${String.format(Locale.US, "%03.0f°", recip)}"
+      updating = false
+    }
+
+    fun updateTempFromCelsius(c: Double, exclude: JTextField? = null) {
+      val f = UnitConverter.convertTemperature(c, TemperatureUnit.CELSIUS, TemperatureUnit.FAHRENHEIT)
+      val k = UnitConverter.convertTemperature(c, TemperatureUnit.CELSIUS, TemperatureUnit.KELVIN)
+      updating = true
+      if (exclude !== tempCField) tempCField.text = formatCleanCalcNumber(c, 1)
+      if (exclude !== tempFField) tempFField.text = formatCleanCalcNumber(f, 1)
+      if (exclude !== tempKField) tempKField.text = formatCleanCalcNumber(k, 2)
+      tempSummaryLabel.text = "${formatCleanCalcNumber(c, 1)} °C  =  ${formatCleanCalcNumber(f, 1)} °F  =  ${formatCleanCalcNumber(k, 2)} K"
       updating = false
     }
 
@@ -1865,7 +2143,7 @@ object DesktopDialogs {
       val hpa = qnhHpaField.text.trim().replace(',', '.').toDoubleOrNull() ?: return
       if (markManual) autoSyncMetar = false
       updating = true
-      qnhInHgField.text = String.format(Locale.US, "%.2f", UnitConverter.convertHpaToInHg(hpa))
+      qnhInHgField.text = formatCleanCalcNumber(UnitConverter.convertHpaToInHg(hpa), 2)
       updateDerived(hpa)
       updating = false
     }
@@ -1876,17 +2154,37 @@ object DesktopDialogs {
       if (markManual) autoSyncMetar = false
       val hpa = UnitConverter.convertInHgToHpa(inhg)
       updating = true
-      qnhHpaField.text = String.format(Locale.US, "%.2f", hpa)
+      qnhHpaField.text = formatCleanCalcNumber(hpa, 2)
       updateDerived(hpa)
       updating = false
     }
 
-    listOf(qnhHpaField, qnhInHgField, elevField, speedKtField, speedMpsField, speedKphField).forEach { tf ->
+    listOf(
+      qnhHpaField, qnhInHgField, elevField,
+      speedKtField, speedMpsField, speedKphField, speedMphField,
+      distMetersField, distFeetField, distKmField, distNmField, distSmField,
+      angleDegField, angleRadField,
+      tempCField, tempFField, tempKField,
+    ).forEach { tf ->
       tf.font = Font("Consolas", Font.BOLD, 13)
       tf.addFocusListener(object : java.awt.event.FocusAdapter() {
         override fun focusGained(e: java.awt.event.FocusEvent?) {
           activeField = tf
         }
+      })
+    }
+
+    fun JTextField.onNumericChange(action: (Double) -> Unit) {
+      document.addDocumentListener(object : DocumentListener {
+        private fun handle() {
+          if (updating) return
+          val v = text.trim().replace(',', '.').toDoubleOrNull() ?: return
+          autoSyncMetar = false
+          action(v)
+        }
+        override fun insertUpdate(e: DocumentEvent?) = handle()
+        override fun removeUpdate(e: DocumentEvent?) = handle()
+        override fun changedUpdate(e: DocumentEvent?) = Unit
       })
     }
 
@@ -1912,52 +2210,25 @@ object DesktopDialogs {
       }
     })
 
-    speedKtField.document.addDocumentListener(object : DocumentListener {
-      override fun insertUpdate(e: DocumentEvent?) {
-        if (updating) return
-        val v = speedKtField.text.trim().replace(',', '.').toDoubleOrNull() ?: return
-        autoSyncMetar = false
-        updateSpeedFromKt(v, exclude = speedKtField)
-      }
-      override fun removeUpdate(e: DocumentEvent?) {
-        if (updating) return
-        val v = speedKtField.text.trim().replace(',', '.').toDoubleOrNull() ?: return
-        autoSyncMetar = false
-        updateSpeedFromKt(v, exclude = speedKtField)
-      }
-      override fun changedUpdate(e: DocumentEvent?) = Unit
-    })
-    speedMpsField.document.addDocumentListener(object : DocumentListener {
-      override fun insertUpdate(e: DocumentEvent?) {
-        if (updating) return
-        val v = speedMpsField.text.trim().replace(',', '.').toDoubleOrNull() ?: return
-        autoSyncMetar = false
-        updateSpeedFromKt(UnitConverter.convertMpsToKnots(v), exclude = speedMpsField)
-      }
-      override fun removeUpdate(e: DocumentEvent?) {
-        if (updating) return
-        val v = speedMpsField.text.trim().replace(',', '.').toDoubleOrNull() ?: return
-        autoSyncMetar = false
-        updateSpeedFromKt(UnitConverter.convertMpsToKnots(v), exclude = speedMpsField)
-      }
-      override fun changedUpdate(e: DocumentEvent?) = Unit
-    })
-    speedKphField.document.addDocumentListener(object : DocumentListener {
-      override fun insertUpdate(e: DocumentEvent?) {
-        if (updating) return
-        val v = speedKphField.text.trim().replace(',', '.').toDoubleOrNull() ?: return
-        autoSyncMetar = false
-        updateSpeedFromKt(UnitConverter.convertKphToKnots(v), exclude = speedKphField)
-      }
-      override fun removeUpdate(e: DocumentEvent?) {
-        if (updating) return
-        val v = speedKphField.text.trim().replace(',', '.').toDoubleOrNull() ?: return
-        autoSyncMetar = false
-        updateSpeedFromKt(UnitConverter.convertKphToKnots(v), exclude = speedKphField)
-      }
-      override fun changedUpdate(e: DocumentEvent?) = Unit
-    })
+    speedKtField.onNumericChange { updateSpeedFromKt(it, exclude = speedKtField) }
+    speedMpsField.onNumericChange { updateSpeedFromKt(UnitConverter.convertSpeedAdvanced(it, SpeedCalcUnit.MPS, SpeedCalcUnit.KNOTS), exclude = speedMpsField) }
+    speedKphField.onNumericChange { updateSpeedFromKt(UnitConverter.convertSpeedAdvanced(it, SpeedCalcUnit.KPH, SpeedCalcUnit.KNOTS), exclude = speedKphField) }
+    speedMphField.onNumericChange { updateSpeedFromKt(UnitConverter.convertSpeedAdvanced(it, SpeedCalcUnit.MPH, SpeedCalcUnit.KNOTS), exclude = speedMphField) }
 
+    distMetersField.onNumericChange { updateDistanceFromMeters(it, exclude = distMetersField) }
+    distFeetField.onNumericChange { updateDistanceFromMeters(UnitConverter.convertLength(it, LengthUnit.FEET, LengthUnit.METERS), exclude = distFeetField) }
+    distKmField.onNumericChange { updateDistanceFromMeters(UnitConverter.convertLength(it, LengthUnit.KILOMETERS, LengthUnit.METERS), exclude = distKmField) }
+    distNmField.onNumericChange { updateDistanceFromMeters(UnitConverter.convertLength(it, LengthUnit.NAUTICAL_MILES, LengthUnit.METERS), exclude = distNmField) }
+    distSmField.onNumericChange { updateDistanceFromMeters(UnitConverter.convertLength(it, LengthUnit.STATUTE_MILES, LengthUnit.METERS), exclude = distSmField) }
+
+    angleDegField.onNumericChange { updateAngleFromDeg(it, exclude = angleDegField) }
+    angleRadField.onNumericChange { updateAngleFromDeg(UnitConverter.convertAngle(it, AngleUnit.RADIANS, AngleUnit.DEGREES), exclude = angleRadField) }
+
+    tempCField.onNumericChange { updateTempFromCelsius(it, exclude = tempCField) }
+    tempFField.onNumericChange { updateTempFromCelsius(UnitConverter.convertTemperature(it, TemperatureUnit.FAHRENHEIT, TemperatureUnit.CELSIUS), exclude = tempFField) }
+    tempKField.onNumericChange { updateTempFromCelsius(UnitConverter.convertTemperature(it, TemperatureUnit.KELVIN, TemperatureUnit.CELSIUS), exclude = tempKField) }
+
+    // Tab 1: Pressure
     val pressPanel = JPanel(GridBagLayout()).apply {
       border = BorderFactory.createEmptyBorder(10, 10, 10, 10)
       background = pal.panelSurface
@@ -1977,8 +2248,8 @@ object DesktopDialogs {
         autoSyncMetar = true
         val curQnh = controller.state.weather.qnhHpa?.toDouble() ?: 1013.25
         updating = true
-        qnhHpaField.text = String.format(Locale.US, "%.2f", curQnh)
-        qnhInHgField.text = String.format(Locale.US, "%.2f", UnitConverter.convertHpaToInHg(curQnh))
+        qnhHpaField.text = formatCleanCalcNumber(curQnh, 2)
+        qnhInHgField.text = formatCleanCalcNumber(UnitConverter.convertHpaToInHg(curQnh), 2)
         elevField.text = controller.state.station.elevationMeters.toString()
         updateDerived(curQnh)
         updating = false
@@ -2026,6 +2297,7 @@ object DesktopDialogs {
       gbc,
     )
 
+    // Tab 2: Speed (kt, m/s, km/h, mph)
     val speedPanel = JPanel(GridBagLayout()).apply {
       border = BorderFactory.createEmptyBorder(10, 10, 10, 10)
       background = pal.panelSurface
@@ -2053,15 +2325,14 @@ object DesktopDialogs {
     sgbc.gridx = 1; sgbc.weightx = 1.0
     speedPanel.add(speedMpsField, sgbc)
     sgbc.gridx = 2; sgbc.weightx = 0.0
-    val tafBtn = JButton("TAF").apply {
+    speedPanel.add(JButton("TAF").apply {
       val tafKt = UnitConverter.extractFirstWindSpeedKt(controller.state.weather.rawTaf)
       isEnabled = tafKt != null
       addActionListener {
         val k = UnitConverter.extractFirstWindSpeedKt(controller.state.weather.rawTaf) ?: return@addActionListener
         updateSpeedFromKt(k)
       }
-    }
-    speedPanel.add(tafBtn, sgbc)
+    }, sgbc)
 
     sgbc.gridx = 0; sgbc.gridy = 2; sgbc.weightx = 0.0
     speedPanel.add(JLabel(tr(lang, "Км/ч (km/h):", "km/h:", "km/sag:")), sgbc)
@@ -2072,9 +2343,14 @@ object DesktopDialogs {
       addActionListener { updateSpeedFromKt(0.0) }
     }, sgbc)
 
-    sgbc.gridx = 0; sgbc.gridy = 3; sgbc.gridwidth = 3
+    sgbc.gridx = 0; sgbc.gridy = 3; sgbc.weightx = 0.0
+    speedPanel.add(JLabel("mph:"), sgbc)
+    sgbc.gridx = 1; sgbc.weightx = 1.0
+    speedPanel.add(speedMphField, sgbc)
+
+    sgbc.gridx = 0; sgbc.gridy = 4; sgbc.gridwidth = 3
     speedPanel.add(speedSummaryLabel, sgbc)
-    sgbc.gridy = 4
+    sgbc.gridy = 5
     speedPanel.add(
       JPanel(WrapFlowLayout(FlowLayout.LEFT, 8, 4)).apply {
         isOpaque = false
@@ -2088,12 +2364,154 @@ object DesktopDialogs {
       sgbc,
     )
 
+    // Tab 3: Distance (m, ft, km, NM, SM)
+    val distPanel = JPanel(GridBagLayout()).apply {
+      border = BorderFactory.createEmptyBorder(10, 10, 10, 10)
+      background = pal.panelSurface
+    }
+    val dgbc = GridBagConstraints().apply {
+      insets = Insets(4, 5, 4, 5)
+      anchor = GridBagConstraints.WEST
+      fill = GridBagConstraints.HORIZONTAL
+    }
+    dgbc.gridx = 0; dgbc.gridy = 0; dgbc.weightx = 0.0
+    distPanel.add(JLabel(tr(lang, "Метры (m):", "Meters (m):", "Metr (m):")), dgbc)
+    dgbc.gridx = 1; dgbc.weightx = 1.0
+    distPanel.add(distMetersField, dgbc)
+    dgbc.gridx = 2; dgbc.weightx = 0.0
+    distPanel.add(JButton("MOR METAR").apply {
+      addActionListener {
+        val m = (controller.state.weather.visibilityMeters ?: 9999).toDouble()
+        updateDistanceFromMeters(m)
+      }
+    }, dgbc)
+
+    dgbc.gridx = 0; dgbc.gridy = 1; dgbc.weightx = 0.0
+    distPanel.add(JLabel(tr(lang, "Футы (ft):", "Feet (ft):", "Fut (ft):")), dgbc)
+    dgbc.gridx = 1; dgbc.weightx = 1.0
+    distPanel.add(distFeetField, dgbc)
+    dgbc.gridx = 2; dgbc.weightx = 0.0
+    distPanel.add(JButton(tr(lang, "Превыш.", "Elev.", "Beýik.")).apply {
+      addActionListener {
+        updateDistanceFromMeters(controller.state.station.elevationMeters.toDouble())
+      }
+    }, dgbc)
+
+    dgbc.gridx = 0; dgbc.gridy = 2; dgbc.weightx = 0.0
+    distPanel.add(JLabel(tr(lang, "Километры (km):", "Kilometers (km):", "Kilometr (km):")), dgbc)
+    dgbc.gridx = 1; dgbc.weightx = 1.0
+    distPanel.add(distKmField, dgbc)
+
+    dgbc.gridx = 0; dgbc.gridy = 3; dgbc.weightx = 0.0
+    distPanel.add(JLabel(tr(lang, "Морские мили (NM):", "Nautical Miles (NM):", "Deňiz mili (NM):")), dgbc)
+    dgbc.gridx = 1; dgbc.weightx = 1.0
+    distPanel.add(distNmField, dgbc)
+
+    dgbc.gridx = 0; dgbc.gridy = 4; dgbc.weightx = 0.0
+    distPanel.add(JLabel(tr(lang, "Сух. мили (SM):", "Statute Miles (SM):", "Gury ýer mili (SM):")), dgbc)
+    dgbc.gridx = 1; dgbc.weightx = 1.0
+    distPanel.add(distSmField, dgbc)
+
+    dgbc.gridx = 0; dgbc.gridy = 5; dgbc.gridwidth = 3
+    distPanel.add(distSummaryLabel, dgbc)
+
+    // Tab 4: Angle / Degrees
+    val anglePanel = JPanel(GridBagLayout()).apply {
+      border = BorderFactory.createEmptyBorder(10, 10, 10, 10)
+      background = pal.panelSurface
+    }
+    val agbc = GridBagConstraints().apply {
+      insets = Insets(5, 5, 5, 5)
+      anchor = GridBagConstraints.WEST
+      fill = GridBagConstraints.HORIZONTAL
+    }
+    agbc.gridx = 0; agbc.gridy = 0; agbc.weightx = 0.0
+    anglePanel.add(JLabel(tr(lang, "Градусы (°):", "Degrees (°):", "Gradus (°):")), agbc)
+    agbc.gridx = 1; agbc.weightx = 1.0
+    anglePanel.add(angleDegField, agbc)
+    agbc.gridx = 2; agbc.weightx = 0.0
+    anglePanel.add(JButton("+180°").apply {
+      addActionListener {
+        val deg = angleDegField.text.trim().replace(',', '.').toDoubleOrNull() ?: return@addActionListener
+        updateAngleFromDeg(UnitConverter.reciprocalCourse(deg))
+      }
+    }, agbc)
+
+    agbc.gridx = 0; agbc.gridy = 1; agbc.weightx = 0.0
+    anglePanel.add(JLabel(tr(lang, "Радианы (rad):", "Radians (rad):", "Radian (rad):")), agbc)
+    agbc.gridx = 1; agbc.weightx = 1.0
+    anglePanel.add(angleRadField, agbc)
+    agbc.gridx = 2; agbc.weightx = 0.0
+    anglePanel.add(JButton(tr(lang, "Курс ВПП", "RWY Hdg", "UGZ ugry")).apply {
+      addActionListener {
+        val hdg = controller.state.primaryRunwayCalc.headingDeg.toDouble()
+        updateAngleFromDeg(hdg)
+      }
+    }, agbc)
+
+    agbc.gridx = 0; agbc.gridy = 2; agbc.gridwidth = 3
+    anglePanel.add(angleSummaryLabel, agbc)
+
+    // Tab 5: Temperature
+    val tempPanel = JPanel(GridBagLayout()).apply {
+      border = BorderFactory.createEmptyBorder(10, 10, 10, 10)
+      background = pal.panelSurface
+    }
+    val tgbc = GridBagConstraints().apply {
+      insets = Insets(5, 5, 5, 5)
+      anchor = GridBagConstraints.WEST
+      fill = GridBagConstraints.HORIZONTAL
+    }
+    tgbc.gridx = 0; tgbc.gridy = 0; tgbc.weightx = 0.0
+    tempPanel.add(JLabel(tr(lang, "Цельсий (°C):", "Celsius (°C):", "Selsiý (°C):")), tgbc)
+    tgbc.gridx = 1; tgbc.weightx = 1.0
+    tempPanel.add(tempCField, tgbc)
+    tgbc.gridx = 2; tgbc.weightx = 0.0
+    tempPanel.add(JButton("METAR T°C").apply {
+      addActionListener {
+        val t = (controller.state.weather.temperatureC ?: 15).toDouble()
+        updateTempFromCelsius(t)
+      }
+    }, tgbc)
+
+    tgbc.gridx = 0; tgbc.gridy = 1; tgbc.weightx = 0.0
+    tempPanel.add(JLabel(tr(lang, "Фаренгейт (°F):", "Fahrenheit (°F):", "Farengeýt (°F):")), tgbc)
+    tgbc.gridx = 1; tgbc.weightx = 1.0
+    tempPanel.add(tempFField, tgbc)
+    tgbc.gridx = 2; tgbc.weightx = 0.0
+    tempPanel.add(JButton("METAR DP").apply {
+      addActionListener {
+        val dp = (controller.state.weather.dewPointC ?: 0).toDouble()
+        updateTempFromCelsius(dp)
+      }
+    }, tgbc)
+
+    tgbc.gridx = 0; tgbc.gridy = 2; tgbc.weightx = 0.0
+    tempPanel.add(JLabel(tr(lang, "Кельвин (K):", "Kelvin (K):", "Kelwin (K):")), tgbc)
+    tgbc.gridx = 1; tgbc.weightx = 1.0
+    tempPanel.add(tempKField, tgbc)
+    tgbc.gridx = 2; tgbc.weightx = 0.0
+    tempPanel.add(JButton("ISA +15°C").apply {
+      addActionListener { updateTempFromCelsius(15.0) }
+    }, tgbc)
+
+    tgbc.gridx = 0; tgbc.gridy = 3; tgbc.gridwidth = 3
+    tempPanel.add(tempSummaryLabel, tgbc)
+
     val tabs = javax.swing.JTabbedPane().apply {
-      addTab(tr(lang, "Давление (hPa / inHg / mmHg)", "Pressure (hPa / inHg / mmHg)", "Basyş (hPa / inHg / mmHg)"), pressPanel)
-      addTab(tr(lang, "Скорость (kt / м/с / км/ч)", "Wind Speed (kt / m/s / km/h)", "Tizlik (kt / m/s / km/sag)"), speedPanel)
+      addTab(tr(lang, "Давление", "Pressure", "Basyş"), pressPanel)
+      addTab(tr(lang, "Скорость", "Speed", "Tizlik"), speedPanel)
+      addTab(tr(lang, "Дистанция", "Distance", "Uzaklyk"), distPanel)
+      addTab(tr(lang, "Угол / °", "Angle / °", "Gradus / °"), anglePanel)
+      addTab(tr(lang, "Темп. °C", "Temp. °C", "Temp. °C"), tempPanel)
       addChangeListener {
-        speedModeSelected = selectedIndex == 1
-        activeField = if (speedModeSelected) speedKtField else qnhHpaField
+        activeField = when (selectedIndex) {
+          0 -> qnhHpaField
+          1 -> speedKtField
+          2 -> distMetersField
+          3 -> angleDegField
+          else -> tempCField
+        }
       }
     }
 
@@ -2110,21 +2528,25 @@ object DesktopDialogs {
               val cur = controller.state
               val curQnh = cur.weather.qnhHpa?.toDouble() ?: 1013.25
               updating = true
-              qnhHpaField.text = String.format(Locale.US, "%.2f", curQnh)
-              qnhInHgField.text = String.format(Locale.US, "%.2f", UnitConverter.convertHpaToInHg(curQnh))
+              qnhHpaField.text = formatCleanCalcNumber(curQnh, 2)
+              qnhInHgField.text = formatCleanCalcNumber(UnitConverter.convertHpaToInHg(curQnh), 2)
               elevField.text = cur.station.elevationMeters.toString()
               updateDerived(curQnh, cur.appLanguage)
               updating = false
               val mKt = UnitConverter.extractFirstWindSpeedKt(cur.weather.rawMetar) ?: cur.weather.wind.speedKt.toDouble()
               updateSpeedFromKt(mKt, curLang = cur.appLanguage)
+              updateDistanceFromMeters((cur.weather.visibilityMeters ?: cur.station.elevationMeters).toDouble())
+              updateAngleFromDeg((cur.weather.wind.directionDeg ?: cur.primaryRunwayCalc.headingDeg).toDouble(), curLang = cur.appLanguage)
+              updateTempFromCelsius((cur.weather.temperatureC ?: 15).toDouble())
               return@addActionListener
             }
+            val allowNeg = activeField === elevField || activeField === angleDegField || activeField === angleRadField || activeField === tempCField || activeField === tempFField
             val mapped = if (key == "±") "-" else key
             val curText = activeField.text
             activeField.text = if (mapped == "00") {
-              (curText + "00").take(8)
+              (curText + "00").take(10)
             } else {
-              UnitConverter.applyCalculatorKey(curText, mapped, allowNegative = activeField === elevField)
+              UnitConverter.applyCalculatorKey(curText, mapped, allowNegative = allowNeg, maxLength = 10)
             }
             activeField.requestFocusInWindow()
           }
@@ -2134,14 +2556,17 @@ object DesktopDialogs {
 
     updateDerived(initialQnh, lang)
     updateSpeedFromKt(initialKt, curLang = lang)
+    updateDistanceFromMeters(initialDistM)
+    updateAngleFromDeg(initialDeg, curLang = lang)
+    updateTempFromCelsius(initialTempC)
 
     val listener: (DesktopUiState) -> Unit = { nextState ->
       if (autoSyncMetar) {
         val nextQnh = nextState.weather.qnhHpa?.toDouble()
         if (nextQnh != null) {
           updating = true
-          qnhHpaField.text = String.format(Locale.US, "%.2f", nextQnh)
-          qnhInHgField.text = String.format(Locale.US, "%.2f", UnitConverter.convertHpaToInHg(nextQnh))
+          qnhHpaField.text = formatCleanCalcNumber(nextQnh, 2)
+          qnhInHgField.text = formatCleanCalcNumber(UnitConverter.convertHpaToInHg(nextQnh), 2)
           updateDerived(nextQnh, nextState.appLanguage)
           updating = false
         }
@@ -2842,6 +3267,15 @@ object DesktopDialogs {
       }
     }
 
+    val snowtamAlertCheck = JCheckBox(
+      tr(lang, "SNOWTAM / Сцепление ВПП и RVR", "SNOWTAM / Braking & RVR Alerts", "SNOWTAM / UGZ we RVR duýduryşy"),
+      cfg.snowtamAlertsEnabled,
+    )
+    val rvrMinSpinner = JSpinner(SpinnerNumberModel(cfg.rvrAlertMeters.coerceIn(150, 2000), 150, 2000, 50))
+    val minRwyccCombo = JComboBox(arrayOf("RWYCC ≤ 1", "RWYCC ≤ 2", "RWYCC ≤ 3", "RWYCC ≤ 4")).apply {
+      selectedIndex = (cfg.minRwyccAlert - 1).coerceIn(0, 3)
+    }
+
     val vfrCheck = JCheckBox(
       tr(lang, "Оповещения VFR (ПВП минимумы)", "VFR Alerts (Minimums)", "VFR duýduryşlary (Minimumlar)"),
       cfg.vfrAlertsEnabled,
@@ -2917,6 +3351,8 @@ object DesktopDialogs {
       }
       val selPreset = aircraftPresets.getOrElse(aircraftCombo.selectedIndex) { AircraftTypePreset.ATR_72 }
       val maxCrossKt = (maxCrosswindSpinner.value as? Int ?: cfg.maxCrosswindKt).coerceIn(5, 60)
+      val rvrLimitM = (rvrMinSpinner.value as? Int ?: cfg.rvrAlertMeters).coerceIn(150, 2000)
+      val minRwyccVal = (minRwyccCombo.selectedIndex + 1).coerceIn(1, 4)
       controller.updateAlertConfig(
         controller.state.alertConfig.copy(
           enabled = enabledCheck.isSelected,
@@ -2937,6 +3373,9 @@ object DesktopDialogs {
           vfrMinCeilingFeet = vCeil,
           vfrMaxWindKt = vWind,
           vfrMonitorAllFavorites = vfrAllCheck.isSelected,
+          snowtamAlertsEnabled = snowtamAlertCheck.isSelected,
+          rvrAlertMeters = rvrLimitM,
+          minRwyccAlert = minRwyccVal,
         ),
       )
     }
@@ -2960,6 +3399,9 @@ object DesktopDialogs {
     tableAlertCheck.addActionListener { applyAlertPrefs() }
     tableWindCombo.addActionListener { applyAlertPrefs() }
     tableVisCombo.addActionListener { applyAlertPrefs() }
+    snowtamAlertCheck.addActionListener { applyAlertPrefs() }
+    rvrMinSpinner.addChangeListener { applyAlertPrefs() }
+    minRwyccCombo.addActionListener { applyAlertPrefs() }
     vfrCheck.addActionListener { applyAlertPrefs() }
     vfrVisCombo.addActionListener { applyAlertPrefs() }
     vfrCeilCombo.addActionListener { applyAlertPrefs() }
@@ -3018,6 +3460,16 @@ object DesktopDialogs {
           add(tableWindCombo)
           add(JLabel(tr(lang, "Вид.:", "Vis.:", "Gör.:")))
           add(tableVisCombo)
+        },
+      )
+      add(
+        JPanel(WrapFlowLayout(FlowLayout.LEFT, 8, 3)).apply {
+          isOpaque = false
+          alignmentX = Component.LEFT_ALIGNMENT
+          add(snowtamAlertCheck)
+          add(JLabel(tr(lang, "RVR ≤ (м):", "RVR ≤ (m):", "RVR ≤ (m):")))
+          add(rvrMinSpinner)
+          add(minRwyccCombo)
         },
       )
       add(
@@ -3901,6 +4353,8 @@ object DesktopDialogs {
     visibilityUnit: VisibilityUnit = VisibilityUnit.METERS,
     isEnglish: Boolean = false,
     language: AppLanguage = if (isEnglish) AppLanguage.EN else AppLanguage.RU,
+    selectedRunwayIndex: Int = 0,
+    alertConfig: WeatherAlertConfig = WeatherAlertConfig(),
   ): List<Array<String>> {
     val w = weather.wind
     val wLabel = windLabel(windUnit, language)
@@ -3915,6 +4369,38 @@ object DesktopDialogs {
     val gust = w.gustKt?.let {
       " $gustWord ${UnitConverter.formatWindSpeedValue(it, windUnit)} $wLabel"
     }.orEmpty()
+    val windPeakKt = maxOf(w.speedKt, w.gustKt ?: w.speedKt)
+    val windLimitBreached = alertConfig.tableAlertsEnabled && windPeakKt >= alertConfig.tableWindAlertKt
+    val rwyPair = station.runways.getOrNull(selectedRunwayIndex) ?: station.runways.firstOrNull()
+    val xwNote = rwyPair?.let { pair ->
+      val calc = AviationWeatherParser.calculateRunwayComponents(
+        designator = pair.primaryDesignator,
+        runwayHeadingDeg = pair.primaryHeadingDeg,
+        wind = w,
+        frictionCoeff = weather.frictionCoeff,
+        rvrMeters = weather.rvrPrimaryMeters,
+      )
+      val gustXwKt = w.gustKt?.let { g ->
+        AviationWeatherParser.calculateRunwayComponents(
+          designator = pair.primaryDesignator,
+          runwayHeadingDeg = pair.primaryHeadingDeg,
+          wind = w.copy(speedKt = g),
+          frictionCoeff = weather.frictionCoeff,
+          rvrMeters = weather.rvrPrimaryMeters,
+        ).crosswindKt
+      }
+      val xwVal = String.format(Locale.US, "%.1f", UnitConverter.convertWindFromKnots(calc.crosswindKt, windUnit))
+      val hwVal = String.format(Locale.US, "%.1f", UnitConverter.convertWindFromKnots(calc.headwindKt, windUnit))
+      val xwExceeded = alertConfig.isCrosswindExceeded(calc.crosswindKt, gustXwKt)
+      val xwAlert = if (xwExceeded || windLimitBreached) " ⚠" else ""
+      " · ${pair.primaryDesignator}: HW $hwVal / XW $xwVal $wLabel$xwAlert"
+    }.orEmpty()
+    val windDetails = buildString {
+      if (w.variableFromDeg != null) append("${w.variableFromDeg}°..${w.variableToDeg}°")
+      append(xwNote)
+      if (xwNote.isEmpty() && windLimitBreached) append("⚠ ≥ ${alertConfig.tableWindAlertKt} kt")
+    }
+
     val (visVal, visUnit) = UnitConverter.formatVisibility(weather.visibilityMeters, weather.isCavok, visibilityUnit)
     val visUnitDisp = if (language != AppLanguage.RU && visUnit == "м") "m" else visUnit
     val visText = if (weather.isCavok) {
@@ -3927,6 +4413,14 @@ object DesktopDialogs {
       "--"
     } else {
       "$visVal $visUnitDisp"
+    }
+    val visBreached = alertConfig.tableAlertsEnabled && !weather.isCavok &&
+      (weather.visibilityMeters ?: Int.MAX_VALUE) <= alertConfig.tableVisibilityAlertMeters
+    val rvrBreached = alertConfig.snowtamAlertsEnabled &&
+      (weather.rvrPrimaryMeters ?: Int.MAX_VALUE) < alertConfig.rvrAlertMeters
+    val rvrPart = buildString {
+      weather.rvrPrimaryMeters?.let { append(" · RVR ${it}m") }
+      if (visBreached || rvrBreached) append(" ⚠")
     }
     val mWord = if (language == AppLanguage.RU) "м" else "m"
     val cloudText = if (weather.clouds.isEmpty()) {
@@ -3969,34 +4463,55 @@ object DesktopDialogs {
     } ?: "--"
     val tempText = weather.temperatureC?.let { "$it°C" } ?: "--"
     val dewText = weather.dewPointC?.let { "$it°C" } ?: "--"
+    val brakingAlert = com.example.domain.RunwayBrakingAnalyzer.evaluateDispatcherAlert(
+      weather = weather,
+      primaryRunwayDesignator = rwyPair?.primaryDesignator ?: "--",
+      alertConfig = alertConfig,
+      language = language,
+    )
+    val brakingPrimary = brakingAlert.brakingReport.primaryState.let { st ->
+      val rwyccStr = st.rwycc?.let { "RWYCC $it" } ?: "--"
+      val muStr = st.frictionCoeff?.let { String.format(Locale.US, "μ %.2f", it) } ?: "μ --"
+      "$rwyccStr · $muStr"
+    }
+    val brakingDetails = buildString {
+      append(brakingAlert.brakingReport.primaryState.localizedDeposit(language))
+      if (brakingAlert.isAlert) {
+        append(" · ⚠ ")
+        append(brakingAlert.reasons.joinToString("; "))
+      }
+    }
 
     return when (language) {
       AppLanguage.RU -> listOf(
         arrayOf("Время (UTC / Мест.)", "${weather.observationTimeUtc} / ${weather.localObsTime}", station.timezoneLabel, station.icao),
-        arrayOf("Ветер", "$dirStr, $spd $wLabel$gust", if (w.variableFromDeg != null) "${w.variableFromDeg}°..${w.variableToDeg}°" else "", ""),
-        arrayOf("Видимость", visText, weather.weatherPhenomena, ""),
+        arrayOf("Ветер", "$dirStr, $spd $wLabel$gust", windDetails, ""),
+        arrayOf("Видимость", visText, "${weather.weatherPhenomena}$rvrPart", ""),
         arrayOf("Облачность / ВНГО", cloudText, "ВНГО: $ceilVal $ceilUnitDisp", weather.ceilingCode ?: ""),
         arrayOf("Температура / Роса", "$tempText / $dewText", "Превышение: $elevText", ""),
         arrayOf("QNH / QFE", qnhPrimary, "QFE: $qfeText", weather.qnhHpa?.let { "Q$it" } ?: ""),
         arrayOf("Солнце (Восх. / Зак.)", "${weather.sunriseLocal} / ${weather.sunsetLocal}", weather.specialConditions, weather.sourceLabel),
+        arrayOf("SNOWTAM / Сцепление", brakingPrimary, brakingDetails, brakingAlert.brakingReport.primaryState.rawToken),
       )
       AppLanguage.EN -> listOf(
         arrayOf("Time (UTC / Local)", "${weather.observationTimeUtc} / ${weather.localObsTime}", station.timezoneLabel, station.icao),
-        arrayOf("Wind", "$dirStr, $spd $wLabel$gust", if (w.variableFromDeg != null) "${w.variableFromDeg}°..${w.variableToDeg}°" else "", ""),
-        arrayOf("Visibility", visText, weather.weatherPhenomena, ""),
+        arrayOf("Wind", "$dirStr, $spd $wLabel$gust", windDetails, ""),
+        arrayOf("Visibility", visText, "${weather.weatherPhenomena}$rvrPart", ""),
         arrayOf("Clouds / Ceiling", cloudText, "Ceiling: $ceilVal $ceilUnitDisp", weather.ceilingCode ?: ""),
         arrayOf("Temp / Dew Point", "$tempText / $dewText", "Elevation: $elevText", ""),
         arrayOf("QNH / QFE", qnhPrimary, "QFE: $qfeText", weather.qnhHpa?.let { "Q$it" } ?: ""),
         arrayOf("Sun (Rise / Set)", "${weather.sunriseLocal} / ${weather.sunsetLocal}", weather.specialConditions, weather.sourceLabel),
+        arrayOf("SNOWTAM / Braking", brakingPrimary, brakingDetails, brakingAlert.brakingReport.primaryState.rawToken),
       )
       AppLanguage.TK -> listOf(
         arrayOf("Wagt (UTC / Ýerli)", "${weather.observationTimeUtc} / ${weather.localObsTime}", station.timezoneLabel, station.icao),
-        arrayOf("Şemal", "$dirStr, $spd $wLabel$gust", if (w.variableFromDeg != null) "${w.variableFromDeg}°..${w.variableToDeg}°" else "", ""),
-        arrayOf("Görüş", visText, weather.weatherPhenomena, ""),
+        arrayOf("Şemal", "$dirStr, $spd $wLabel$gust", windDetails, ""),
+        arrayOf("Görüş", visText, "${weather.weatherPhenomena}$rvrPart", ""),
         arrayOf("Bulut / Aşaky araçäk", cloudText, "Araçäk: $ceilVal $ceilUnitDisp", weather.ceilingCode ?: ""),
         arrayOf("Temp. / Çyglylyk", "$tempText / $dewText", "Belentlik: $elevText", ""),
         arrayOf("QNH / QFE", qnhPrimary, "QFE: $qfeText", weather.qnhHpa?.let { "Q$it" } ?: ""),
         arrayOf("Gün (Dog. / Ýaş.)", "${weather.sunriseLocal} / ${weather.sunsetLocal}", weather.specialConditions, weather.sourceLabel),
+        arrayOf("SNOWTAM / Tormoz", brakingPrimary, brakingDetails, brakingAlert.brakingReport.primaryState.rawToken),
       )
     }
   }
@@ -4117,6 +4632,104 @@ object DesktopDialogs {
     )
     DesktopThemeHelper.applyThemeTree(dialog.contentPane, pal)
     dialog.isVisible = true
+  }
+}
+
+private class TafTimelineDesktopPanel : JPanel() {
+  private var timeline: com.example.domain.TafVisualTimeline =
+    com.example.domain.TafVisualTimeline(totalHours = 24, startHourUtc = 0, slots = emptyList())
+  private var palette: DesktopPalette = DayDesktopPalette
+  private var language: AppLanguage = AppLanguage.RU
+
+  init {
+    preferredSize = Dimension(420, 118)
+    minimumSize = Dimension(280, 96)
+  }
+
+  fun updateData(
+    timeline: com.example.domain.TafVisualTimeline,
+    pal: DesktopPalette,
+    lang: AppLanguage,
+  ) {
+    this.timeline = timeline
+    this.palette = pal
+    this.language = lang
+    isVisible = timeline.slots.isNotEmpty()
+    val rows = timeline.slots.size.coerceIn(1, 5)
+    val h = 36 + rows * 20
+    preferredSize = Dimension(420, h.coerceIn(84, 150))
+    background = pal.fieldBackground
+    border = BorderFactory.createLineBorder(pal.border, 1)
+    revalidate()
+    repaint()
+  }
+
+  override fun paintComponent(g: Graphics) {
+    super.paintComponent(g)
+    val pal = palette
+    val g2 = g.create() as Graphics2D
+    g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
+    g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON)
+
+    g2.color = pal.fieldBackground
+    g2.fillRect(0, 0, width, height)
+
+    val padL = 10
+    val padR = 10
+    val barLeft = 112
+    val barW = (width - barLeft - padR).coerceAtLeast(80)
+
+    g2.font = Font("Segoe UI", Font.BOLD, 11)
+    g2.color = pal.textSecondary
+    val title = com.example.domain.LocalizationManager.pick(
+      language,
+      "ПОЧАСОВАЯ ШКАЛА TAF (TEMPO / BECMG / FM)",
+      "TAF VISUAL TIMELINE (TEMPO / BECMG / FM)",
+      "TAF DÖWÜRLER ZOLAGY (TEMPO / BECMG / FM)",
+    )
+    g2.drawString(title, padL, 15)
+
+    // Hour axis ticks
+    g2.font = Font("Consolas", Font.BOLD, 10)
+    g2.color = pal.textMuted
+    val steps = 4
+    val totalH = timeline.totalHours.coerceAtLeast(1)
+    for (i in 0..steps) {
+      val off = (totalH * i) / steps
+      val lbl = "%02dZ".format((timeline.startHourUtc + off) % 24)
+      val x = barLeft + (barW * i / steps) - if (i == steps) 22 else 8
+      g2.drawString(lbl, x.coerceAtLeast(barLeft), 28)
+    }
+
+    var y = 34
+    timeline.slots.take(5).forEach { slot ->
+      val c = when (slot.severity) {
+        com.example.domain.TafTimelineSeverity.CRITICAL -> pal.tailwindNegative
+        com.example.domain.TafTimelineSeverity.HAZARD -> pal.metarAmber
+        com.example.domain.TafTimelineSeverity.CHANGE -> Color(2, 132, 199)
+        com.example.domain.TafTimelineSeverity.NORMAL -> pal.headwindPositive
+      }
+      g2.font = Font("Consolas", Font.BOLD, 10)
+      g2.color = c
+      g2.drawString("${slot.badgeLabel.take(10)} ${slot.startLabelUtc}", padL, y + 12)
+
+      // Track background
+      g2.color = pal.panelSurface
+      g2.fillRoundRect(barLeft, y + 2, barW, 13, 4, 4)
+
+      val sx = barLeft + ((slot.startHourOffset.toDouble() / totalH.toDouble()) * barW).toInt()
+      val sw = (((slot.endHourOffset - slot.startHourOffset).toDouble() / totalH.toDouble()) * barW).toInt().coerceAtLeast(14)
+      g2.color = c
+      g2.fillRoundRect(sx, y + 2, sw.coerceAtMost(barLeft + barW - sx), 13, 4, 4)
+
+      if (slot.hazardTags.isNotEmpty()) {
+        g2.color = Color.WHITE
+        g2.font = Font("Consolas", Font.BOLD, 9)
+        g2.drawString(slot.hazardTags.joinToString("/"), sx + 4, y + 12)
+      }
+      y += 20
+    }
+    g2.dispose()
   }
 }
 

@@ -60,12 +60,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.domain.RunwayBrakingAnalyzer
 import com.example.domain.TafParser
 import com.example.domain.UnitConverter
+import com.example.model.AircraftTypePreset
 import com.example.model.AirportStation
 import com.example.model.DecodedWeather
 import com.example.model.WeatherAlertConfig
 import com.example.model.WindSpeedUnit
+import com.example.ui.components.calculateRunwayWindComponents
 import com.example.ui.theme.LocalAppLanguage
 import com.example.ui.theme.LocalMeteoPalette
 import com.example.ui.theme.tr
@@ -132,6 +135,20 @@ fun ThresholdConfigScreen(
     weather.visibilityMeters <= alertConfig.tableVisibilityAlertMeters
   val tafWindTriggeredCount = decodedTafPreview.periods.count { it.isWindAlert }
   val tafVisTriggeredCount = decodedTafPreview.periods.count { it.isVisibilityAlert }
+  val primaryPair = station.runways.firstOrNull()
+  val primaryWindComp = remember(primaryPair, weather.wind) {
+    primaryPair?.let { calculateRunwayWindComponents(it.primaryHeadingDeg, weather.wind) }
+  }
+  val metarCrosswindTriggered = primaryWindComp != null &&
+    alertConfig.isCrosswindExceeded(primaryWindComp.crosswindKt, primaryWindComp.gustCrosswindKt)
+  val brakingAlert = remember(weather, primaryPair, alertConfig, lang) {
+    RunwayBrakingAnalyzer.evaluateDispatcherAlert(
+      weather = weather,
+      primaryRunwayDesignator = primaryPair?.primaryDesignator ?: "--",
+      alertConfig = alertConfig,
+      language = lang,
+    )
+  }
 
   Box(
     modifier = modifier
@@ -539,6 +556,249 @@ fun ThresholdConfigScreen(
           }
         }
 
+        // Crosswind Component & Aircraft Limit Card
+        Column(
+          verticalArrangement = Arrangement.spacedBy(10.dp),
+          modifier = Modifier
+            .fillMaxWidth()
+            .testTag("threshold_crosswind_card")
+            .background(palette.panelSurface)
+            .border(1.dp, palette.border)
+            .padding(12.dp),
+        ) {
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+              Text(
+                text = tr(
+                  "Лимит бокового ветра по типу ВС",
+                  "Aircraft Crosswind Component Limit",
+                  "Uçar görnüşi boýunça gapdal şemal çägi",
+                ),
+                color = palette.textPrimary,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Bold,
+              )
+              Text(
+                text = tr(
+                  "Выделяет превышение боковой составляющей на табло и в таблице",
+                  "Highlights crosswind limit breaches on board and weather table",
+                  "Gapdal şemal çäkden geçende tabloda we tablisada görkezýär",
+                ),
+                color = palette.textSecondary,
+                fontSize = 11.sp,
+              )
+            }
+            Switch(
+              checked = alertConfig.crosswindWarningEnabled,
+              onCheckedChange = { enabled ->
+                onUpdateAlertConfig(alertConfig.copy(crosswindWarningEnabled = enabled))
+              },
+              modifier = Modifier.testTag("threshold_crosswind_switch"),
+            )
+          }
+
+          val xwLimitDisp = UnitConverter.formatWindSpeedValue(alertConfig.maxCrosswindKt, windUnit)
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Text(
+              text = alertConfig.resolvedAircraftName(lang),
+              color = palette.textSecondary,
+              fontSize = 12.sp,
+              fontWeight = FontWeight.SemiBold,
+            )
+            Text(
+              text = "XW ≥ $xwLimitDisp ${windUnit.label} (${alertConfig.maxCrosswindKt} kt)",
+              color = palette.metarAmber,
+              fontSize = 13.sp,
+              fontFamily = FontFamily.Monospace,
+              fontWeight = FontWeight.ExtraBold,
+              modifier = Modifier.testTag("threshold_crosswind_value_label"),
+            )
+          }
+
+          FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+          ) {
+            listOf(
+              AircraftTypePreset.CESSNA_172,
+              AircraftTypePreset.AN_2,
+              AircraftTypePreset.ATR_72,
+              AircraftTypePreset.B738,
+              AircraftTypePreset.A320_B737,
+              AircraftTypePreset.B777_WIDE,
+            ).forEach { preset ->
+              val selected = alertConfig.aircraftTypeId == preset.id
+              ThresholdPresetChip(
+                text = "${preset.localizedDisplayName(lang)} (${preset.defaultMaxCrosswindKt}kt)",
+                selected = selected,
+                testTag = "threshold_aircraft_${preset.id}",
+                onClick = {
+                  onUpdateAlertConfig(
+                    alertConfig.copy(
+                      aircraftTypeId = preset.id,
+                      maxCrosswindKt = preset.defaultMaxCrosswindKt,
+                    ),
+                  )
+                },
+              )
+            }
+          }
+
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            IconButton(
+              onClick = {
+                onUpdateAlertConfig(alertConfig.copy(maxCrosswindKt = (alertConfig.maxCrosswindKt - 1).coerceIn(5, 60)))
+              },
+              modifier = Modifier
+                .size(48.dp)
+                .testTag("threshold_crosswind_minus")
+                .background(palette.buttonBackground, RoundedCornerShape(4.dp))
+                .border(1.dp, palette.border, RoundedCornerShape(4.dp)),
+            ) {
+              Icon(
+                imageVector = Icons.Filled.Remove,
+                contentDescription = tr("Уменьшить лимит бокового ветра", "Decrease crosswind limit"),
+                tint = palette.textPrimary,
+              )
+            }
+
+            Slider(
+              value = alertConfig.maxCrosswindKt.toFloat(),
+              onValueChange = { v ->
+                onUpdateAlertConfig(alertConfig.copy(maxCrosswindKt = v.roundToInt().coerceIn(5, 60)))
+              },
+              valueRange = 5f..60f,
+              modifier = Modifier
+                .weight(1f)
+                .testTag("threshold_crosswind_slider"),
+            )
+
+            IconButton(
+              onClick = {
+                onUpdateAlertConfig(alertConfig.copy(maxCrosswindKt = (alertConfig.maxCrosswindKt + 1).coerceIn(5, 60)))
+              },
+              modifier = Modifier
+                .size(48.dp)
+                .testTag("threshold_crosswind_plus")
+                .background(palette.buttonBackground, RoundedCornerShape(4.dp))
+                .border(1.dp, palette.border, RoundedCornerShape(4.dp)),
+            ) {
+              Icon(
+                imageVector = Icons.Filled.Add,
+                contentDescription = tr("Увеличить лимит бокового ветра", "Increase crosswind limit"),
+                tint = palette.textPrimary,
+              )
+            }
+          }
+        }
+
+        // SNOWTAM / Runway Braking & RVR Dispatcher Threshold Card
+        Column(
+          verticalArrangement = Arrangement.spacedBy(10.dp),
+          modifier = Modifier
+            .fillMaxWidth()
+            .testTag("threshold_snowtam_rvr_card")
+            .background(palette.panelSurface)
+            .border(1.dp, palette.border)
+            .padding(12.dp),
+        ) {
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+              Text(
+                text = tr(
+                  "SNOWTAM / Сцепление ВПП и минимум RVR",
+                  "SNOWTAM / Runway Braking & RVR Minimums",
+                  "SNOWTAM / UGZ tormozlanmasy we RVR minimumy",
+                ),
+                color = palette.textPrimary,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Bold,
+              )
+              Text(
+                text = tr(
+                  "Диспетчерское предупреждение при низком RWYCC, КСц < 0.36 или падении RVR",
+                  "Dispatcher alert when RWYCC drops, μ < 0.36, or RVR falls below limit",
+                  "RWYCC peselende, μ < 0.36 bolanda ýa-da RVR aşak düşende dispetçer duýduryşy",
+                ),
+                color = palette.textSecondary,
+                fontSize = 11.sp,
+              )
+            }
+            Switch(
+              checked = alertConfig.snowtamAlertsEnabled,
+              onCheckedChange = { enabled ->
+                onUpdateAlertConfig(alertConfig.copy(snowtamAlertsEnabled = enabled))
+              },
+              modifier = Modifier.testTag("threshold_snowtam_switch"),
+            )
+          }
+
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Text(
+              text = tr("Минимум RVR (м)", "RVR Minimum (m)", "RVR minimumy (m)"),
+              color = palette.textSecondary,
+              fontSize = 12.sp,
+              fontWeight = FontWeight.SemiBold,
+            )
+            Text(
+              text = "RVR ≤ ${alertConfig.rvrAlertMeters} ${tr("м", "m")} · RWYCC ≤ ${alertConfig.minRwyccAlert}",
+              color = palette.metarAmber,
+              fontSize = 12.5.sp,
+              fontFamily = FontFamily.Monospace,
+              fontWeight = FontWeight.ExtraBold,
+              modifier = Modifier.testTag("threshold_rvr_value_label"),
+            )
+          }
+
+          FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+          ) {
+            listOf(300, 550, 800, 1200).forEach { presetRvr ->
+              ThresholdPresetChip(
+                text = "RVR ≤ $presetRvr ${tr("м", "m")}",
+                selected = alertConfig.rvrAlertMeters == presetRvr,
+                testTag = "threshold_rvr_chip_$presetRvr",
+                onClick = { onUpdateAlertConfig(alertConfig.copy(rvrAlertMeters = presetRvr)) },
+              )
+            }
+          }
+
+          FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+          ) {
+            listOf(1, 2, 3, 4).forEach { rwyccLim ->
+              ThresholdPresetChip(
+                text = "RWYCC ≤ $rwyccLim",
+                selected = alertConfig.minRwyccAlert == rwyccLim,
+                testTag = "threshold_rwycc_chip_$rwyccLim",
+                onClick = { onUpdateAlertConfig(alertConfig.copy(minRwyccAlert = rwyccLim)) },
+              )
+            }
+          }
+        }
+
         // Live Preview Card against current station's METAR & TAF
         Column(
           verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -569,11 +829,30 @@ fun ThresholdConfigScreen(
             okText = tr("В норме", "Normal"),
           )
           HorizontalDivider(color = palette.border)
+          val curXwText = primaryWindComp?.let {
+            val valU = UnitConverter.convertWindFromKnots(it.crosswindKt, windUnit)
+            String.format(java.util.Locale.US, "%.1f %s", valU, windUnit.label)
+          } ?: "--"
+          val xwLimitDisp2 = UnitConverter.formatWindSpeedValue(alertConfig.maxCrosswindKt, windUnit)
+          PreviewStatusRow(
+            label = tr("Боковой ветер ${primaryPair?.primaryDesignator ?: ""} ($curXwText)", "Crosswind ${primaryPair?.primaryDesignator ?: ""} ($curXwText)"),
+            triggered = metarCrosswindTriggered,
+            triggerText = tr("ПРЕВЫШЕНИЕ (> $xwLimitDisp2 ${windUnit.label})", "EXCEEDED (> $xwLimitDisp2 ${windUnit.label})"),
+            okText = tr("В норме", "Normal"),
+          )
+          HorizontalDivider(color = palette.border)
           PreviewStatusRow(
             label = tr("METAR Видимость ($curVisText)", "METAR Visibility ($curVisText)"),
             triggered = metarVisTriggered,
             triggerText = tr("ТРЕВОГА (≤ ${alertConfig.tableVisibilityAlertMeters} м)", "ALERT (≤ ${alertConfig.tableVisibilityAlertMeters} m)"),
             okText = tr("В норме", "Normal"),
+          )
+          HorizontalDivider(color = palette.border)
+          PreviewStatusRow(
+            label = tr("SNOWTAM / Сцепление и RVR", "SNOWTAM / Braking & RVR"),
+            triggered = brakingAlert.isAlert,
+            triggerText = brakingAlert.reasons.firstOrNull() ?: brakingAlert.severityLabel,
+            okText = tr("ВПП и RVR в норме", "RWY & RVR normal"),
           )
           HorizontalDivider(color = palette.border)
           val tafAlertTotal = tafWindTriggeredCount + tafVisTriggeredCount
@@ -597,6 +876,11 @@ fun ThresholdConfigScreen(
                   tableAlertsEnabled = true,
                   tableWindAlertKt = 20,
                   tableVisibilityAlertMeters = 3000,
+                  crosswindWarningEnabled = true,
+                  maxCrosswindKt = AircraftTypePreset.fromId(alertConfig.aircraftTypeId).defaultMaxCrosswindKt,
+                  rvrAlertMeters = 550,
+                  minRwyccAlert = 3,
+                  snowtamAlertsEnabled = true,
                 ),
               )
             },
@@ -611,7 +895,7 @@ fun ThresholdConfigScreen(
               modifier = Modifier.size(16.dp),
             )
             Spacer(modifier = Modifier.size(6.dp))
-            Text(tr("Сбросить (20 kt / 3000 м)", "Reset (20 kt / 3000 m)"), fontSize = 12.sp)
+            Text(tr("Сбросить пороги", "Reset defaults", "Aslyna gaýtar"), fontSize = 12.sp)
           }
 
           Button(

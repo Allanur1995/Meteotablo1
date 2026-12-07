@@ -729,6 +729,68 @@ class AviationWeatherNetworkManager(
       .take(25)
   }
 
+  suspend fun fetchActiveNotams(
+    station: AirportStation,
+    language: com.example.model.AppLanguage = com.example.model.AppLanguage.RU,
+    logs: MutableList<String> = mutableListOf(),
+  ): List<com.example.model.NotamNotice> {
+    val cleanIcao = station.icao.trim().uppercase(Locale.US)
+    if (cleanIcao.length != 4) return emptyList()
+
+    val collected = mutableListOf<com.example.model.NotamNotice>()
+
+    // 1. FAA DINS Raw ICAO NOTAM Retrieval (standard ICAO A/Q/B/C/E/F/G blocks)
+    runCatching {
+      val faaUrl =
+        "https://www.notams.faa.gov/dinsQueryWeb/queryRetrievalMapAction.do?reportType=Raw&retrieveLocId=$cleanIcao&actionType=notamRetrievalByICAOs"
+      logs.add("GET FAA DINS NOTAM ($cleanIcao)")
+      val resp = api.fetchRawTextFeed(faaUrl)
+      logs.add("FAA NOTAM HTTP ${resp.code()}")
+      if (resp.isSuccessful) {
+        val body = resp.body()?.string().orEmpty()
+        collected.addAll(
+          com.example.domain.NotamFeedParser.parseFeed(
+            rawFeed = body,
+            station = station,
+            sourceLabel = "FAA NOTAM ($cleanIcao)",
+            language = language,
+            onlyRelevantToStation = true,
+          ),
+        )
+      }
+    }.onFailure { err ->
+      logs.add("FAA NOTAM ошибка: ${err.message ?: err::class.simpleName}")
+    }
+
+    // 2. Public JSON NOTAM feed fallback (aviationweather.gov / autorouter-compatible structure)
+    if (collected.isEmpty()) {
+      runCatching {
+        val awcNotamUrl = "${DEFAULT_AWC_BASE_URL}api/data/notam?ids=$cleanIcao&format=json"
+        logs.add("GET api/data/notam?ids=$cleanIcao")
+        val resp = api.fetchRawTextFeed(awcNotamUrl)
+        logs.add("AWC NOTAM HTTP ${resp.code()}")
+        if (resp.isSuccessful) {
+          val body = resp.body()?.string().orEmpty()
+          collected.addAll(
+            com.example.domain.NotamFeedParser.parseFeed(
+              rawFeed = body,
+              station = station,
+              sourceLabel = "aviationweather.gov NOTAM",
+              language = language,
+              onlyRelevantToStation = true,
+            ),
+          )
+        }
+      }.onFailure { err ->
+        logs.add("AWC NOTAM ошибка: ${err.message ?: err::class.simpleName}")
+      }
+    }
+
+    return collected
+      .distinctBy { "${it.id}_${it.locationIcao}_${it.rawText.take(64)}" }
+      .take(40)
+  }
+
   companion object {
     const val DEFAULT_AWC_BASE_URL = "https://aviationweather.gov/"
 

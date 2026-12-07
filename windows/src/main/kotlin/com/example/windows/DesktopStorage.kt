@@ -292,10 +292,9 @@ class DesktopUnitPreferencesStorage(
       com.example.model.VisibilityUnit.METERS
     }
     val autoRefreshEnabled = props.getProperty(KEY_AUTO_REFRESH_ENABLED, "true").toBooleanStrictOrNull() ?: true
-    val intervalMin = com.example.data.AutoRefreshInterval.fromMinutes(
-      props.getProperty(KEY_AUTO_REFRESH_MINUTES, com.example.data.AutoRefreshInterval.ONE_MIN.minutes.toString()).toIntOrNull()
-        ?: com.example.data.AutoRefreshInterval.ONE_MIN.minutes,
-    ).minutes
+    val rawMin = props.getProperty(KEY_AUTO_REFRESH_MINUTES, com.example.data.AutoRefreshInterval.ONE_MIN.minutes.toString()).toIntOrNull()
+    val rawSec = props.getProperty(KEY_AUTO_REFRESH_SECONDS, null)?.toIntOrNull()
+    val resolvedInterval = com.example.data.AutoRefreshInterval.resolve(rawSec, rawMin)
     val isNightMode = props.getProperty(KEY_NIGHT_MODE, "false").toBooleanStrictOrNull() ?: false
     val themeMode = com.example.model.CockpitThemeMode.fromId(
       props.getProperty(KEY_THEME_MODE, null),
@@ -311,13 +310,14 @@ class DesktopUnitPreferencesStorage(
       windUnit = windUnit,
       pressureUnit = pressureUnit,
       autoRefreshEnabled = autoRefreshEnabled,
-      autoRefreshIntervalMinutes = intervalMin,
+      autoRefreshIntervalMinutes = resolvedInterval.minutes,
       isNightMode = themeMode.isNight,
       cloudAltitudeUnit = cloudAltitudeUnit,
       visibilityUnit = visibilityUnit,
       themeMode = themeMode,
       preferredNightTheme = preferredNightTheme,
       appLanguage = appLanguage,
+      autoRefreshIntervalSeconds = resolvedInterval.seconds,
     )
   }
 
@@ -328,10 +328,9 @@ class DesktopUnitPreferencesStorage(
     props.setProperty(KEY_CLOUD_ALTITUDE_UNIT, preferences.cloudAltitudeUnit.name)
     props.setProperty(KEY_VISIBILITY_UNIT, preferences.visibilityUnit.name)
     props.setProperty(KEY_AUTO_REFRESH_ENABLED, preferences.autoRefreshEnabled.toString())
-    props.setProperty(
-      KEY_AUTO_REFRESH_MINUTES,
-      com.example.data.AutoRefreshInterval.fromMinutes(preferences.autoRefreshIntervalMinutes).minutes.toString(),
-    )
+    val validInterval = preferences.resolvedAutoRefreshInterval()
+    props.setProperty(KEY_AUTO_REFRESH_MINUTES, validInterval.minutes.toString())
+    props.setProperty(KEY_AUTO_REFRESH_SECONDS, validInterval.seconds.toString())
     val resolvedTheme = preferences.resolvedThemeMode()
     props.setProperty(KEY_NIGHT_MODE, resolvedTheme.isNight.toString())
     props.setProperty(KEY_THEME_MODE, resolvedTheme.id)
@@ -347,6 +346,7 @@ class DesktopUnitPreferencesStorage(
     const val KEY_VISIBILITY_UNIT = "pref_visibility_unit"
     const val KEY_AUTO_REFRESH_ENABLED = "pref_auto_refresh_enabled"
     const val KEY_AUTO_REFRESH_MINUTES = "pref_auto_refresh_minutes"
+    const val KEY_AUTO_REFRESH_SECONDS = "pref_auto_refresh_seconds"
     const val KEY_NIGHT_MODE = "pref_night_mode"
     const val KEY_THEME_MODE = "pref_cockpit_theme_mode"
     const val KEY_PREFERRED_NIGHT_THEME = "pref_preferred_night_theme"
@@ -469,6 +469,12 @@ class DesktopWeatherCacheStorage(
     props.setProperty("$clean.runways", com.example.data.RunwayPairSerializer.serialize(station.runways))
     saveProps(cacheFile, props)
   }
+
+  override suspend fun clearAll() {
+    val props = loadProps(cacheFile)
+    props.clear()
+    saveProps(cacheFile, props)
+  }
 }
 
 class DesktopAirportRunwaysStorage(
@@ -505,6 +511,30 @@ class DesktopAirportRunwaysStorage(
     const val KEY_CUSTOM_RUNWAYS = "custom_airport_runways_json"
   }
 }
+
+class DesktopFavoriteRunwaysStorage(
+  private val configFile: File = defaultDesktopConfigFile(),
+) : com.example.data.FavoriteRunwaysStorage {
+
+  override fun loadFavoriteRunways(): List<com.example.model.FavoriteRunway> {
+    val props = loadProps(configFile)
+    return com.example.data.FavoriteRunwaysSerializer.fromJson(props.getProperty(KEY_FAVORITE_RUNWAYS, null))
+  }
+
+  override fun saveFavoriteRunways(runways: List<com.example.model.FavoriteRunway>) {
+    val props = loadProps(configFile)
+    props.setProperty(
+      KEY_FAVORITE_RUNWAYS,
+      com.example.data.FavoriteRunwaysSerializer.toJson(runways),
+    )
+    saveProps(configFile, props)
+  }
+
+  private companion object {
+    const val KEY_FAVORITE_RUNWAYS = "favorite_runways_json"
+  }
+}
+
 
 
 

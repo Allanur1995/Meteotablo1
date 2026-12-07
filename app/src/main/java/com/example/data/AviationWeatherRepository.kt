@@ -346,22 +346,34 @@ DataSourceMode.AUTO_IP_FIRST -> {
     if (serverConfig.url.isBlank()) {
       return null to "Параметры ведомственного сервера не заданы"
     }
-    val outcome = customServerClient.fetchMetarAndTaf(icao, serverConfig)
-    logs.addAll(outcome.logs)
-    val customMetar = outcome.rawMetar
-    if (!customMetar.isNullOrBlank()) {
-      val finalTaf = outcome.rawTaf ?: "TAF $icao — нет данных"
-      val decoded = AviationWeatherParser.parse(
-        rawMetarInput = customMetar,
-        rawTafInput = finalTaf,
-        station = station,
-        sourceLabel = "ведомственный сервер",
-        language = language,
-      )
-      logs.add("Успешно декодирован $icao (ведомственный сервер, ${decoded.observationTimeUtc})")
-      return FetchResult(decoded, station, logs) to null
+    return try {
+      val outcome = kotlinx.coroutines.withTimeout(15_000L) {
+        customServerClient.fetchMetarAndTaf(icao, serverConfig)
+      }
+      logs.addAll(outcome.logs)
+      val customMetar = outcome.rawMetar
+      if (!customMetar.isNullOrBlank()) {
+        val finalTaf = outcome.rawTaf ?: "TAF $icao — нет данных"
+        val decoded = AviationWeatherParser.parse(
+          rawMetarInput = customMetar,
+          rawTafInput = finalTaf,
+          station = station,
+          sourceLabel = "ведомственный сервер",
+          language = language,
+        )
+        logs.add("Успешно декодирован $icao (ведомственный сервер, ${decoded.observationTimeUtc})")
+        FetchResult(decoded, station, logs) to null
+      } else {
+        null to (outcome.errorMessage ?: "Нет данных для $icao на ведомственном сервере")
+      }
+    } catch (e: kotlinx.coroutines.CancellationException) {
+      if (e is kotlinx.coroutines.TimeoutCancellationException) {
+        logs.add("Таймаут ведомственного сервера (15с)")
+        null to "Превышено время ожидания ведомственного сервера (15с)"
+      } else {
+        throw e
+      }
     }
-    return null to (outcome.errorMessage ?: "Нет данных для $icao на ведомственном сервере")
   }
 
   private suspend fun fetchFromInternetSites(
@@ -525,6 +537,48 @@ DataSourceMode.AUTO_IP_FIRST -> {
         return@runCatching emptyList()
       }
       publicNetworkManager.fetchActiveSigmets(station = station)
+    }
+  }
+
+  suspend fun fetchActiveNotams(
+    station: AirportStation,
+    serverConfig: ServerConfig = ServerConfig(),
+    language: AppLanguage = AppLanguage.RU,
+  ): Result<List<com.example.model.NotamNotice>> = withContext(Dispatchers.IO) {
+    runCatching {
+      val mode = serverConfig.resolvedMode()
+      val merged = mutableListOf<com.example.model.NotamNotice>()
+
+      if (mode != DataSourceMode.INTERNET_ONLY) {
+        val (ipNotices, _) = customServerClient.fetchNotams(
+          station = station,
+          config = serverConfig,
+          language = language,
+        )
+        merged.addAll(ipNotices)
+      }
+
+      if (mode != DataSourceMode.IP_ONLY &&
+        (serverConfig.useAviationWeatherGov || serverConfig.useNoaaTgftp || serverConfig.useVatsimMetar)
+      ) {
+        val internetNotices = publicNetworkManager.fetchActiveNotams(
+          station = station,
+          language = language,
+        )
+        merged.addAll(internetNotices)
+      }
+
+      merged
+        .distinctBy { "${it.id}_${it.locationIcao}_${it.rawText.take(64)}" }
+        .sortedWith(
+          compareBy<com.example.model.NotamNotice>(
+            { !it.isRelevantToSelectedStation },
+            { it.severity.ordinal },
+            { !it.isImportantHighlight },
+            { it.affectedRunways.isEmpty() },
+            { it.id },
+          ),
+        )
     }
   }
 }

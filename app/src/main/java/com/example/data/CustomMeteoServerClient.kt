@@ -429,6 +429,91 @@ class CustomMeteoServerClient {
     }
   }
 
+  suspend fun fetchNotams(
+    station: com.example.model.AirportStation,
+    config: ServerConfig,
+    language: com.example.model.AppLanguage = com.example.model.AppLanguage.RU,
+  ): Pair<List<com.example.model.NotamNotice>, List<String>> {
+    val logs = mutableListOf<String>()
+    val cleanIcao = station.icao.trim().uppercase()
+    val hostLabel = com.example.domain.LocalizationManager.pick(
+      language,
+      "ведомственный сервер",
+      "departmental server",
+      "pudaklaýyn serwer",
+    )
+    return try {
+      val (session, authErr) = openAuthenticatedSessionDocs(cleanIcao, config, logs)
+      if (session == null) {
+        if (!authErr.isNullOrBlank()) logs.add("NOTAM $cleanIcao ($hostLabel): $authErr")
+        return emptyList<com.example.model.NotamNotice>() to logs
+      }
+
+      val docsToScan = linkedMapOf<String, String>()
+      session.inspectedDocs.forEach { (url, body) ->
+        if (body.isNotBlank()) docsToScan[url.toString()] = body
+      }
+
+      val notamHrefRegex = Regex("(?:NOTAM|NTM|WO|BULLETIN|WMA|AFTN)", RegexOption.IGNORE_CASE)
+      val candidateUrls = linkedSetOf<String>()
+      session.inspectedDocs.forEach { (docUrl, docBody) ->
+        for (match in anchorRegex.findAll(docBody)) {
+          val attrs = match.groupValues[1]
+          val linkText = stripHtml(match.groupValues[2]).trim()
+          val target = resolveAnchorTarget(attrs) ?: continue
+          val resolved = docUrl.resolve(target)?.toString() ?: continue
+          if (excludedAssetExtensions.any { resolved.substringBefore('?').endsWith(it, ignoreCase = true) }) continue
+          val combined = "$linkText $resolved"
+          if (notamHrefRegex.containsMatchIn(combined) ||
+            combined.contains(cleanIcao, ignoreCase = true) ||
+            combined.contains(cleanIcao.take(2), ignoreCase = true)
+          ) {
+            candidateUrls.add(resolved)
+          }
+        }
+      }
+
+      session.candidates
+        .filter { candidate ->
+          notamHrefRegex.containsMatchIn("${candidate.label} ${candidate.url}") ||
+            candidate.kind == BulletinKind.GENERAL
+        }
+        .take(12)
+        .forEach { c -> candidateUrls.add(c.url) }
+
+      candidateUrls.add("${session.baseDirUrlStr}notam?icao=$cleanIcao")
+      candidateUrls.add("${session.baseDirUrlStr}notams?icao=$cleanIcao")
+
+      candidateUrls.take(12).forEach { url ->
+        if (url in docsToScan) return@forEach
+        val resp = runCatching { session.api.fetchPage(url) }.getOrNull() ?: return@forEach
+        if (!resp.isSuccessful) return@forEach
+        val body = readBody(resp)
+        if (body.isNotBlank() && !isLoginFormHtml(body)) {
+          docsToScan[url] = body
+        }
+      }
+
+      val notices = docsToScan.values
+        .flatMap { body ->
+          com.example.domain.NotamFeedParser.parseFeed(
+            rawFeed = body,
+            station = station,
+            sourceLabel = hostLabel,
+            language = language,
+            onlyRelevantToStation = true,
+          )
+        }
+        .distinctBy { "${it.id}_${it.locationIcao}_${it.rawText.take(64)}" }
+
+      logs.add("NOTAM ($hostLabel) для $cleanIcao: ${notices.size}")
+      notices to logs
+    } catch (e: Exception) {
+      logs.add("NOTAM ошибка ($hostLabel): ${sanitizeIpFromMessage(e.message ?: e::class.simpleName ?: "error")}")
+      emptyList<com.example.model.NotamNotice>() to logs
+    }
+  }
+
   suspend fun fetchMetarAndTaf(icao: String, config: ServerConfig): CustomFetchOutcome {
     val logs = mutableListOf<String>()
     val cleanIcao = icao.trim().uppercase()

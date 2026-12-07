@@ -60,7 +60,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.domain.AirportMapProjection
 import com.example.domain.FlightCategory
+import com.example.domain.RunwayBrakingAnalyzer
 import com.example.domain.TafParser
+import com.example.domain.TafTimelineSeverity
 import com.example.domain.UnitConverter
 import com.example.model.AirportStation
 import com.example.model.AppLanguage
@@ -138,6 +140,7 @@ fun AviationWeatherTable(
   onToggleVisibilityUnit: (() -> Unit)? = null,
   onSelectUnitSystem: ((UnitSystem) -> Unit)? = null,
   onOpenThresholdConfig: (() -> Unit)? = null,
+  activeRunwayIndex: Int = 0,
 ) {
   val palette = LocalMeteoPalette.current
   val lang = LocalAppLanguage.current
@@ -146,8 +149,8 @@ fun AviationWeatherTable(
   val flightCategory = remember(weather) {
     AirportMapProjection.evaluateFlightCategory(weather)
   }
-  val metarRows = remember(station, weather, windUnit, pressureUnit, cloudAltitudeUnit, visibilityUnit, alertConfig, lang) {
-    buildAviationMetarRows(station, weather, windUnit, pressureUnit, cloudAltitudeUnit, visibilityUnit, alertConfig, lang)
+  val metarRows = remember(station, weather, windUnit, pressureUnit, cloudAltitudeUnit, visibilityUnit, alertConfig, lang, activeRunwayIndex) {
+    buildAviationMetarRows(station, weather, windUnit, pressureUnit, cloudAltitudeUnit, visibilityUnit, alertConfig, lang, activeRunwayIndex)
   }
   val decodedTaf = remember(weather.rawTaf, windUnit, alertConfig, pressureUnit, cloudAltitudeUnit, visibilityUnit, lang) {
     TafParser.parse(weather.rawTaf, windUnit, alertConfig, pressureUnit, cloudAltitudeUnit, visibilityUnit, lang)
@@ -344,7 +347,9 @@ fun AviationWeatherTable(
     }
     val tafWindAlertCount = remember(decodedTaf) { decodedTaf.periods.count { it.isWindAlert } }
     val tafVisAlertCount = remember(decodedTaf) { decodedTaf.periods.count { it.isVisibilityAlert } }
-    if (alertConfig.tableAlertsEnabled && (metarAlertLabels.isNotEmpty() || tafWindAlertCount > 0 || tafVisAlertCount > 0)) {
+    if ((alertConfig.tableAlertsEnabled || alertConfig.crosswindWarningEnabled || alertConfig.snowtamAlertsEnabled) &&
+      (metarAlertLabels.isNotEmpty() || tafWindAlertCount > 0 || tafVisAlertCount > 0)
+    ) {
       val summaryParts = buildList {
         addAll(metarAlertLabels)
         if (tafWindAlertCount > 0) add(tr("TAF ветер ($tafWindAlertCount)", "TAF wind ($tafWindAlertCount)"))
@@ -767,6 +772,13 @@ private fun TafStructuredSection(
         )
       }
       else -> {
+        // Hourly Visual Timeline Strip for TEMPO / BECMG / FM & Hazards
+        TafVisualTimelineBar(
+          decodedTaf = decodedTaf,
+          alertConfig = alertConfig,
+        )
+        HorizontalDivider(thickness = 0.8.dp, color = palette.border)
+
         // Table Column Header for TAF rows
         Row(
           verticalAlignment = Alignment.CenterVertically,
@@ -807,6 +819,168 @@ private fun TafStructuredSection(
           if (index < decodedTaf.periods.lastIndex) {
             HorizontalDivider(thickness = 0.8.dp, color = palette.border)
           }
+        }
+      }
+    }
+  }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun TafVisualTimelineBar(
+  decodedTaf: DecodedTaf,
+  alertConfig: WeatherAlertConfig,
+  modifier: Modifier = Modifier,
+) {
+  val palette = LocalMeteoPalette.current
+  val timeline = remember(decodedTaf, alertConfig) {
+    TafParser.buildVisualTimeline(decodedTaf, alertConfig)
+  }
+  if (timeline.slots.isEmpty()) return
+
+  Column(
+    verticalArrangement = Arrangement.spacedBy(6.dp),
+    modifier = modifier
+      .fillMaxWidth()
+      .testTag("taf_visual_timeline")
+      .background(palette.fieldBackground)
+      .padding(horizontal = 12.dp, vertical = 10.dp),
+  ) {
+    Row(
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.SpaceBetween,
+      modifier = Modifier.fillMaxWidth(),
+    ) {
+      Text(
+        text = tr("ПОЧАСОВАЯ ШКАЛА TAF (TEMPO / BECMG / FM)", "TAF VISUAL TIMELINE (TEMPO / BECMG / FM)", "TAF DÖWÜRLER ZOLAGY (TEMPO / BECMG / FM)"),
+        color = palette.textSecondary,
+        fontSize = 10.5.sp,
+        fontWeight = FontWeight.ExtraBold,
+        letterSpacing = 0.5.sp,
+      )
+      Text(
+        text = "${timeline.slots.first().startLabelUtc} → ${timeline.slots.first().endLabelUtc} (${timeline.totalHours}h)",
+        color = palette.textMuted,
+        fontSize = 10.sp,
+        fontFamily = FontFamily.Monospace,
+      )
+    }
+
+    // Hour axis ruler ticks
+    Row(
+      horizontalArrangement = Arrangement.SpaceBetween,
+      modifier = Modifier.fillMaxWidth(),
+    ) {
+      val stepCount = 4
+      for (i in 0..stepCount) {
+        val hOff = (timeline.totalHours * i) / stepCount
+        val hUtc = (timeline.startHourUtc + hOff) % 24
+        Text(
+          text = "%02dZ".format(hUtc),
+          color = palette.textMuted,
+          fontSize = 9.5.sp,
+          fontFamily = FontFamily.Monospace,
+          fontWeight = FontWeight.Bold,
+        )
+      }
+    }
+
+    timeline.slots.forEachIndexed { idx, slot ->
+      val barColor = when (slot.severity) {
+        TafTimelineSeverity.CRITICAL -> palette.tailwindNegative
+        TafTimelineSeverity.HAZARD -> palette.metarAmber
+        TafTimelineSeverity.CHANGE -> Color(0xFF0284C7)
+        TafTimelineSeverity.NORMAL -> palette.headwindPositive
+      }
+      val startFrac = (slot.startHourOffset.toFloat() / timeline.totalHours.toFloat()).coerceIn(0f, 0.96f)
+      val widthFrac = ((slot.endHourOffset - slot.startHourOffset).toFloat() / timeline.totalHours.toFloat()).coerceIn(0.06f, 1f - startFrac)
+      val endSpaceFrac = (1f - startFrac - widthFrac).coerceAtLeast(0f)
+
+      Column(
+        verticalArrangement = Arrangement.spacedBy(3.dp),
+        modifier = Modifier
+          .fillMaxWidth()
+          .background(palette.secondaryFieldBackground.copy(alpha = 0.55f), RoundedCornerShape(4.dp))
+          .border(0.8.dp, if (slot.severity == TafTimelineSeverity.CRITICAL || slot.severity == TafTimelineSeverity.HAZARD) barColor else palette.border, RoundedCornerShape(4.dp))
+          .padding(horizontal = 8.dp, vertical = 5.dp),
+      ) {
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.SpaceBetween,
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+          ) {
+            Text(
+              text = slot.badgeLabel,
+              color = Color.White,
+              fontSize = 9.5.sp,
+              fontFamily = FontFamily.Monospace,
+              fontWeight = FontWeight.ExtraBold,
+              modifier = Modifier
+                .background(barColor, RoundedCornerShape(3.dp))
+                .padding(horizontal = 5.dp, vertical = 1.dp),
+            )
+            Text(
+              text = "${slot.startLabelUtc}–${slot.endLabelUtc}",
+              color = palette.textPrimary,
+              fontSize = 10.5.sp,
+              fontFamily = FontFamily.Monospace,
+              fontWeight = FontWeight.Bold,
+            )
+          }
+
+          FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+          ) {
+            slot.hazardTags.forEach { tag ->
+              Text(
+                text = tag,
+                color = barColor,
+                fontSize = 9.5.sp,
+                fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.ExtraBold,
+                modifier = Modifier
+                  .background(barColor.copy(alpha = 0.14f), RoundedCornerShape(3.dp))
+                  .border(0.8.dp, barColor, RoundedCornerShape(3.dp))
+                  .padding(horizontal = 4.dp, vertical = 1.dp),
+              )
+            }
+          }
+        }
+
+        // Proportional color bar across validity window
+        Row(
+          modifier = Modifier
+            .fillMaxWidth()
+            .height(9.dp)
+            .clip(RoundedCornerShape(3.dp))
+            .background(palette.panelSurface),
+        ) {
+          if (startFrac > 0.005f) {
+            Spacer(modifier = Modifier.weight(startFrac))
+          }
+          Box(
+            modifier = Modifier
+              .weight(widthFrac)
+              .fillMaxHeight()
+              .background(barColor),
+          )
+          if (endSpaceFrac > 0.005f) {
+            Spacer(modifier = Modifier.weight(endSpaceFrac))
+          }
+        }
+
+        if (slot.summaryText.isNotBlank()) {
+          Text(
+            text = slot.summaryText,
+            color = palette.textSecondary,
+            fontSize = 10.5.sp,
+            maxLines = 1,
+          )
         }
       }
     }
@@ -1234,6 +1408,7 @@ private fun buildAviationMetarRows(
   visibilityUnit: VisibilityUnit = VisibilityUnit.METERS,
   alertConfig: WeatherAlertConfig = WeatherAlertConfig(),
   language: AppLanguage = AppLanguage.RU,
+  activeRunwayIndex: Int = 0,
 ): List<MetarTableRowModel> {
   fun l(ru: String, en: String, tk: String? = null): String = when (language) {
     AppLanguage.RU -> ru
@@ -1268,6 +1443,21 @@ private fun buildAviationMetarRows(
   val windSpeedPrimary = "$activeSpeed ${windUnit.label}"
   val allWindConversions = "$speedKt kt · $speedMps ${l("м/с", "m/s")} · $speedKph ${l("км/ч", "km/h")}"
 
+  val activePair = station.runways.getOrNull(activeRunwayIndex) ?: station.runways.firstOrNull()
+  val primaryComp = activePair?.let { calculateRunwayWindComponents(it.primaryHeadingDeg, weather.wind) }
+  val recipComp = activePair?.let { calculateRunwayWindComponents(it.reciprocalHeadingDeg, weather.wind) }
+  val crosswindExceeded = primaryComp != null && recipComp != null && (
+    alertConfig.isCrosswindExceeded(primaryComp.crosswindKt, primaryComp.gustCrosswindKt) ||
+      alertConfig.isCrosswindExceeded(recipComp.crosswindKt, recipComp.gustCrosswindKt)
+    )
+  val crosswindLine = if (activePair != null && primaryComp != null) {
+    val xwDisp = String.format(Locale.US, "%.1f", UnitConverter.convertWindFromKnots(primaryComp.crosswindKt, windUnit))
+    val hwDisp = String.format(Locale.US, "%.1f", UnitConverter.convertWindFromKnots(primaryComp.headwindKt, windUnit))
+    " · ${l("ВПП", "RWY")} ${activePair.primaryDesignator}: ${l("Вст", "HW")} $hwDisp / ${l("Бок", "XW")} $xwDisp ${windUnit.label}"
+  } else {
+    ""
+  }
+
   val gustPart = weather.wind.gustKt?.let { gKt ->
     val gVal = UnitConverter.formatWindSpeedValue(gKt, windUnit)
     " · ${l("порывы", "gusts")} $gVal ${windUnit.label}"
@@ -1280,17 +1470,28 @@ private fun buildAviationMetarRows(
   val peakWindKt = weather.wind.gustKt ?: weather.wind.speedKt
   val windThresholdExceeded = alertConfig.tableAlertsEnabled && peakWindKt >= alertConfig.tableWindAlertKt
   val windSeverity = when {
-    windThresholdExceeded -> RowSeverity.ALERT
+    windThresholdExceeded || crosswindExceeded -> RowSeverity.ALERT
     alertConfig.tableAlertsEnabled && peakWindKt >= (alertConfig.tableWindAlertKt - 5).coerceAtLeast(1) -> RowSeverity.CAUTION
     !alertConfig.tableAlertsEnabled && peakWindKt >= 18 -> RowSeverity.CAUTION
     else -> RowSeverity.NORMAL
   }
-  val windAlertBadge = if (windThresholdExceeded) {
-    val limDisp = UnitConverter.formatWindSpeedValue(alertConfig.tableWindAlertKt, windUnit)
-    "⚠ ≥ $limDisp ${windUnit.label}"
-  } else {
-    null
-  }
+  val windAlertBadge = buildList {
+    if (windThresholdExceeded) {
+      val limDisp = UnitConverter.formatWindSpeedValue(alertConfig.tableWindAlertKt, windUnit)
+      add("⚠ ≥ $limDisp ${windUnit.label}")
+    }
+    if (crosswindExceeded && primaryComp != null && recipComp != null) {
+      val worstXwKt = maxOf(
+        primaryComp.crosswindKt,
+        primaryComp.gustCrosswindKt ?: 0.0,
+        recipComp.crosswindKt,
+        recipComp.gustCrosswindKt ?: 0.0,
+      )
+      val worstDisp = String.format(Locale.US, "%.1f", UnitConverter.convertWindFromKnots(worstXwKt, windUnit))
+      val limDisp = UnitConverter.formatWindSpeedValue(alertConfig.maxCrosswindKt, windUnit)
+      add("⚠ ${l("Бок", "XW")} $worstDisp > $limDisp ${windUnit.label}")
+    }
+  }.takeIf { it.isNotEmpty() }?.joinToString(" · ")
 
   val isImperialVis = visibilityUnit == VisibilityUnit.STATUTE_MILES
   val isFeetClouds = cloudAltitudeUnit == CloudAltitudeUnit.FEET
@@ -1321,20 +1522,28 @@ private fun buildAviationMetarRows(
       }
     }
   }
+  val brakingAlert = RunwayBrakingAnalyzer.evaluateDispatcherAlert(
+    weather = weather,
+    primaryRunwayDesignator = activePair?.primaryDesignator ?: "--",
+    alertConfig = alertConfig,
+    language = language,
+  )
   val visThresholdExceeded = alertConfig.tableAlertsEnabled &&
     !weather.isCavok &&
     weather.visibilityMeters != null &&
     weather.visibilityMeters <= alertConfig.tableVisibilityAlertMeters
+  val rvrBreach = brakingAlert.rvrMinimumAlert
   val visSeverity = when {
-    visThresholdExceeded -> RowSeverity.ALERT
+    visThresholdExceeded || rvrBreach -> RowSeverity.ALERT
     !weather.isCavok && weather.visibilityMeters != null && weather.visibilityMeters < 5000 -> RowSeverity.CAUTION
     else -> RowSeverity.NORMAL
   }
-  val visAlertBadge = if (visThresholdExceeded) {
-    "⚠ ≤ ${alertConfig.tableVisibilityAlertMeters} $mUnit"
-  } else {
-    null
-  }
+  val visAlertBadge = buildList {
+    if (visThresholdExceeded) add("⚠ ≤ ${alertConfig.tableVisibilityAlertMeters} $mUnit")
+    if (rvrBreach && brakingAlert.minRvrMeters != null) {
+      add("⚠ RVR ${brakingAlert.minRvrMeters} $mUnit ≤ ${alertConfig.rvrAlertMeters} $mUnit")
+    }
+  }.takeIf { it.isNotEmpty() }?.joinToString(" · ")
 
   val (qnhVal, qnhUnitLabel) = UnitConverter.formatPressurePrimary(
     hpa = weather.qnhHpa,
@@ -1400,19 +1609,25 @@ private fun buildAviationMetarRows(
   }
   val tempSeverity = if (spread != null && spread <= 2) RowSeverity.CAUTION else RowSeverity.NORMAL
 
-  val runwaySeverity = if (weather.frictionCoeff != null && weather.frictionCoeff < 0.35) {
-    RowSeverity.ALERT
+  val runwaySeverity = when {
+    brakingAlert.snowtamBrakingAlert -> RowSeverity.ALERT
+    weather.frictionCoeff != null && weather.frictionCoeff < 0.35 -> RowSeverity.ALERT
+    else -> RowSeverity.NORMAL
+  }
+  val rwyAlertBadge = if (brakingAlert.snowtamBrakingAlert) {
+    val rwyccTxt = brakingAlert.worstRwycc?.let { "RWYCC $it" } ?: "SNOWTAM"
+    "⚠ $rwyccTxt · ${brakingAlert.brakingReport.primaryState.quality.localizedLabel(language)}"
   } else {
-    RowSeverity.NORMAL
+    null
   }
 
   return listOf(
     MetarTableRowModel(
       icon = Icons.Filled.Air,
       label = l("Ветер", "Wind"),
-      subLabel = l("Wind", "Surface Wind"),
+      subLabel = l("Wind / XW", "Surface Wind / XW"),
       primaryValue = "$windDirText, $windSpeedPrimary",
-      secondaryDetails = "$allWindConversions$gustPart$varPart",
+      secondaryDetails = "$allWindConversions$gustPart$varPart$crosswindLine",
       rawToken = windToken,
       severity = windSeverity,
       testTag = "metar_row_wind",
@@ -1422,7 +1637,7 @@ private fun buildAviationMetarRows(
     MetarTableRowModel(
       icon = Icons.Filled.Visibility,
       label = l("Видимость", "Visibility"),
-      subLabel = "Visibility (MOR)",
+      subLabel = "Visibility (MOR) / RVR",
       primaryValue = visPrimary,
       secondaryDetails = rvrDetail,
       rawToken = visToken,
@@ -1464,12 +1679,15 @@ private fun buildAviationMetarRows(
     MetarTableRowModel(
       icon = Icons.Filled.WaterDrop,
       label = l("Состояние ВПП", "Runway State"),
-      subLabel = l("Runway / КСц", "Runway / Braking"),
-      primaryValue = weather.frictionCoeff?.let { String.format(Locale.US, "${l("КСц", "BA")} %.2f", it) } ?: l("Нет данных", "No data"),
-      secondaryDetails = "${l("Особые условия", "Remarks")}: ${weather.specialConditions}",
+      subLabel = l("SNOWTAM / КСц", "SNOWTAM / Braking"),
+      primaryValue = weather.frictionCoeff?.let { String.format(Locale.US, "${l("КСц", "BA")} %.2f", it) }
+        ?: brakingAlert.brakingReport.primaryState.summaryLine(language),
+      secondaryDetails = "${brakingAlert.brakingReport.primaryState.localizedDeposit(language)} · ${l("Особые условия", "Remarks")}: ${weather.specialConditions}",
       rawToken = rwyStateToken,
       severity = runwaySeverity,
       testTag = "metar_row_runway",
+      alertBadgeText = rwyAlertBadge,
+      alertBadgeTestTag = if (rwyAlertBadge != null) "metar_snowtam_alert_badge" else null,
     ),
     MetarTableRowModel(
       icon = Icons.Filled.Schedule,

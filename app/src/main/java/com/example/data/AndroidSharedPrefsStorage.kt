@@ -425,3 +425,24 @@ class SharedPreferencesAirportRunwaysStorage(
     const val KEY_CUSTOM_RUNWAYS = "custom_airport_runways_json"
   }
 }
+
+class SharedPreferencesFavoriteRunwaysStorage(
+  context: Context,
+) : FavoriteRunwaysStorage {
+
+  private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+  override fun loadFavoriteRunways(): List<com.example.model.FavoriteRunway> {
+    return FavoriteRunwaysSerializer.fromJson(prefs.getString(KEY_FAVORITE_RUNWAYS, null))
+  }
+
+  override fun saveFavoriteRunways(runways: List<com.example.model.FavoriteRunway>) {
+    prefs.edit().putString(KEY_FAVORITE_RUNWAYS, FavoriteRunwaysSerializer.toJson(runways)).apply()
+  }
+
+  private companion object {
+    const val PREFS_NAME = "meteotablo_prefs"
+    const val KEY_FAVORITE_RUNWAYS = "favorite_runways_json"
+  }
+}
+

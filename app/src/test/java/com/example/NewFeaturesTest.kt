@@ -2,10 +2,13 @@ package com.example
 
 import android.content.Context
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.assertTextContains
@@ -997,16 +1000,17 @@ class NewFeaturesTest {
     }
     composeTestRule.waitForIdle()
 
-    composeTestRule.onNodeWithTag("voice_weather_dictation_bar").assertIsDisplayed()
-    composeTestRule.onNodeWithTag("voice_dictation_mic_button").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("voice_weather_dictation_bar").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("voice_dictation_mic_button").performScrollTo().assertIsDisplayed()
     composeTestRule.onNodeWithTag("voice_dictation_transcript_input")
+      .performScrollTo()
       .performTextReplacement("wind 350 18 gust 25 visibility 8000 QNH 1018")
     composeTestRule.waitForIdle()
 
     composeTestRule.onNodeWithTag("voice_dictation_preview_metar")
       .performScrollTo()
       .assertTextContains("35018G25KT", substring = true)
-    composeTestRule.onNodeWithTag("voice_dictation_apply_button").performClick()
+    composeTestRule.onNodeWithTag("voice_dictation_apply_button").performScrollTo().performClick()
     composeTestRule.waitForIdle()
 
     assertTrue(vm.uiState.value.weather.rawMetar.contains("35018G25KT"))
@@ -1272,6 +1276,573 @@ class NewFeaturesTest {
       .orEmpty()
     assertTrue("Expected exact form Content-Type without charset, got: $contentTypeLine", contentTypeLine.equals("Content-Type: application/x-www-form-urlencoded", ignoreCase = true))
   }
+
+  @Test
+  fun `sub-minute auto-refresh presets resolve persist cleanly and clearAll empties cache`() {
+    assertEquals(-10, AutoRefreshInterval.TEN_SEC.stateCode)
+    assertEquals("10s", AutoRefreshInterval.TEN_SEC.tagKey)
+    assertEquals(AutoRefreshInterval.TEN_SEC, AutoRefreshInterval.resolve(seconds = 10, minutes = 1))
+    assertEquals(AutoRefreshInterval.TWENTY_SEC, AutoRefreshInterval.resolve(seconds = 20, minutes = 5))
+    assertEquals(AutoRefreshInterval.THIRTY_SEC, AutoRefreshInterval.resolve(seconds = 30, minutes = 1))
+    assertEquals(AutoRefreshInterval.FIVE_MIN, AutoRefreshInterval.resolve(seconds = 0, minutes = 5))
+
+    val prefs = InMemoryUnitPreferencesStorage()
+    val vm = MeteoViewModel(
+      unitPreferencesStorage = prefs,
+      autoFetch = false,
+    )
+    vm.setAutoRefreshInterval(AutoRefreshInterval.TWENTY_SEC)
+    assertEquals(20, vm.uiState.value.autoRefreshIntervalSeconds)
+    assertEquals(AutoRefreshInterval.TWENTY_SEC, prefs.loadPreferences().resolvedAutoRefreshInterval())
+
+    val cache = com.example.data.InMemoryWeatherCacheRepository()
+    val station = AirportCatalog.findKnown("UTAM")!!
+    val decoded = AviationWeatherParser.parse(
+      rawMetarInput = "METAR UTAM 041800Z 12004KT 6000 BR SCT012 06/05 Q1018",
+      rawTafInput = "TAF UTAM 041635Z 0418/0518 04008KT 4000 BR BKN012",
+      station = station,
+      sourceLabel = "test",
+    )
+    kotlinx.coroutines.runBlocking {
+      cache.saveWeather(station, decoded)
+      assertTrue(cache.getCachedWeather("UTAM") != null)
+      cache.clearAll()
+      assertTrue(cache.getCachedWeather("UTAM") == null)
+    }
+  }
+
+  @Test
+  fun `board renders top utc clock bottom sunrise sunset full taf and 5 converter tabs`() {
+    val vm = MeteoViewModel(
+      unitPreferencesStorage = InMemoryUnitPreferencesStorage(),
+      autoFetch = false,
+    )
+    vm.selectStation("UTAM")
+    vm.applyCustomMetar(
+      rawMetar = "METAR UTAM 041800Z 12004KT 6000 BR SCT012 06/05 Q1018",
+      rawTaf = "TAF UTAM 041635Z 0418/0518 04008KT 4000 BR BKN012 TEMPO 0418/0422 08010KT 2000 BR -RASN BKN005 BKN007",
+    )
+
+    composeTestRule.setContent {
+      MeteoTabloTheme(isNightMode = false) {
+        MeteoTabloScreen(viewModel = vm, onFullscreenChanged = {})
+      }
+    }
+    composeTestRule.waitForIdle()
+
+    composeTestRule.onNodeWithTag("board_utc_clock_card").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("center_sunrise_sunset_row").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("taf_footer_row").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("metar_footer_row").performScrollTo().assertIsDisplayed()
+
+    // Open converter dialog and verify all 5 categories exist & work
+    composeTestRule.onNodeWithTag("toolbar_brand_title").performScrollTo()
+    composeTestRule.onNodeWithTag("toolbar_pressure_utility_button").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("pressure_utility_calc_mode_DISTANCE").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("pressure_utility_distance_calculator_panel").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("pressure_utility_calc_mode_ANGLE").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("pressure_utility_angle_calculator_panel").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("pressure_utility_calc_mode_TEMPERATURE").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("pressure_utility_temperature_calculator_panel").performScrollTo().assertIsDisplayed()
+  }
+
+  @Test
+  fun `favorite runways serializer and storage persist and ViewModel selects across airports`() {
+    val ctx = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+    val storage = com.example.data.SharedPreferencesFavoriteRunwaysStorage(ctx)
+    storage.saveFavoriteRunways(emptyList())
+    val r1 = com.example.data.FavoriteRunwaysSerializer.createNormalized("UTAM", "35L", 354, "Main")!!
+    val r2 = com.example.data.FavoriteRunwaysSerializer.createNormalized("UTAA", "12L", 122, "Alt")!!
+    storage.saveFavoriteRunways(listOf(r1, r2))
+    val reloaded = storage.loadFavoriteRunways()
+    assertEquals(2, reloaded.size)
+    assertEquals("UTAM_35L_354", reloaded[0].id)
+    assertEquals("UTAA_12L_122", reloaded[1].id)
+
+    val vm = MeteoViewModel(
+      unitPreferencesStorage = InMemoryUnitPreferencesStorage(),
+      favoriteRunwaysStorage = storage,
+      autoFetch = false,
+    )
+    assertEquals(2, vm.uiState.value.favoriteRunways.size)
+
+    // Selecting UTAA favorite runway switches airport to UTAA and locks matching runway
+    vm.selectFavoriteRunway("UTAA_12L_122")
+    assertEquals("UTAA", vm.uiState.value.station.icao)
+    assertEquals("12L", vm.uiState.value.activeRunwayPair.primaryDesignator)
+
+    // Update note & heading, toggle active runway, add custom favorite runway
+    assertTrue(vm.updateFavoriteRunway("UTAA_12L_122", "12L", 123, "Primary East"))
+    val updatedEntry = vm.uiState.value.favoriteRunways.first { it.id == "UTAA_12L_123" }
+    assertEquals("Primary East", updatedEntry.note)
+
+    vm.removeFavoriteRunway("UTAA_12L_123")
+    assertTrue(vm.uiState.value.favoriteRunways.none { it.id == "UTAA_12L_123" })
+
+    assertTrue(vm.addFavoriteRunway(icao = "UTAT", designator = "16", headingDeg = 162, note = "Dashoguz", selectAfterAdd = true))
+    assertEquals("UTAT", vm.uiState.value.station.icao)
+    assertEquals("16", vm.uiState.value.activeRunwayPair.primaryDesignator)
+  }
+
+  @Test
+  fun `MetarTableScreen favorite runways bar adds selects and removes saved runways`() {
+    val storage = com.example.data.InMemoryFavoriteRunwaysStorage()
+    val vm = MeteoViewModel(
+      unitPreferencesStorage = InMemoryUnitPreferencesStorage(),
+      favoriteRunwaysStorage = storage,
+      autoFetch = false,
+    )
+    vm.selectStation("UTAM")
+
+    composeTestRule.setContent {
+      val state by vm.uiState.collectAsState()
+      MeteoTabloTheme(isNightMode = false) {
+        com.example.ui.MetarTableScreen(
+          station = state.station,
+          weather = state.weather,
+          windUnit = state.windUnit,
+          pressureUnit = state.pressureUnit,
+          favoriteIcaos = state.favoriteIcaos,
+          isCurrentFavorite = state.isCurrentStationFavorite,
+          isFullscreen = false,
+          windTrend = state.windTrend,
+          activeRunway = state.primaryRunwayCalc,
+          reciprocalRunway = state.reciprocalRunwayCalc,
+          selectedRunwayPairIndex = state.selectedRunwayPairIndex,
+          alertConfig = state.alertConfig,
+          qnhTrend24h = state.qnhTrend24h,
+          weatherHistory24h = state.weatherHistory24h,
+          onBack = {},
+          onEditRawMetar = {},
+          onToggleWindUnit = vm::toggleWindUnit,
+          onTogglePressureUnit = vm::togglePressureUnit,
+          onToggleFavorite = {},
+          onSelectFavoriteStation = {},
+          onAddFavorite = {},
+          onRemoveFavorite = {},
+          favoriteRunways = state.favoriteRunways,
+          onSelectFavoriteRunway = vm::selectFavoriteRunway,
+          onToggleActiveRunwayFavorite = vm::toggleActiveRunwayFavorite,
+          onAddFavoriteRunway = { icao, des, hdg, note -> vm.addFavoriteRunway(icao, des, hdg, note, selectAfterAdd = true) },
+          onRemoveFavoriteRunway = vm::removeFavoriteRunway,
+        )
+      }
+    }
+    composeTestRule.waitForIdle()
+
+    composeTestRule.onNodeWithTag("favorite_runways_bar").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("toggle_active_runway_favorite").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    assertEquals(1, vm.uiState.value.favoriteRunways.size)
+
+    // Add a custom runway via dialog
+    composeTestRule.onNodeWithTag("add_favorite_runway_button").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("favorite_runway_editor_dialog").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("favorite_runway_icao_input").performTextReplacement("UTAT")
+    composeTestRule.onNodeWithTag("favorite_runway_designator_input").performTextReplacement("16")
+    composeTestRule.onNodeWithTag("favorite_runway_heading_input").performTextReplacement("162")
+    composeTestRule.onNodeWithTag("favorite_runway_note_input").performTextReplacement("North")
+    composeTestRule.onNodeWithTag("confirm_add_favorite_runway_button").performClick()
+    composeTestRule.waitForIdle()
+
+    composeTestRule.onNodeWithTag("favorite_runway_chip_UTAT_16_162").performScrollTo().assertIsDisplayed().performClick()
+    composeTestRule.waitForIdle()
+    assertEquals("UTAT", vm.uiState.value.station.icao)
+
+    composeTestRule.onNodeWithTag("remove_favorite_runway_UTAT_16_162").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    assertTrue(vm.uiState.value.favoriteRunways.none { it.id == "UTAT_16_162" })
+  }
+
+  @Test
+  fun `D3 wind direction chart filters hours and board displays centered enlarged UTC clock`() {
+    val nowMs = System.currentTimeMillis()
+    val hourMs = 3_600_000L
+    val utcFmt = java.text.SimpleDateFormat("ddHHmm'Z'", java.util.Locale.US).apply {
+      timeZone = java.util.TimeZone.getTimeZone("UTC")
+    }
+    val curStamp = utcFmt.format(java.util.Date(nowMs))
+    val curClockStr = "${curStamp.substring(2, 4)}:${curStamp.substring(4, 6)}Z"
+    val entries = listOf(
+      com.example.model.WeatherHistoryEntry(
+        icao = "UTAM",
+        observationTimeUtc = "14:00Z",
+        observedAtMillis = nowMs - 20 * hourMs,
+        windSpeedKt = 8,
+        gustKt = null,
+        windDirectionDeg = 180,
+        visibilityMeters = 9999,
+        qnhHpa = 1012,
+        rawMetar = "METAR UTAM 051400Z 18008KT 9999 SCT030 18/08 Q1012",
+      ),
+      com.example.model.WeatherHistoryEntry(
+        icao = "UTAM",
+        observationTimeUtc = "04:00Z",
+        observedAtMillis = nowMs - 5 * hourMs,
+        windSpeedKt = 12,
+        gustKt = null,
+        windDirectionDeg = 260,
+        visibilityMeters = 9999,
+        qnhHpa = 1014,
+        rawMetar = "METAR UTAM 060400Z 26012KT 9999 SCT030 20/08 Q1014",
+      ),
+      com.example.model.WeatherHistoryEntry(
+        icao = "UTAM",
+        observationTimeUtc = "07:00Z",
+        observedAtMillis = nowMs - 2 * hourMs,
+        windSpeedKt = 16,
+        gustKt = 22,
+        windDirectionDeg = 320,
+        visibilityMeters = 8000,
+        qnhHpa = 1015,
+        rawMetar = "METAR UTAM 060700Z 32016G22KT 8000 SCT030 22/08 Q1015",
+      ),
+      com.example.model.WeatherHistoryEntry(
+        icao = "UTAM",
+        observationTimeUtc = curClockStr,
+        observedAtMillis = nowMs,
+        windSpeedKt = 20,
+        gustKt = 28,
+        windDirectionDeg = 350,
+        visibilityMeters = 7000,
+        qnhHpa = 1016,
+        rawMetar = "METAR UTAM $curStamp 35020G28KT 7000 SCT030 23/08 Q1016",
+      ),
+    )
+    val station = AirportCatalog.findKnown("UTAM")!!
+    val weather = AviationWeatherParser.parse(
+      rawMetarInput = "METAR UTAM $curStamp 35020G28KT 7000 SCT030 23/08 Q1016",
+      rawTafInput = "TAF UTAM",
+      station = station,
+      sourceLabel = "test",
+    )
+
+    val model6h = com.example.domain.D3TrendsChartDataBuilder.build(
+      station = station,
+      historyEntries = entries,
+      liveFallbackWeather = weather,
+      windUnit = WindSpeedUnit.KT,
+      pressureUnit = PressureUnit.HPA,
+      referenceNowMillis = nowMs,
+      windowHours = 6,
+    )
+    assertEquals(6, model6h.windowHours)
+    assertEquals(3, model6h.points.size)
+    assertEquals(260, model6h.minWindDirectionDeg)
+    assertEquals(350, model6h.maxWindDirectionDeg)
+    val json6h = model6h.toD3JsonPayload(darkTheme = false)
+    assertTrue(json6h.contains("\"windDirDeg\":260"))
+    assertTrue(json6h.contains("\"windowHours\":6"))
+
+    val vm = MeteoViewModel(
+      unitPreferencesStorage = InMemoryUnitPreferencesStorage(),
+      autoFetch = false,
+    )
+    composeTestRule.setContent {
+      MeteoTabloTheme(isNightMode = false) {
+        androidx.compose.foundation.layout.Column {
+          com.example.ui.components.BoardUtcClockHeader(
+            station = station,
+            weather = weather,
+            localClock = "09:00Z",
+          )
+          com.example.ui.components.D3SavedAirportTrendsDashboard(
+            currentStation = station,
+            currentWeather = weather,
+            favoriteIcaos = listOf("UTAM"),
+            selectedD3Icao = "UTAM",
+            weatherHistoryByIcao = mapOf("UTAM" to entries),
+            mapWeatherByIcao = mapOf("UTAM" to weather),
+            windUnit = WindSpeedUnit.KT,
+            pressureUnit = PressureUnit.HPA,
+            isNightMode = false,
+            loadingHistoryIcao = null,
+            onSelectD3Airport = vm::selectD3TrendAirport,
+            onRefreshD3AirportHistory = {},
+          )
+        }
+      }
+    }
+    composeTestRule.waitForIdle()
+
+    composeTestRule.onNodeWithTag("board_utc_clock_card").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("board_utc_clock_value").assertTextContains("09:00", substring = true)
+    composeTestRule.onNodeWithTag("d3_mode_WIND_DIR").assertIsDisplayed().performClick()
+    composeTestRule.onNodeWithTag("d3_window_6h").assertIsDisplayed().performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("d3_kpi_wind").assertTextContains("°", substring = true)
+  }
+
+  @Test
+  fun solarCalculatorAndDomainFeatureCalculatorsWorkAccurately() {
+    val utam = AirportCatalog.findKnown("UTAM")!!
+    val sun = com.example.domain.SolarCalculator.calculateSunriseSunset(
+      latitude = utam.latitude,
+      longitude = utam.longitude,
+      utcOffsetHours = utam.utcOffsetHours,
+      appendZuluSuffix = true,
+    )
+    assertTrue(sun.sunriseLocal.endsWith("Z"))
+    assertTrue(sun.sunsetLocal.endsWith("Z"))
+    assertTrue(sun.solarNoonLocal.endsWith("Z"))
+    assertTrue(sun.civilDawnLocal.endsWith("Z"))
+    assertTrue(sun.civilDuskLocal.endsWith("Z"))
+    assertTrue(sun.daylightMinutes in 480..960)
+    assertTrue(sun.daylightDurationFormatted.contains(":"))
+
+    // LCL Cloud Base = (T - Td) * 125 m / * 400 ft
+    val clearWx = AviationWeatherParser.parse(
+      rawMetarInput = "METAR UTAM 061000Z 26012KT 9999 SCT030 20/12 Q1015",
+      rawTafInput = "TAF UTAM 060900Z 0612/0712 26012KT 9999 SCT030",
+      station = utam,
+      sourceLabel = "test",
+    )
+    val perf = com.example.domain.AviationPerformanceCalculator.calculate(utam, clearWx)
+    assertEquals(1000, perf.calculatedCloudBaseMeters)
+    assertEquals(3200, perf.calculatedCloudBaseFeet)
+
+    // SNOWTAM / RVR dispatcher alert & TAF visual timeline
+    val stormWx = AviationWeatherParser.parse(
+      rawMetarInput = "METAR UTAM 061000Z 26022G32KT 0400 R35L/0350 +SN BKN004 M04/M05 Q1002 R35L/791222",
+      rawTafInput = "TAF UTAM 060900Z 0612/0712 26015KT 6000 SCT020 TEMPO 0614/0618 26028G38KT 0800 +TSRA BKN005CB BECMG 0620/0622 30010KT 9999 FEW030",
+      station = utam,
+      sourceLabel = "test",
+    )
+    val cfg = WeatherAlertConfig(
+      maxCrosswindKt = 20,
+      rvrAlertMeters = 550,
+      minRwyccAlert = 3,
+      snowtamAlertsEnabled = true,
+    )
+    val dispAlert = com.example.domain.RunwayBrakingAnalyzer.evaluateDispatcherAlert(
+      weather = stormWx,
+      primaryRunwayDesignator = "35L",
+      alertConfig = cfg,
+      language = com.example.model.AppLanguage.EN,
+    )
+    assertTrue(dispAlert.isAlert)
+    assertTrue(dispAlert.isCritical)
+    assertTrue(dispAlert.snowtamBrakingAlert)
+    assertTrue(dispAlert.rvrMinimumAlert)
+    assertEquals(350, dispAlert.minRvrMeters)
+
+    val decodedTaf = com.example.domain.TafParser.parse(
+      rawTafInput = stormWx.rawTaf,
+      alertConfig = cfg,
+    )
+    val timeline = com.example.domain.TafParser.buildVisualTimeline(
+      decodedTaf = decodedTaf,
+      alertConfig = cfg,
+    )
+    assertTrue(timeline.slots.size >= 3)
+    assertTrue(timeline.slots.any { it.severity == com.example.domain.TafTimelineSeverity.CRITICAL })
+    assertTrue(timeline.slots.any { it.hazardTags.any { t -> t.contains("TS") || t.contains("WIND") } })
+
+    // AlertConfig persistence round-trip for RVR & SNOWTAM fields
+    val customCfg = WeatherAlertConfig(
+      maxCrosswindKt = 15,
+      rvrAlertMeters = 400,
+      minRwyccAlert = 2,
+      snowtamAlertsEnabled = false,
+    )
+    val json = com.example.data.WeatherAlertSerializer.configToJson(customCfg)
+    val restored = com.example.data.WeatherAlertSerializer.configFromJson(json)
+    assertEquals(15, restored.maxCrosswindKt)
+    assertEquals(400, restored.rvrAlertMeters)
+    assertEquals(2, restored.minRwyccAlert)
+    assertFalse(restored.snowtamAlertsEnabled)
+  }
+
+  @Test
+  fun thresholdConfigPresetsWorkCorrectly() {
+    val utam = AirportCatalog.findKnown("UTAM")!!
+    val wx = AviationWeatherParser.parse(
+      rawMetarInput = "METAR UTAM 061000Z 26025G35KT 0450 R35L/0350 +SN BKN004 M02/M04 Q1004 R35L/791222",
+      rawTafInput = "TAF UTAM 060900Z 0612/0712 26014KT 6000 SCT020 TEMPO 0614/0618 27026G36KT 1200 +TSRA BKN008CB",
+      station = utam,
+      sourceLabel = "test",
+    )
+    var latestConfig by mutableStateOf(WeatherAlertConfig())
+
+    composeTestRule.setContent {
+      MeteoTabloTheme(isNightMode = false) {
+        com.example.ui.ThresholdConfigScreen(
+          station = utam,
+          weather = wx,
+          windUnit = WindSpeedUnit.KT,
+          alertConfig = latestConfig,
+          isFullscreen = false,
+          onUpdateAlertConfig = { latestConfig = it },
+          onBack = {},
+        )
+      }
+    }
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("threshold_crosswind_card").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("threshold_aircraft_CESSNA_172").performScrollTo().performClick()
+    composeTestRule.onNodeWithTag("threshold_snowtam_rvr_card").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("threshold_rvr_chip_800").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+
+    assertEquals(15, latestConfig.maxCrosswindKt)
+    assertEquals(800, latestConfig.rvrAlertMeters)
+  }
+
+  @Test
+  fun weatherTableHighlightsSnowtamAndRendersTafTimeline() {
+    val utam = AirportCatalog.findKnown("UTAM")!!
+    val wx = AviationWeatherParser.parse(
+      rawMetarInput = "METAR UTAM 061000Z 26025G35KT 0450 R35L/0350 +SN BKN004 M02/M04 Q1004 R35L/791222",
+      rawTafInput = "TAF UTAM 060900Z 0612/0712 26014KT 6000 SCT020 TEMPO 0614/0618 27026G36KT 1200 +TSRA BKN008CB",
+      station = utam,
+      sourceLabel = "test",
+    )
+    val cfg = WeatherAlertConfig(maxCrosswindKt = 15, rvrAlertMeters = 800, snowtamAlertsEnabled = true)
+
+    composeTestRule.setContent {
+      MeteoTabloTheme(isNightMode = false) {
+        androidx.compose.foundation.layout.Column(
+          modifier = Modifier.verticalScroll(rememberScrollState()),
+        ) {
+          com.example.ui.components.AviationWeatherTable(
+            station = utam,
+            weather = wx,
+            windUnit = WindSpeedUnit.KT,
+            pressureUnit = PressureUnit.HPA,
+            cloudAltitudeUnit = com.example.model.CloudAltitudeUnit.METERS,
+            visibilityUnit = com.example.model.VisibilityUnit.METERS,
+            initialTab = com.example.ui.components.AviationTableTab.ALL,
+            alertConfig = cfg,
+            activeRunwayIndex = 0,
+            onToggleWindUnit = {},
+            onTogglePressureUnit = {},
+            onToggleCloudAltitudeUnit = {},
+            onToggleVisibilityUnit = {},
+            onSelectUnitSystem = {},
+          )
+        }
+      }
+    }
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("metar_snowtam_alert_badge").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("taf_visual_timeline").performScrollTo().assertIsDisplayed()
+  }
+
+  @Test
+  fun aerodromePerformanceCardShowsCloudBase() {
+    val utam = AirportCatalog.findKnown("UTAM")!!
+    val wxUtam = AviationWeatherParser.parse(
+      rawMetarInput = "METAR UTAM 061000Z 26022KT 0400 R35L/0350 FG BKN003 18/10 Q1010",
+      rawTafInput = "TAF UTAM 060900Z 0612/0712 26012KT 6000 SCT020",
+      station = utam,
+      sourceLabel = "test",
+    )
+    val cfg = WeatherAlertConfig(maxCrosswindKt = 15, rvrAlertMeters = 550, snowtamAlertsEnabled = true)
+
+    composeTestRule.setContent {
+      MeteoTabloTheme(isNightMode = false) {
+        androidx.compose.foundation.layout.Column(
+          modifier = Modifier.verticalScroll(rememberScrollState()),
+        ) {
+          com.example.ui.components.AerodromePerformanceCard(
+            station = utam,
+            weather = wxUtam,
+            primaryRunwayCalc = AviationWeatherParser.calculateRunwayComponents("35L", 354, wxUtam.wind, null, wxUtam.rvrPrimaryMeters),
+            cloudAltitudeUnit = com.example.model.CloudAltitudeUnit.METERS,
+            windUnit = WindSpeedUnit.KT,
+            alertConfig = cfg,
+          )
+        }
+      }
+    }
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("perf_cloud_base_tile").performScrollTo().assertTextContains("1000", substring = true)
+  }
+
+  @Test
+  @Config(sdk = [36], qualifiers = "w1024dp-h900dp")
+  fun multiAirportComparisonScreenWorksAndSwitchesAirport() {
+    val utam = AirportCatalog.findKnown("UTAM")!!
+    val utaa = AirportCatalog.findKnown("UTAA")!!
+    val wxUtam = AviationWeatherParser.parse(
+      rawMetarInput = "METAR UTAM 061000Z 26022KT 0400 R35L/0350 FG BKN003 18/10 Q1010",
+      rawTafInput = "TAF UTAM 060900Z 0612/0712 26012KT 6000 SCT020",
+      station = utam,
+      sourceLabel = "test",
+    )
+    val wxUtaa = AviationWeatherParser.parse(
+      rawMetarInput = "METAR UTAA 061000Z 12008KT CAVOK 22/08 Q1014",
+      rawTafInput = "TAF UTAA 060900Z 0612/0712 12010KT CAVOK",
+      station = utaa,
+      sourceLabel = "test",
+    )
+    var selectedOnBoard: String? = null
+    val cfg = WeatherAlertConfig(maxCrosswindKt = 15, rvrAlertMeters = 550, snowtamAlertsEnabled = true)
+
+    composeTestRule.setContent {
+      MeteoTabloTheme(isNightMode = false) {
+        com.example.ui.MultiAirportComparisonScreen(
+          currentStation = utam,
+          currentWeather = wxUtam,
+          favoriteIcaos = listOf("UTAA"),
+          mapWeatherByIcao = mapOf("UTAM" to wxUtam, "UTAA" to wxUtaa),
+          windUnit = WindSpeedUnit.KT,
+          pressureUnit = PressureUnit.HPA,
+          cloudAltitudeUnit = com.example.model.CloudAltitudeUnit.METERS,
+          visibilityUnit = com.example.model.VisibilityUnit.METERS,
+          alertConfig = cfg,
+          isRefreshing = false,
+          isFullscreen = false,
+          onBack = {},
+          onRefreshAirports = {},
+          onFetchSingleAirport = {},
+          onOpenOnBoard = { selectedOnBoard = it },
+        )
+      }
+    }
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("multi_airport_comparison_screen").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("comparison_add_icao_input").performTextReplacement("UTAK")
+    composeTestRule.onNodeWithTag("comparison_add_icao_button").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("comparison_open_UTAA").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    assertEquals("UTAA", selectedOnBoard)
+  }
+
+  @Test
+  fun boardShowsClockBetweenCirclesAndSnowtamBanner() {
+    val utam = AirportCatalog.findKnown("UTAM")!!
+    val wxUtam = AviationWeatherParser.parse(
+      rawMetarInput = "METAR UTAM 061000Z 26022KT 0400 R35L/0350 FG BKN003 18/10 Q1010",
+      rawTafInput = "TAF UTAM 060900Z 0612/0712 26012KT 6000 SCT020",
+      station = utam,
+      sourceLabel = "test",
+    )
+    val vm = MeteoViewModel(
+      unitPreferencesStorage = InMemoryUnitPreferencesStorage(),
+      autoFetch = false,
+    )
+    vm.applyCustomMetar(wxUtam.rawMetar, wxUtam.rawTaf)
+    composeTestRule.setContent {
+      MeteoTabloTheme(isNightMode = false) {
+        androidx.compose.foundation.layout.Box(modifier = Modifier.size(1000.dp, 720.dp)) {
+          MeteoTabloScreen(viewModel = vm, onFullscreenChanged = {})
+        }
+      }
+    }
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("board_station_header_strip").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("board_utc_clock_card").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("snowtam_rvr_alert_banner").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("toolbar_compare_button").assertExists()
+  }
 }
+
 
 

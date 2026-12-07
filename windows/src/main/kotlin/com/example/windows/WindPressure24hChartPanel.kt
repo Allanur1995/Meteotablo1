@@ -36,6 +36,12 @@ import javax.swing.SwingConstants
 import javax.swing.table.DefaultTableModel
 import kotlin.math.roundToInt
 
+private enum class DesktopTrendChartMode {
+  WIND_DIR,
+  WIND_VIS,
+  WIND_QNH,
+}
+
 class WindPressure24hChartPanel(
   private val onBackToBoard: () -> Unit,
   private val onSelectAirport: (String) -> Unit,
@@ -51,7 +57,10 @@ class WindPressure24hChartPanel(
   private val subtitleLabel = JLabel("", SwingConstants.LEFT).apply {
     font = Font("Consolas", Font.PLAIN, 11)
   }
-  private val modeToggleBtn = JButton("Режим: Ветер + Видимость")
+  private val modeToggleBtn = JButton("Тренд: Скорость + Напр. °")
+  private val windowButtons = listOf(3, 6, 12, 24).associateWith { hrs ->
+    JButton("${hrs}ч")
+  }
   private val backBtn = JButton("← На табло")
   private val refreshBtn = JButton("Обновить 24ч")
   private val unitToggleBtn = JButton("Metric / Imperial")
@@ -71,10 +80,10 @@ class WindPressure24hChartPanel(
     font = Font("Consolas", Font.BOLD, 14)
   }
   private val kpiRow = JPanel(GridLayout(1, 4, 8, 4))
-  private val windKpiTitle = JLabel("Ветер за 24ч").apply { font = Font("Segoe UI", Font.BOLD, 11) }
+  private val windKpiTitle = JLabel("Ветер и направление").apply { font = Font("Segoe UI", Font.BOLD, 11) }
   private val visKpiTitle = JLabel("Видимость").apply { font = Font("Segoe UI", Font.BOLD, 11) }
   private val qnhKpiTitle = JLabel("Давление QNH").apply { font = Font("Segoe UI", Font.BOLD, 11) }
-  private val countKpiTitle = JLabel("Наблюдений 24ч").apply { font = Font("Segoe UI", Font.BOLD, 11) }
+  private val countKpiTitle = JLabel("Наблюдений").apply { font = Font("Segoe UI", Font.BOLD, 11) }
   private val windKpiCard = JPanel(BorderLayout(2, 2))
   private val visKpiCard = JPanel(BorderLayout(2, 2))
   private val qnhKpiCard = JPanel(BorderLayout(2, 2))
@@ -96,7 +105,8 @@ class WindPressure24hChartPanel(
   private var currentActiveIcao: String = "UTAM"
   private var currentUnitSystem: UnitSystem = UnitSystem.IMPERIAL
   private var lastState: DesktopUiState? = null
-  private var showVisibilityMode: Boolean = true
+  private var chartMode: DesktopTrendChartMode = DesktopTrendChartMode.WIND_DIR
+  private var selectedWindowHours: Int = 24
   private var lastTableLanguage: AppLanguage? = null
 
   init {
@@ -109,6 +119,7 @@ class WindPressure24hChartPanel(
     }
     val actionRow = JPanel(FlowLayout(FlowLayout.RIGHT, 6, 2)).apply {
       isOpaque = false
+      windowButtons.values.forEach { add(it) }
       add(modeToggleBtn)
       add(unitToggleBtn)
       add(refreshBtn)
@@ -152,8 +163,18 @@ class WindPressure24hChartPanel(
     refreshBtn.addActionListener { onRefreshHistory(currentActiveIcao) }
     exportBtn.addActionListener { onOpenExport() }
     modeToggleBtn.addActionListener {
-      showVisibilityMode = !showVisibilityMode
+      chartMode = when (chartMode) {
+        DesktopTrendChartMode.WIND_DIR -> DesktopTrendChartMode.WIND_VIS
+        DesktopTrendChartMode.WIND_VIS -> DesktopTrendChartMode.WIND_QNH
+        DesktopTrendChartMode.WIND_QNH -> DesktopTrendChartMode.WIND_DIR
+      }
       lastState?.let { applyState(it) }
+    }
+    windowButtons.forEach { (hrs, btn) ->
+      btn.addActionListener {
+        selectedWindowHours = hrs
+        lastState?.let { applyState(it) }
+      }
     }
     unitToggleBtn.addActionListener {
       val next = if (currentUnitSystem == UnitSystem.METRIC) UnitSystem.IMPERIAL else UnitSystem.METRIC
@@ -203,6 +224,7 @@ class WindPressure24hChartPanel(
       liveFallbackWeather = fallback,
       windUnit = state.windUnit,
       pressureUnit = state.pressureUnit,
+      windowHours = selectedWindowHours,
     )
 
     val lang = state.appLanguage
@@ -213,20 +235,25 @@ class WindPressure24hChartPanel(
 
     titleLabel.text = LocalizationManager.pick(
       lang,
-      "24ч История METAR и Тренды · ${model.icao} ($cityDisp)",
-      "24h METAR History & Trends · ${model.icao} ($cityDisp)",
-      "24 sag METAR Taryhy we Trendler · ${model.icao} ($cityDisp)",
+      "${selectedWindowHours}ч История METAR и Тренды · ${model.icao} ($cityDisp)",
+      "${selectedWindowHours}h METAR History & Trends · ${model.icao} ($cityDisp)",
+      "$selectedWindowHours sag METAR Taryhy we Trendler · ${model.icao} ($cityDisp)",
     )
     titleLabel.foreground = pal.textPrimary
-    subtitleLabel.text = if (showVisibilityMode) {
-      LocalizationManager.pick(
+    subtitleLabel.text = when (chartMode) {
+      DesktopTrendChartMode.WIND_DIR -> LocalizationManager.pick(
+        lang,
+        "Ось слева: Скорость/Порывы ($windU) · Ось справа: Направление (°) · ${model.points.size} $ptsLabel",
+        "Left Axis: Wind/Gusts ($windU) · Right Axis: Direction (°) · ${model.points.size} $ptsLabel",
+        "Çep ok: Şemal/Güýçlenme ($windU) · Sag ok: Ugry (°) · ${model.points.size} $ptsLabel",
+      )
+      DesktopTrendChartMode.WIND_VIS -> LocalizationManager.pick(
         lang,
         "Ось слева: Ветер/Порывы ($windU) · Ось справа: Видимость (км) · ${model.points.size} $ptsLabel",
         "Left Axis: Wind/Gusts ($windU) · Right Axis: Visibility (km) · ${model.points.size} $ptsLabel",
         "Çep ok: Şemal/Güýçlenme ($windU) · Sag ok: Görüş (km) · ${model.points.size} $ptsLabel",
       )
-    } else {
-      LocalizationManager.pick(
+      DesktopTrendChartMode.WIND_QNH -> LocalizationManager.pick(
         lang,
         "Ось слева: Ветер/Порывы ($windU) · Ось справа: QNH ($pressU) · ${model.points.size} $ptsLabel",
         "Left Axis: Wind/Gusts ($windU) · Right Axis: QNH ($pressU) · ${model.points.size} $ptsLabel",
@@ -242,10 +269,10 @@ class WindPressure24hChartPanel(
     } else {
       LocalizationManager.pick(lang, "Обновить 24ч", "Refresh 24h", "24 sag täzele")
     }
-    modeToggleBtn.text = if (showVisibilityMode) {
-      LocalizationManager.pick(lang, "Тренд: Ветер + Видимость", "Trend: Wind + Visibility", "Trend: Şemal + Görüş")
-    } else {
-      LocalizationManager.pick(lang, "Тренд: Ветер + QNH", "Trend: Wind + QNH", "Trend: Şemal + QNH")
+    modeToggleBtn.text = when (chartMode) {
+      DesktopTrendChartMode.WIND_DIR -> LocalizationManager.pick(lang, "Тренд: Скорость + Напр. °", "Trend: Wind + Dir °", "Trend: Tizlik + Ugur °")
+      DesktopTrendChartMode.WIND_VIS -> LocalizationManager.pick(lang, "Тренд: Ветер + Видимость", "Trend: Wind + Visibility", "Trend: Şemal + Görüş")
+      DesktopTrendChartMode.WIND_QNH -> LocalizationManager.pick(lang, "Тренд: Ветер + QNH", "Trend: Wind + QNH", "Trend: Şemal + QNH")
     }
     unitToggleBtn.text = if (currentUnitSystem == UnitSystem.METRIC) {
       LocalizationManager.pick(lang, "Metric (гПа, м/с)", "Metric (hPa, m/s)", "Metrik (gPa, m/s)")
@@ -258,12 +285,23 @@ class WindPressure24hChartPanel(
     DesktopThemeHelper.applyThemeTree(this, pal, skipComponents = setOf(chartCanvas))
     background = pal.bezelSurface
 
+    windowButtons.forEach { (hrs, btn) ->
+      btn.text = LocalizationManager.pick(lang, "${hrs}ч", "${hrs}h", "$hrs sag")
+      val isSel = hrs == selectedWindowHours
+      DesktopThemeHelper.styleButton(
+        btn = btn,
+        pal = pal,
+        isActive = isSel,
+        accentBorder = if (isSel) pal.accentCyan else null,
+        padding = java.awt.Insets(4, 8, 4, 8),
+      )
+    }
     listOf(modeToggleBtn, backBtn, refreshBtn, unitToggleBtn, exportBtn).forEach { btn ->
       DesktopThemeHelper.styleButton(
         btn = btn,
         pal = pal,
-        isActive = btn == modeToggleBtn && showVisibilityMode,
-        accentBorder = if (btn == modeToggleBtn && showVisibilityMode) pal.headwindPositive else null,
+        isActive = btn == modeToggleBtn,
+        accentBorder = if (btn == modeToggleBtn) pal.headwindPositive else null,
         padding = java.awt.Insets(4, 10, 4, 10),
       )
     }
@@ -299,10 +337,10 @@ class WindPressure24hChartPanel(
     airportChipsPanel.revalidate()
     airportChipsPanel.repaint()
 
-    windKpiTitle.text = LocalizationManager.pick(lang, "Ветер за 24ч", "24h Wind", "24 sag şemal")
+    windKpiTitle.text = LocalizationManager.pick(lang, "Ветер (${selectedWindowHours}ч)", "Wind (${selectedWindowHours}h)", "Şemal ($selectedWindowHours sag)")
     visKpiTitle.text = LocalizationManager.pick(lang, "Видимость", "Visibility", "Görüş")
     qnhKpiTitle.text = LocalizationManager.pick(lang, "Давление QNH", "QNH Pressure", "QNH basyşy")
-    countKpiTitle.text = LocalizationManager.pick(lang, "Наблюдений 24ч", "24h Observations", "24 sag syn")
+    countKpiTitle.text = LocalizationManager.pick(lang, "Наблюдений (${selectedWindowHours}ч)", "Observations (${selectedWindowHours}h)", "Syn ($selectedWindowHours sag)")
     listOf(windKpiCard, visKpiCard, qnhKpiCard, countKpiCard).forEach { card ->
       card.background = pal.fieldBackground
       card.border = BorderFactory.createCompoundBorder(
@@ -311,7 +349,7 @@ class WindPressure24hChartPanel(
       )
       (card.getComponent(0) as? JLabel)?.foreground = pal.textSecondary
     }
-    windKpiValue.text = model.formattedWindRange()
+    windKpiValue.text = "${model.formattedWindRange()} · ${model.formattedWindDirectionRange()}"
     windKpiValue.foreground = pal.metarAmber
     visKpiValue.text = model.formattedVisibilityRange()
     visKpiValue.foreground = pal.headwindPositive
@@ -319,13 +357,13 @@ class WindPressure24hChartPanel(
     qnhKpiValue.foreground = pal.accentCyan
     countKpiValue.text = LocalizationManager.pick(
       lang,
-      "${entries.size} сводок (24ч)",
-      "${entries.size} reports (24h)",
-      "${entries.size} maglumat (24 sag)",
+      "${model.points.size} точек (${entries.size} / 24ч)",
+      "${model.points.size} pts (${entries.size} / 24h)",
+      "${model.points.size} nokat (${entries.size} / 24 sag)",
     )
     countKpiValue.foreground = pal.textPrimary
 
-    chartCanvas.updateModel(model, pal, showVisibilityMode, lang == AppLanguage.EN, lang)
+    chartCanvas.updateModel(model, pal, chartMode, lang == AppLanguage.EN, lang)
 
     if (lastTableLanguage != lang) {
       lastTableLanguage = lang
@@ -352,6 +390,7 @@ class WindPressure24hChartPanel(
     val mUnit = LocalizationManager.pick(lang, "м", "m", "m")
     entries.sortedByDescending { it.observedAtMillis }.forEach { entry ->
       val spd = UnitConverter.formatWindSpeedValue(entry.windSpeedKt, state.windUnit)
+      val dirStr = entry.windDirectionDeg?.let { String.format(Locale.US, "%03d° ", it) } ?: "VRB "
       val gust = entry.gustKt?.let { "${UnitConverter.formatWindSpeedValue(it, state.windUnit)} $windU" } ?: "—"
       val vis = entry.visibilityMeters?.let {
         if (it >= 9999) "≥10 $kmUnit" else "$it $mUnit"
@@ -365,7 +404,7 @@ class WindPressure24hChartPanel(
       historyModel.addRow(
         arrayOf(
           entry.observationTimeUtc,
-          "$spd $windU",
+          "$dirStr$spd $windU",
           gust,
           vis,
           ceil,
@@ -382,7 +421,7 @@ private class DualAxisChartCanvas : JPanel() {
   private var model: D3TrendsDashboardModel? = null
   private var palette: DesktopPalette = DayDesktopPalette
   private var hoveredIndex: Int? = null
-  private var visibilityMode: Boolean = true
+  private var chartMode: DesktopTrendChartMode = DesktopTrendChartMode.WIND_DIR
   private var language: AppLanguage = AppLanguage.RU
 
   init {
@@ -404,13 +443,13 @@ private class DualAxisChartCanvas : JPanel() {
   fun updateModel(
     newModel: D3TrendsDashboardModel,
     newPalette: DesktopPalette,
-    showVisibility: Boolean,
+    mode: DesktopTrendChartMode,
     isEnglish: Boolean = false,
     language: AppLanguage = if (isEnglish) AppLanguage.EN else AppLanguage.RU,
   ) {
     model = newModel
     palette = newPalette
-    visibilityMode = showVisibility
+    chartMode = mode
     this.language = language
     background = newPalette.fieldBackground
     border = BorderFactory.createLineBorder(newPalette.border, 1)
@@ -474,6 +513,7 @@ private class DualAxisChartCanvas : JPanel() {
       val qSpan = (qMax - qMin).coerceAtLeast(0.05)
 
       val visColor = Color(0x10, 0xB9, 0x81)
+      val dirColor = Color(0x22, 0xD3, 0xEE)
 
       // Horizontal Grid + Axis Labels
       g2.font = Font("Consolas", Font.PLAIN, 10)
@@ -488,37 +528,55 @@ private class DualAxisChartCanvas : JPanel() {
         g2.color = palette.metarAmber
         g2.drawString("$windTick", 12, (y + 4).toInt())
 
-        if (visibilityMode) {
-          val visTick = (10.0 * ratio)
-          g2.color = visColor
-          val unitKm = LocalizationManager.pick(language, "км", "km", "km")
-          g2.drawString("${String.format(Locale.US, "%.1f", visTick)}$unitKm", (right + 6).toInt(), (y + 4).toInt())
-        } else {
-          val qTick = qMin + qSpan * ratio
-          val qStr = if (isInHg) String.format(Locale.US, "%.2f", qTick) else "${qTick.roundToInt()}"
-          g2.color = palette.accentCyan
-          g2.drawString(qStr, (right + 6).toInt(), (y + 4).toInt())
+        when (chartMode) {
+          DesktopTrendChartMode.WIND_DIR -> {
+            val degTick = (360 * ratio).roundToInt()
+            g2.color = dirColor
+            g2.drawString("${degTick}°", (right + 6).toInt(), (y + 4).toInt())
+          }
+          DesktopTrendChartMode.WIND_VIS -> {
+            val visTick = (10.0 * ratio)
+            g2.color = visColor
+            val unitKm = LocalizationManager.pick(language, "км", "km", "km")
+            g2.drawString("${String.format(Locale.US, "%.1f", visTick)}$unitKm", (right + 6).toInt(), (y + 4).toInt())
+          }
+          DesktopTrendChartMode.WIND_QNH -> {
+            val qTick = qMin + qSpan * ratio
+            val qStr = if (isInHg) String.format(Locale.US, "%.2f", qTick) else "${qTick.roundToInt()}"
+            g2.color = palette.accentCyan
+            g2.drawString(qStr, (right + 6).toInt(), (y + 4).toInt())
+          }
         }
       }
 
-      if (visibilityMode) {
-        // VFR 5 km dashed reference
-        val vfrY = (bottom - 0.5f * plotH)
-        g2.color = Color(visColor.red, visColor.green, visColor.blue, 140)
-        g2.stroke = BasicStroke(1.2f, BasicStroke.CAP_BUTT, BasicStroke.JOIN_MITER, 10f, floatArrayOf(6f, 4f), 0f)
-        g2.drawLine(left.toInt(), vfrY.toInt(), right.toInt(), vfrY.toInt())
-      } else {
-        val isa = if (isInHg) 29.92 else 1013.25
-        if (isa in qMin..qMax) {
-          val isaY = (bottom - ((isa - qMin) / qSpan) * plotH).toFloat()
-          g2.color = Color(palette.headwindPositive.red, palette.headwindPositive.green, palette.headwindPositive.blue, 140)
+      when (chartMode) {
+        DesktopTrendChartMode.WIND_DIR -> {
+          val southY = (bottom - 0.5f * plotH)
+          g2.color = Color(dirColor.red, dirColor.green, dirColor.blue, 130)
           g2.stroke = BasicStroke(1.2f, BasicStroke.CAP_BUTT, BasicStroke.JOIN_MITER, 10f, floatArrayOf(6f, 4f), 0f)
-          g2.drawLine(left.toInt(), isaY.toInt(), right.toInt(), isaY.toInt())
+          g2.drawLine(left.toInt(), southY.toInt(), right.toInt(), southY.toInt())
+        }
+        DesktopTrendChartMode.WIND_VIS -> {
+          // VFR 5 km dashed reference
+          val vfrY = (bottom - 0.5f * plotH)
+          g2.color = Color(visColor.red, visColor.green, visColor.blue, 140)
+          g2.stroke = BasicStroke(1.2f, BasicStroke.CAP_BUTT, BasicStroke.JOIN_MITER, 10f, floatArrayOf(6f, 4f), 0f)
+          g2.drawLine(left.toInt(), vfrY.toInt(), right.toInt(), vfrY.toInt())
+        }
+        DesktopTrendChartMode.WIND_QNH -> {
+          val isa = if (isInHg) 29.92 else 1013.25
+          if (isa in qMin..qMax) {
+            val isaY = (bottom - ((isa - qMin) / qSpan) * plotH).toFloat()
+            g2.color = Color(palette.headwindPositive.red, palette.headwindPositive.green, palette.headwindPositive.blue, 140)
+            g2.stroke = BasicStroke(1.2f, BasicStroke.CAP_BUTT, BasicStroke.JOIN_MITER, 10f, floatArrayOf(6f, 4f), 0f)
+            g2.drawLine(left.toInt(), isaY.toInt(), right.toInt(), isaY.toInt())
+          }
         }
       }
 
       fun xAt(i: Int): Float = if (pts.size == 1) (left + right) / 2f else left + (i.toFloat() / pts.lastIndex) * plotW
       fun yWind(v: Double): Float = (bottom - (v / maxWind).coerceIn(0.0, 1.0) * plotH).toFloat()
+      fun yDir(deg: Int): Float = (bottom - (deg.toDouble() / 360.0).coerceIn(0.0, 1.0) * plotH).toFloat()
       fun yQnh(v: Double): Float = (bottom - ((v - qMin) / qSpan).coerceIn(0.0, 1.0) * plotH).toFloat()
       fun yVis(km: Double): Float = (bottom - (km / 10.0).coerceIn(0.0, 1.0) * plotH).toFloat()
 
@@ -567,31 +625,48 @@ private class DualAxisChartCanvas : JPanel() {
         g2.draw(gustPath)
       }
 
-      if (visibilityMode) {
-        val visIndices = pts.indices.filter { pts[it].visibilityKm != null }
-        if (visIndices.size >= 2) {
-          val visPath = Path2D.Float()
-          visIndices.forEachIndexed { k, idx ->
-            val x = xAt(idx)
-            val y = yVis(pts[idx].visibilityKm!!)
-            if (k == 0) visPath.moveTo(x, y) else visPath.lineTo(x, y)
+      when (chartMode) {
+        DesktopTrendChartMode.WIND_DIR -> {
+          val dirIndices = pts.indices.filter { pts[it].windDirectionDeg != null }
+          if (dirIndices.size >= 2) {
+            val dirPath = Path2D.Float()
+            dirIndices.forEachIndexed { k, idx ->
+              val x = xAt(idx)
+              val y = yDir(pts[idx].windDirectionDeg!!)
+              if (k == 0) dirPath.moveTo(x, y) else dirPath.lineTo(x, y)
+            }
+            g2.color = dirColor
+            g2.stroke = BasicStroke(2.2f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND)
+            g2.draw(dirPath)
           }
-          g2.color = visColor
-          g2.stroke = BasicStroke(2.2f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND)
-          g2.draw(visPath)
         }
-      } else {
-        val qnhIndices = pts.indices.filter { pts[it].pressureDisplay != null }
-        if (qnhIndices.size >= 2) {
-          val qPath = Path2D.Float()
-          qnhIndices.forEachIndexed { k, idx ->
-            val x = xAt(idx)
-            val y = yQnh(pts[idx].pressureDisplay!!)
-            if (k == 0) qPath.moveTo(x, y) else qPath.lineTo(x, y)
+        DesktopTrendChartMode.WIND_VIS -> {
+          val visIndices = pts.indices.filter { pts[it].visibilityKm != null }
+          if (visIndices.size >= 2) {
+            val visPath = Path2D.Float()
+            visIndices.forEachIndexed { k, idx ->
+              val x = xAt(idx)
+              val y = yVis(pts[idx].visibilityKm!!)
+              if (k == 0) visPath.moveTo(x, y) else visPath.lineTo(x, y)
+            }
+            g2.color = visColor
+            g2.stroke = BasicStroke(2.2f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND)
+            g2.draw(visPath)
           }
-          g2.color = palette.accentCyan
-          g2.stroke = BasicStroke(2.2f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND)
-          g2.draw(qPath)
+        }
+        DesktopTrendChartMode.WIND_QNH -> {
+          val qnhIndices = pts.indices.filter { pts[it].pressureDisplay != null }
+          if (qnhIndices.size >= 2) {
+            val qPath = Path2D.Float()
+            qnhIndices.forEachIndexed { k, idx ->
+              val x = xAt(idx)
+              val y = yQnh(pts[idx].pressureDisplay!!)
+              if (k == 0) qPath.moveTo(x, y) else qPath.lineTo(x, y)
+            }
+            g2.color = palette.accentCyan
+            g2.stroke = BasicStroke(2.2f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND)
+            g2.draw(qPath)
+          }
         }
       }
 
@@ -602,17 +677,27 @@ private class DualAxisChartCanvas : JPanel() {
         val yW = yWind(pt.windDisplay)
         g2.color = palette.metarAmber
         g2.fillOval((x - 3).toInt(), (yW - 3).toInt(), 6, 6)
-        if (visibilityMode) {
-          pt.visibilityKm?.let { km ->
-            val yV = yVis(km)
-            g2.color = visColor
-            g2.fillOval((x - 3).toInt(), (yV - 3).toInt(), 6, 6)
+        when (chartMode) {
+          DesktopTrendChartMode.WIND_DIR -> {
+            pt.windDirectionDeg?.let { deg ->
+              val yD = yDir(deg)
+              g2.color = dirColor
+              g2.fillOval((x - 3).toInt(), (yD - 3).toInt(), 6, 6)
+            }
           }
-        } else {
-          pt.pressureDisplay?.let { q ->
-            val yQ = yQnh(q)
-            g2.color = palette.accentCyan
-            g2.fillOval((x - 3).toInt(), (yQ - 3).toInt(), 6, 6)
+          DesktopTrendChartMode.WIND_VIS -> {
+            pt.visibilityKm?.let { km ->
+              val yV = yVis(km)
+              g2.color = visColor
+              g2.fillOval((x - 3).toInt(), (yV - 3).toInt(), 6, 6)
+            }
+          }
+          DesktopTrendChartMode.WIND_QNH -> {
+            pt.pressureDisplay?.let { q ->
+              val yQ = yQnh(q)
+              g2.color = palette.accentCyan
+              g2.fillOval((x - 3).toInt(), (yQ - 3).toInt(), 6, 6)
+            }
           }
         }
         if (i % stepLabel == 0 || i == pts.lastIndex) {
@@ -630,12 +715,19 @@ private class DualAxisChartCanvas : JPanel() {
       g2.drawString(LocalizationManager.pick(language, "— Ветер ($windU)", "— Wind ($windU)", "— Şemal ($windU)"), left.toInt(), 16)
       g2.color = palette.tailwindNegative
       g2.drawString(LocalizationManager.pick(language, "-- Порывы", "-- Gusts", "-- Güýçl."), (left + 125).toInt(), 16)
-      if (visibilityMode) {
-        g2.color = visColor
-        g2.drawString(LocalizationManager.pick(language, "— Видимость (км)", "— Visibility (km)", "— Görüş (km)"), (left + 215).toInt(), 16)
-      } else {
-        g2.color = palette.accentCyan
-        g2.drawString("— QNH ($pressU)", (left + 215).toInt(), 16)
+      when (chartMode) {
+        DesktopTrendChartMode.WIND_DIR -> {
+          g2.color = dirColor
+          g2.drawString(LocalizationManager.pick(language, "— Направление (°)", "— Wind Dir (°)", "— Şemal ugry (°)"), (left + 215).toInt(), 16)
+        }
+        DesktopTrendChartMode.WIND_VIS -> {
+          g2.color = visColor
+          g2.drawString(LocalizationManager.pick(language, "— Видимость (км)", "— Visibility (km)", "— Görüş (km)"), (left + 215).toInt(), 16)
+        }
+        DesktopTrendChartMode.WIND_QNH -> {
+          g2.color = palette.accentCyan
+          g2.drawString("— QNH ($pressU)", (left + 215).toInt(), 16)
+        }
       }
 
       // Hover Crosshair & Tooltip
@@ -648,14 +740,22 @@ private class DualAxisChartCanvas : JPanel() {
         g2.drawLine(hx.toInt(), top.toInt(), hx.toInt(), bottom.toInt())
 
         val gStr = pt.gustDisplay?.let { " (G${it.roundToInt()})" }.orEmpty()
-        val rightTip = if (visibilityMode) {
-          val visWord = LocalizationManager.pick(language, "Вид.", "Vis.", "Gör.")
-          "$visWord ${D3TrendsDashboardModel.formatVisibility(pt.visibilityMeters)}"
-        } else {
-          val qStr = pt.pressureDisplay?.let {
-            if (isInHg) String.format(Locale.US, "%.2f", it) else "${it.roundToInt()}"
-          } ?: "--"
-          "QNH $qStr $pressU"
+        val rightTip = when (chartMode) {
+          DesktopTrendChartMode.WIND_DIR -> {
+            val dirWord = LocalizationManager.pick(language, "Напр.", "Dir.", "Ugur")
+            val degStr = pt.windDirectionDeg?.let { String.format(Locale.US, "%03d°", it) } ?: "VRB"
+            "$dirWord $degStr"
+          }
+          DesktopTrendChartMode.WIND_VIS -> {
+            val visWord = LocalizationManager.pick(language, "Вид.", "Vis.", "Gör.")
+            "$visWord ${D3TrendsDashboardModel.formatVisibility(pt.visibilityMeters)}"
+          }
+          DesktopTrendChartMode.WIND_QNH -> {
+            val qStr = pt.pressureDisplay?.let {
+              if (isInHg) String.format(Locale.US, "%.2f", it) else "${it.roundToInt()}"
+            } ?: "--"
+            "QNH $qStr $pressU"
+          }
         }
         val windLbl = LocalizationManager.pick(language, "Ветер", "Wind", "Şemal")
         val tip = "${pt.observationTimeUtc} · $windLbl ${pt.windDisplay.roundToInt()} $windU$gStr · $rightTip"

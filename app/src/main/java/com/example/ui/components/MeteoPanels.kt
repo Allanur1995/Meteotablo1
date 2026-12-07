@@ -25,6 +25,7 @@ import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Bookmarks
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CompareArrows
 import androidx.compose.material.icons.filled.Compress
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Description
@@ -106,6 +107,7 @@ fun MeteoTopToolbar(
   visibilityUnit: VisibilityUnit = VisibilityUnit.METERS,
   autoRefreshEnabled: Boolean = true,
   autoRefreshIntervalMinutes: Int = AutoRefreshInterval.ONE_MIN.minutes,
+  autoRefreshIntervalSeconds: Int = 0,
   nextAutoRefreshEpochMs: Long? = null,
   onToggleAutoRefresh: (Boolean) -> Unit = {},
   onSelectAutoRefreshInterval: (Int) -> Unit = {},
@@ -144,6 +146,7 @@ fun MeteoTopToolbar(
   onOpenMyAirports: () -> Unit = {},
   onOpenD3Trends: () -> Unit = {},
   onOpenCrosswindCalculator: () -> Unit = {},
+  onOpenComparison: () -> Unit = {},
   onShareWeather: () -> Unit = {},
   showDualWindRose: Boolean = false,
   onToggleDualWindRose: () -> Unit = {},
@@ -691,6 +694,20 @@ fun MeteoTopToolbar(
         )
 
         ToolbarButton(
+          label = tr("Сравн.", "Compare", "Deňeşdir"),
+          icon = {
+            Icon(
+              imageVector = Icons.Filled.CompareArrows,
+              contentDescription = tr("Сравнение аэродромов", "Compare airports", "Aerodromlary deňeşdirmek"),
+              tint = palette.accentCyan,
+              modifier = Modifier.size(14.dp),
+            )
+          },
+          testTag = "toolbar_compare_button",
+          onClick = onOpenComparison,
+        )
+
+        ToolbarButton(
           label = tr("Бок. ветер", "Crosswind"),
           icon = {
             Icon(
@@ -746,7 +763,8 @@ fun MeteoTopToolbar(
           onClick = onOpenExportDialog,
         )
 
-        val autoIntervalLabel = AutoRefreshInterval.fromMinutes(autoRefreshIntervalMinutes).localizedShortLabel(lang)
+        val resolvedAutoInterval = AutoRefreshInterval.resolve(autoRefreshIntervalSeconds, autoRefreshIntervalMinutes)
+        val autoIntervalLabel = resolvedAutoInterval.localizedShortLabel(lang)
         Box {
           Text(
             text = if (autoRefreshEnabled) tr("АВТО $autoIntervalLabel", "AUTO $autoIntervalLabel", "AWTO $autoIntervalLabel") else tr("РУЧН.", "MANUAL", "ELKI"),
@@ -829,7 +847,7 @@ fun MeteoTopToolbar(
             HorizontalDivider()
 
             AutoRefreshInterval.entries.forEach { interval ->
-              val isSelected = interval.minutes == autoRefreshIntervalMinutes
+              val isSelected = interval == resolvedAutoInterval
               DropdownMenuItem(
                 text = {
                   Text(
@@ -848,13 +866,13 @@ fun MeteoTopToolbar(
                   }
                 },
                 onClick = {
-                  onSelectAutoRefreshInterval(interval.minutes)
+                  onSelectAutoRefreshInterval(interval.stateCode)
                   if (!autoRefreshEnabled) {
                     onToggleAutoRefresh(true)
                   }
                   autoRefreshMenuExpanded = false
                 },
-                modifier = Modifier.testTag("toolbar_auto_refresh_menu_interval_${interval.minutes}"),
+                modifier = Modifier.testTag("toolbar_auto_refresh_menu_interval_${interval.tagKey}"),
               )
             }
 
@@ -918,7 +936,7 @@ private fun ToolbarButton(
       .clip(RoundedCornerShape(3.dp))
       .background(bg)
       .border(1.dp, if (isActive) palette.borderStrong else palette.border, RoundedCornerShape(3.dp))
-      .clickable(enabled = !isLoading, onClick = onClick)
+      .clickable(onClick = onClick)
       .padding(horizontal = 10.dp, vertical = 6.dp),
   ) {
     if (isLoading) {
@@ -1094,7 +1112,7 @@ fun RunwayColumnPanel(
         maxCrosswindKt = maxCrosswindKt,
         compactMode = compactMode,
         metarFetchSeq = metarFetchSeq,
-        modifier = Modifier.widthIn(max = if (compactMode) 280.dp else 320.dp),
+        modifier = Modifier.widthIn(max = if (compactMode) 330.dp else 400.dp),
       )
     }
 
@@ -1186,6 +1204,132 @@ fun RunwayColumnPanel(
 }
 
 @Composable
+fun BoardStationHeaderStrip(
+  station: AirportStation,
+  weather: DecodedWeather,
+  compactMode: Boolean = false,
+  modifier: Modifier = Modifier,
+) {
+  val palette = LocalMeteoPalette.current
+  val lang = LocalAppLanguage.current
+  Row(
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.SpaceBetween,
+    modifier = modifier
+      .fillMaxWidth()
+      .testTag("board_station_header_strip")
+      .background(palette.fieldBackground, RoundedCornerShape(4.dp))
+      .border(1.dp, palette.border, RoundedCornerShape(4.dp))
+      .padding(horizontal = 10.dp, vertical = if (compactMode) 3.dp else 5.dp),
+  ) {
+    Text(
+      text = "${station.icao} · ${station.localizedCity(lang)}",
+      color = palette.textPrimary,
+      fontSize = if (compactMode) 12.sp else 13.5.sp,
+      fontWeight = FontWeight.Bold,
+      maxLines = 1,
+      overflow = TextOverflow.Ellipsis,
+      modifier = Modifier.weight(1f),
+    )
+    Text(
+      text = "METAR ${weather.observationTimeUtc} UTC · ${tr("Превыш.", "Elev.", "Beýik.")} ${station.elevationMeters} ${tr("м", "m", "m")}",
+      color = palette.metarAmber,
+      fontSize = if (compactMode) 11.sp else 12.sp,
+      fontFamily = FontFamily.Monospace,
+      fontWeight = FontWeight.Bold,
+      maxLines = 1,
+    )
+  }
+}
+
+@Composable
+fun BoardUtcClockHeader(
+  station: AirportStation,
+  weather: DecodedWeather,
+  localClock: String,
+  compactMode: Boolean = false,
+  compactBetweenCircles: Boolean = false,
+  modifier: Modifier = Modifier,
+) {
+  val palette = LocalMeteoPalette.current
+  val lang = LocalAppLanguage.current
+  if (compactBetweenCircles) {
+    Column(
+      horizontalAlignment = Alignment.CenterHorizontally,
+      verticalArrangement = Arrangement.spacedBy(1.dp),
+      modifier = modifier
+        .fillMaxWidth()
+        .testTag("board_utc_clock_card")
+        .background(palette.fieldBackground, RoundedCornerShape(6.dp))
+        .border(1.2.dp, palette.borderStrong, RoundedCornerShape(6.dp))
+        .padding(horizontal = 8.dp, vertical = if (compactMode) 4.dp else 6.dp),
+    ) {
+      Text(
+        text = tr("Время UTC", "Time UTC", "Wagt UTC"),
+        color = palette.metarAmber,
+        fontSize = if (compactMode) 10.sp else 11.sp,
+        fontWeight = FontWeight.Bold,
+        letterSpacing = 1.sp,
+        textAlign = TextAlign.Center,
+      )
+      Text(
+        text = localClock,
+        color = palette.accentCyan,
+        fontSize = if (compactMode) 22.sp else 26.sp,
+        lineHeight = if (compactMode) 25.sp else 29.sp,
+        fontFamily = FontFamily.Monospace,
+        fontWeight = FontWeight.ExtraBold,
+        letterSpacing = 1.5.sp,
+        textAlign = TextAlign.Center,
+        maxLines = 1,
+        modifier = Modifier.testTag("board_utc_clock_value"),
+      )
+    }
+    return
+  }
+  Column(
+    horizontalAlignment = Alignment.CenterHorizontally,
+    verticalArrangement = Arrangement.spacedBy(if (compactMode) 2.dp else 4.dp),
+    modifier = modifier
+      .fillMaxWidth()
+      .testTag("board_utc_clock_card")
+      .background(palette.fieldBackground, RoundedCornerShape(8.dp))
+      .border(1.5.dp, palette.borderStrong, RoundedCornerShape(8.dp))
+      .padding(horizontal = 16.dp, vertical = if (compactMode) 6.dp else 12.dp),
+  ) {
+    Text(
+      text = "${station.icao} · ${station.localizedCity(lang)} · METAR ${weather.observationTimeUtc} UTC · ${tr("Превыш.", "Elev.", "Beýik.")} ${station.elevationMeters} ${tr("м", "m", "m")}",
+      color = palette.textSecondary,
+      fontSize = if (compactMode) 11.5.sp else 13.5.sp,
+      fontWeight = FontWeight.Bold,
+      textAlign = TextAlign.Center,
+      maxLines = 2,
+      overflow = TextOverflow.Ellipsis,
+    )
+    Text(
+      text = tr("Время UTC", "Time UTC", "Wagt UTC"),
+      color = palette.metarAmber,
+      fontSize = if (compactMode) 11.sp else 12.5.sp,
+      fontWeight = FontWeight.Bold,
+      letterSpacing = 1.4.sp,
+      textAlign = TextAlign.Center,
+    )
+    Text(
+      text = localClock,
+      color = palette.accentCyan,
+      fontSize = if (compactMode) 36.sp else 48.sp,
+      lineHeight = if (compactMode) 40.sp else 52.sp,
+      fontFamily = FontFamily.Monospace,
+      fontWeight = FontWeight.ExtraBold,
+      letterSpacing = 2.sp,
+      textAlign = TextAlign.Center,
+      maxLines = 1,
+      modifier = Modifier.testTag("board_utc_clock_value"),
+    )
+  }
+}
+
+@Composable
 fun CenterWeatherPanel(
   weather: DecodedWeather,
   localClock: String,
@@ -1199,9 +1343,20 @@ fun CenterWeatherPanel(
   windTrend: WindTrendSummary? = null,
   windUnit: WindSpeedUnit = WindSpeedUnit.KT,
   compactMode: Boolean = false,
+  showEmbeddedClock: Boolean = false,
   modifier: Modifier = Modifier,
 ) {
   val palette = LocalMeteoPalette.current
+  val sunTimes = remember(station?.latitude, station?.longitude, station?.utcOffsetHours) {
+    station?.let {
+      com.example.domain.SolarCalculator.calculateSunriseSunset(
+        latitude = it.latitude,
+        longitude = it.longitude,
+        utcOffsetHours = it.utcOffsetHours,
+        appendZuluSuffix = true,
+      )
+    }
+  }
   val cloudsSummary = if (weather.clouds.isNotEmpty()) {
     weather.clouds.joinToString(" · ") { layer ->
       "${layer.cover} ${UnitConverter.formatCloudLayerHeight(layer.baseMeters, layer.baseFeet, cloudAltitudeUnit)}"
@@ -1218,17 +1373,16 @@ fun CenterWeatherPanel(
       verticalArrangement = Arrangement.spacedBy(4.dp),
       modifier = modifier.fillMaxWidth(),
     ) {
-      // Row 1: Время UTC, Восход, Заход
-      Row(
-        horizontalArrangement = Arrangement.spacedBy(5.dp),
-        modifier = Modifier.fillMaxWidth(),
-      ) {
-        CompactLabeledBox(label = tr("Время UTC", "Time UTC"), value = localClock, strong = true, modifier = Modifier.weight(1f))
-        CompactLabeledBox(label = tr("Восх. UTC", "Sunr. UTC"), value = weather.sunriseLocal, strong = false, modifier = Modifier.weight(1f))
-        CompactLabeledBox(label = tr("Зах. UTC", "Suns. UTC"), value = weather.sunsetLocal, strong = false, modifier = Modifier.weight(1f))
+      if (showEmbeddedClock && station != null) {
+        BoardUtcClockHeader(
+          station = station,
+          weather = weather,
+          localClock = localClock,
+          compactMode = true,
+          compactBetweenCircles = true,
+        )
       }
-
-      // Row 2: QNH + secondary mmHg/inHg/hPa
+      // QNH + secondary mmHg/inHg/hPa
       val (qnhVal, qnhUnit) = UnitConverter.formatPressurePrimary(
         hpa = weather.qnhHpa,
         inHg = weather.qnhInHg,
@@ -1382,6 +1536,37 @@ fun CenterWeatherPanel(
           overflow = TextOverflow.Ellipsis,
         )
       }
+
+      // Bottom Row: Восход UTC / Заход UTC + Daylight
+      Column(
+        verticalArrangement = Arrangement.spacedBy(3.dp),
+        modifier = Modifier
+          .fillMaxWidth()
+          .testTag("center_sunrise_sunset_row"),
+      ) {
+        Row(
+          horizontalArrangement = Arrangement.spacedBy(5.dp),
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          CompactLabeledBox(label = tr("Восход UTC", "Sunrise UTC", "Gün dogýan UTC"), value = weather.sunriseLocal, strong = false, modifier = Modifier.weight(1f))
+          CompactLabeledBox(label = tr("Заход UTC", "Sunset UTC", "Gün ýaşýan UTC"), value = weather.sunsetLocal, strong = false, modifier = Modifier.weight(1f))
+        }
+        if (sunTimes != null && sunTimes.daylightDurationFormatted != "--:--") {
+          Text(
+            text = tr(
+              "День: ${sunTimes.daylightDurationFormatted} · Сумерки: ${sunTimes.civilDawnLocal}–${sunTimes.civilDuskLocal}",
+              "Day: ${sunTimes.daylightDurationFormatted} · Twilight: ${sunTimes.civilDawnLocal}–${sunTimes.civilDuskLocal}",
+              "Gündiz: ${sunTimes.daylightDurationFormatted} · Şapak: ${sunTimes.civilDawnLocal}–${sunTimes.civilDuskLocal}",
+            ),
+            color = palette.textSecondary,
+            fontSize = 10.sp,
+            textAlign = TextAlign.Center,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.fillMaxWidth(),
+          )
+        }
+      }
     }
     return
   }
@@ -1391,93 +1576,15 @@ fun CenterWeatherPanel(
     verticalArrangement = Arrangement.spacedBy(5.dp),
     modifier = modifier.fillMaxWidth(),
   ) {
-    // Время UTC
-    Text(
-      text = tr("Время UTC", "Time UTC"),
-      color = palette.textSecondary,
-      fontSize = 13.sp,
-      fontWeight = FontWeight.Medium,
-    )
-    Box(
-      contentAlignment = Alignment.Center,
-      modifier = Modifier
-        .fillMaxWidth(0.65f)
-        .background(palette.fieldBackground)
-        .border(1.2.dp, palette.borderStrong)
-        .padding(vertical = 6.dp),
-    ) {
-      Text(
-        text = localClock,
-        color = palette.textPrimary,
-        fontSize = 20.sp,
-        fontWeight = FontWeight.Bold,
+    if (showEmbeddedClock && station != null) {
+      BoardUtcClockHeader(
+        station = station,
+        weather = weather,
+        localClock = localClock,
+        compactMode = false,
+        compactBetweenCircles = true,
       )
     }
-
-    // Восход / Заход (UTC)
-    Row(
-      horizontalArrangement = Arrangement.spacedBy(8.dp),
-      modifier = Modifier
-        .fillMaxWidth()
-        .padding(top = 2.dp),
-    ) {
-      Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier.weight(1f),
-      ) {
-        Text(
-          text = tr("Восход UTC", "Sunrise UTC"),
-          color = palette.textSecondary,
-          fontSize = 12.sp,
-        )
-        Spacer(modifier = Modifier.height(2.dp))
-        Box(
-          contentAlignment = Alignment.Center,
-          modifier = Modifier
-            .fillMaxWidth()
-            .background(palette.fieldBackground)
-            .border(1.dp, palette.border)
-            .padding(vertical = 5.dp),
-        ) {
-          Text(
-            text = weather.sunriseLocal,
-            color = palette.textPrimary,
-            fontSize = 15.sp,
-            fontWeight = FontWeight.Bold,
-          )
-        }
-      }
-
-      Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier.weight(1f),
-      ) {
-        Text(
-          text = tr("Заход UTC", "Sunset UTC"),
-          color = palette.textSecondary,
-          fontSize = 12.sp,
-        )
-        Spacer(modifier = Modifier.height(2.dp))
-        Box(
-          contentAlignment = Alignment.Center,
-          modifier = Modifier
-            .fillMaxWidth()
-            .background(palette.fieldBackground)
-            .border(1.dp, palette.border)
-            .padding(vertical = 5.dp),
-        ) {
-          Text(
-            text = weather.sunsetLocal,
-            color = palette.textPrimary,
-            fontSize = 15.sp,
-            fontWeight = FontWeight.Bold,
-          )
-        }
-      }
-    }
-
-    Spacer(modifier = Modifier.height(2.dp))
-
     // QNH (гПа, мм, дм)
     val (qnhValFull, qnhUnitFull) = UnitConverter.formatPressurePrimary(
       hpa = weather.qnhHpa,
@@ -1628,6 +1735,88 @@ fun CenterWeatherPanel(
         maxLines = 2,
         overflow = TextOverflow.Ellipsis,
       )
+    }
+
+    // Bottom Row: Восход / Заход (UTC) + Daylight & Civil Twilight
+    Column(
+      verticalArrangement = Arrangement.spacedBy(4.dp),
+      modifier = Modifier
+        .fillMaxWidth()
+        .padding(top = 4.dp)
+        .testTag("center_sunrise_sunset_row"),
+    ) {
+      Row(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier.fillMaxWidth(),
+      ) {
+        Column(
+          horizontalAlignment = Alignment.CenterHorizontally,
+          modifier = Modifier.weight(1f),
+        ) {
+          Text(
+            text = tr("Восход UTC", "Sunrise UTC", "Gün dogýan UTC"),
+            color = palette.textSecondary,
+            fontSize = 12.sp,
+          )
+          Spacer(modifier = Modifier.height(2.dp))
+          Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+              .fillMaxWidth()
+              .background(palette.fieldBackground)
+              .border(1.dp, palette.border)
+              .padding(vertical = 5.dp),
+          ) {
+            Text(
+              text = weather.sunriseLocal,
+              color = palette.textPrimary,
+              fontSize = 15.sp,
+              fontWeight = FontWeight.Bold,
+            )
+          }
+        }
+
+        Column(
+          horizontalAlignment = Alignment.CenterHorizontally,
+          modifier = Modifier.weight(1f),
+        ) {
+          Text(
+            text = tr("Заход UTC", "Sunset UTC", "Gün ýaşýan UTC"),
+            color = palette.textSecondary,
+            fontSize = 12.sp,
+          )
+          Spacer(modifier = Modifier.height(2.dp))
+          Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+              .fillMaxWidth()
+              .background(palette.fieldBackground)
+              .border(1.dp, palette.border)
+              .padding(vertical = 5.dp),
+          ) {
+            Text(
+              text = weather.sunsetLocal,
+              color = palette.textPrimary,
+              fontSize = 15.sp,
+              fontWeight = FontWeight.Bold,
+            )
+          }
+        }
+      }
+      if (sunTimes != null && sunTimes.daylightDurationFormatted != "--:--") {
+        Text(
+          text = tr(
+            "Световой день: ${sunTimes.daylightDurationFormatted} · Сумерки: ${sunTimes.civilDawnLocal}–${sunTimes.civilDuskLocal}",
+            "Daylight: ${sunTimes.daylightDurationFormatted} · Civil tw.: ${sunTimes.civilDawnLocal}–${sunTimes.civilDuskLocal}",
+            "Gündiz dowamlylygy: ${sunTimes.daylightDurationFormatted} · Şapak: ${sunTimes.civilDawnLocal}–${sunTimes.civilDuskLocal}",
+          ),
+          color = palette.textSecondary,
+          fontSize = 11.sp,
+          fontWeight = FontWeight.Medium,
+          textAlign = TextAlign.Center,
+          modifier = Modifier.fillMaxWidth(),
+        )
+      }
     }
   }
 }
@@ -1786,86 +1975,107 @@ fun MetarTafFooter(
   modifier: Modifier = Modifier,
 ) {
   val palette = LocalMeteoPalette.current
-  val labelWidth = if (compactMode) 50.dp else 64.dp
-  val textFontSize = if (compactMode) 13.sp else 14.5.sp
-  val textLineHeight = if (compactMode) 16.5.sp else 19.sp
-  val boxPadV = if (compactMode) 4.dp else 7.dp
+  val textFontSize = if (compactMode) 12.5.sp else 13.5.sp
+  val textLineHeight = if (compactMode) 16.5.sp else 18.sp
 
   Column(
-    verticalArrangement = Arrangement.spacedBy(if (compactMode) 4.dp else 6.dp),
+    verticalArrangement = Arrangement.spacedBy(if (compactMode) 5.dp else 7.dp),
     modifier = modifier.fillMaxWidth(),
   ) {
-    // TAF row
-    Row(
-      verticalAlignment = Alignment.CenterVertically,
+    // Full-screen wrapped TAF card (no single-line truncation or side-label split)
+    Column(
+      verticalArrangement = Arrangement.spacedBy(4.dp),
       modifier = Modifier
         .fillMaxWidth()
-        .testTag("taf_footer_row"),
+        .testTag("taf_footer_row")
+        .background(palette.fieldBackground, RoundedCornerShape(6.dp))
+        .border(1.dp, palette.border, RoundedCornerShape(6.dp))
+        .padding(horizontal = 10.dp, vertical = if (compactMode) 6.dp else 8.dp),
     ) {
-      Text(
-        text = "TAF",
-        color = palette.textPrimary,
-        fontSize = if (compactMode) 13.sp else 14.5.sp,
-        fontWeight = FontWeight.Bold,
-        textAlign = TextAlign.End,
-        modifier = Modifier
-          .width(labelWidth)
-          .padding(end = 6.dp),
-      )
-      Box(
-        modifier = Modifier
-          .weight(1f)
-          .background(palette.fieldBackground)
-          .border(1.dp, palette.border)
-          .horizontalScroll(rememberScrollState())
-          .padding(horizontal = 8.dp, vertical = boxPadV),
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+        modifier = Modifier.fillMaxWidth(),
       ) {
         Text(
-          text = weather.rawTaf,
-          color = palette.textPrimary,
-          fontSize = textFontSize,
-          fontFamily = FontFamily.Monospace,
-          lineHeight = textLineHeight,
+          text = "TAF",
+          color = palette.accentCyan,
+          fontSize = 12.sp,
+          fontWeight = FontWeight.ExtraBold,
           maxLines = 1,
+          softWrap = false,
+          modifier = Modifier
+            .background(palette.secondaryFieldBackground, RoundedCornerShape(4.dp))
+            .border(0.8.dp, palette.borderStrong, RoundedCornerShape(4.dp))
+            .padding(horizontal = 8.dp, vertical = 2.dp),
+        )
+        Text(
+          text = "${station.icao} · ${tr("Полный прогноз", "Full forecast", "Doly çaklama")}",
+          color = palette.textSecondary,
+          fontSize = 11.sp,
+          fontFamily = FontFamily.Monospace,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
         )
       }
+      Text(
+        text = weather.rawTaf,
+        color = palette.textPrimary,
+        fontSize = textFontSize,
+        fontFamily = FontFamily.Monospace,
+        lineHeight = textLineHeight,
+        softWrap = true,
+        modifier = Modifier.fillMaxWidth(),
+      )
     }
 
-    // METAR row (tappable to open structured METAR table)
-    Row(
-      verticalAlignment = Alignment.CenterVertically,
+    // METAR card (full-width, no "META\nR" split, tappable to open structured METAR table)
+    Column(
+      verticalArrangement = Arrangement.spacedBy(4.dp),
       modifier = Modifier
         .fillMaxWidth()
         .testTag("metar_footer_row")
-        .clickable(onClick = onOpenMetarTable),
+        .clip(RoundedCornerShape(6.dp))
+        .background(palette.fieldBackground, RoundedCornerShape(6.dp))
+        .border(1.dp, palette.border, RoundedCornerShape(6.dp))
+        .clickable(onClick = onOpenMetarTable)
+        .padding(horizontal = 10.dp, vertical = if (compactMode) 6.dp else 8.dp),
     ) {
-      Text(
-        text = "METAR",
-        color = palette.metarAmber,
-        fontSize = if (compactMode) 13.sp else 14.5.sp,
-        fontWeight = FontWeight.Bold,
-        textAlign = TextAlign.End,
-        modifier = Modifier
-          .width(labelWidth)
-          .padding(end = 6.dp),
-      )
-      Box(
-        modifier = Modifier
-          .weight(1f)
-          .background(palette.fieldBackground)
-          .border(1.dp, palette.border)
-          .horizontalScroll(rememberScrollState())
-          .padding(horizontal = 8.dp, vertical = boxPadV),
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+        modifier = Modifier.fillMaxWidth(),
       ) {
         Text(
-          text = weather.rawMetar,
-          color = palette.textPrimary,
-          fontSize = textFontSize,
-          fontFamily = FontFamily.Monospace,
-          lineHeight = textLineHeight,
+          text = "METAR",
+          color = palette.metarAmber,
+          fontSize = 12.sp,
+          fontWeight = FontWeight.ExtraBold,
           maxLines = 1,
+          softWrap = false,
+          modifier = Modifier
+            .background(palette.secondaryFieldBackground, RoundedCornerShape(4.dp))
+            .border(0.8.dp, palette.borderStrong, RoundedCornerShape(4.dp))
+            .padding(horizontal = 8.dp, vertical = 2.dp),
+        )
+        Text(
+          text = "${station.icao} · ${tr("Таблица METAR ▾", "METAR Table ▾", "METAR Tablisasy ▾")}",
+          color = palette.textSecondary,
+          fontSize = 11.sp,
+          fontFamily = FontFamily.Monospace,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
         )
       }
+      Text(
+        text = weather.rawMetar,
+        color = palette.textPrimary,
+        fontSize = textFontSize,
+        fontFamily = FontFamily.Monospace,
+        lineHeight = textLineHeight,
+        softWrap = true,
+        modifier = Modifier.fillMaxWidth(),
+      )
     }
 
     // Status bar

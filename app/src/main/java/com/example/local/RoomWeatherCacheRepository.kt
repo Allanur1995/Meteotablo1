@@ -46,4 +46,10 @@ class RoomWeatherCacheRepository(
       dao.upsert(CachedWeatherEntity.from(station, weather, cachedAtMillis))
     }
   }
+
+  override suspend fun clearAll() {
+    withContext(Dispatchers.IO) {
+      dao.clearAll()
+    }
+  }
 }

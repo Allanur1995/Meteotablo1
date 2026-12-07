@@ -82,9 +82,9 @@ class UmasWdrClient(
         .protocols(listOf(Protocol.HTTP_1_1))
         .followRedirects(true)
         .followSslRedirects(true)
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(30, TimeUnit.SECONDS)
-        .writeTimeout(15, TimeUnit.SECONDS),
+        .connectTimeout(8, TimeUnit.SECONDS)
+        .readTimeout(12, TimeUnit.SECONDS)
+        .writeTimeout(10, TimeUnit.SECONDS),
       configProvider = { (lastConfig ?: NetworkProxyHelper.activeConfig).copy(proxyMode = ProxyMode.DIRECT) },
       forceDirect = true,
     ).build()
@@ -117,9 +117,9 @@ class UmasWdrClient(
         .protocols(listOf(Protocol.HTTP_1_1))
         .followRedirects(true)
         .followSslRedirects(true)
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(30, TimeUnit.SECONDS)
-        .writeTimeout(15, TimeUnit.SECONDS),
+        .connectTimeout(8, TimeUnit.SECONDS)
+        .readTimeout(12, TimeUnit.SECONDS)
+        .writeTimeout(10, TimeUnit.SECONDS),
       configProvider = { cfg },
       targetUri = targetUri,
     ).build()
@@ -458,6 +458,7 @@ class UmasWdrClient(
           "Pragma" to "no-cache",
           "Accept" to "text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.8",
         ),
+        timeoutMs = 10_000,
         logs = logs,
         cookieJar = cookieJar,
       )

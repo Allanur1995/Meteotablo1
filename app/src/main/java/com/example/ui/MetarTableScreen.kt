@@ -62,11 +62,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.AutoRefreshInterval
 import com.example.domain.AviationWeatherParser
+import com.example.domain.LocalizationManager
 import com.example.domain.UnitConverter
 import com.example.model.AirportStation
 import com.example.model.AppLanguage
 import com.example.model.CloudAltitudeUnit
 import com.example.model.DecodedWeather
+import com.example.model.FavoriteRunway
 import com.example.model.PressureUnit
 import com.example.model.QnhTrendSummary
 import com.example.model.RunwayCalculation
@@ -135,13 +137,21 @@ fun MetarTableScreen(
   onSelectAutoRefreshInterval: (Int) -> Unit = {},
   onRefreshNow: () -> Unit = {},
   modifier: Modifier = Modifier,
+  autoRefreshIntervalSeconds: Int = 0,
+  favoriteRunways: List<FavoriteRunway> = emptyList(),
+  onSelectFavoriteRunway: (String) -> Unit = {},
+  onToggleActiveRunwayFavorite: () -> Unit = {},
+  onAddFavoriteRunway: (String, String, Int, String) -> Unit = { _, _, _, _ -> },
+  onRemoveFavoriteRunway: (String) -> Unit = {},
 ) {
   BackHandler(onBack = onBack)
 
   val palette = LocalMeteoPalette.current
+  val lang = LocalAppLanguage.current
   val clipboardManager = LocalClipboardManager.current
   var copiedFeedback by remember { mutableStateOf(false) }
   var showAddFavoriteDialog by remember { mutableStateOf(false) }
+  var showAddFavoriteRunwayDialog by remember { mutableStateOf(false) }
 
   val safeModifier = if (isFullscreen) {
     Modifier
@@ -442,6 +452,163 @@ fun MetarTableScreen(
         }
       }
 
+      // Favorite Runways Quick-Access Bar
+      val currentPair = remember(station, selectedRunwayPairIndex) {
+        station.runways.getOrElse(selectedRunwayPairIndex) { station.runways.first() }
+      }
+      val isCurrentRunwayFavorited = remember(favoriteRunways, station.icao, currentPair) {
+        favoriteRunways.any { fav ->
+          fav.icao.equals(station.icao, ignoreCase = true) && (
+            (fav.designator.equals(currentPair.primaryDesignator, ignoreCase = true) && fav.normalizedHeading() == currentPair.primaryHeadingDeg) ||
+              (fav.designator.equals(currentPair.reciprocalDesignator, ignoreCase = true) && fav.normalizedHeading() == currentPair.reciprocalHeadingDeg)
+            )
+        }
+      }
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        modifier = Modifier
+          .fillMaxWidth()
+          .testTag("favorite_runways_bar")
+          .background(palette.panelSurface)
+          .border(1.dp, palette.border)
+          .horizontalScroll(rememberScrollState())
+          .padding(horizontal = 10.dp, vertical = 6.dp),
+      ) {
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(4.dp),
+          modifier = Modifier
+            .testTag("toggle_active_runway_favorite")
+            .clip(RoundedCornerShape(3.dp))
+            .background(if (isCurrentRunwayFavorited) palette.buttonActiveBackground else palette.buttonBackground)
+            .border(
+              1.dp,
+              if (isCurrentRunwayFavorited) palette.metarAmber else palette.border,
+              RoundedCornerShape(3.dp),
+            )
+            .clickable(onClick = onToggleActiveRunwayFavorite)
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        ) {
+          Icon(
+            imageVector = if (isCurrentRunwayFavorited) Icons.Filled.Star else Icons.Outlined.StarBorder,
+            contentDescription = LocalizationManager.pick(
+              lang,
+              "Добавить или убрать активную ВПП в избранное",
+              "Toggle active runway in favorites",
+              "Işjeň UGZ-ni saýlananlara goş/aýyr",
+            ),
+            tint = if (isCurrentRunwayFavorited) palette.metarAmber else palette.textSecondary,
+            modifier = Modifier.size(15.dp),
+          )
+          Text(
+            text = LocalizationManager.pick(
+              lang,
+              "ВПП ${currentPair.primaryDesignator}",
+              "RWY ${currentPair.primaryDesignator}",
+              "UGZ ${currentPair.primaryDesignator}",
+            ),
+            color = palette.textPrimary,
+            fontSize = 11.5.sp,
+            fontWeight = FontWeight.Bold,
+          )
+        }
+
+        Text(
+          text = LocalizationManager.pick(lang, "Избр. ВПП:", "Fav. RWY:", "Saýl. UGZ:"),
+          color = palette.textSecondary,
+          fontSize = 11.5.sp,
+          fontWeight = FontWeight.SemiBold,
+        )
+
+        if (favoriteRunways.isEmpty()) {
+          Text(
+            text = LocalizationManager.pick(lang, "нет сохранённых ВПП", "no saved runways", "saklanan UGZ ýok"),
+            color = palette.textMuted,
+            fontSize = 11.5.sp,
+          )
+        } else {
+          favoriteRunways.forEach { favRunway ->
+            val isSelectedRunway = favRunway.icao.equals(station.icao, ignoreCase = true) && (
+              (favRunway.designator.equals(currentPair.primaryDesignator, ignoreCase = true) && favRunway.normalizedHeading() == currentPair.primaryHeadingDeg) ||
+                (favRunway.designator.equals(currentPair.reciprocalDesignator, ignoreCase = true) && favRunway.normalizedHeading() == currentPair.reciprocalHeadingDeg)
+              )
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              modifier = Modifier
+                .clip(RoundedCornerShape(3.dp))
+                .background(if (isSelectedRunway) palette.buttonActiveBackground else palette.secondaryFieldBackground)
+                .border(
+                  1.dp,
+                  if (isSelectedRunway) palette.metarAmber else palette.border,
+                  RoundedCornerShape(3.dp),
+                ),
+            ) {
+              Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                  .testTag("favorite_runway_chip_${favRunway.id}")
+                  .clickable { onSelectFavoriteRunway(favRunway.id) }
+                  .padding(start = 8.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+              ) {
+                val noteSuffix = if (favRunway.note.isNotBlank()) " · ${favRunway.note}" else ""
+                Text(
+                  text = "${favRunway.localizedChipLabel(lang)}$noteSuffix",
+                  color = if (isSelectedRunway) palette.metarAmber else palette.textPrimary,
+                  fontSize = 11.5.sp,
+                  fontFamily = FontFamily.Monospace,
+                  fontWeight = if (isSelectedRunway) FontWeight.ExtraBold else FontWeight.SemiBold,
+                )
+              }
+              Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                  .testTag("remove_favorite_runway_${favRunway.id}")
+                  .clickable { onRemoveFavoriteRunway(favRunway.id) }
+                  .padding(start = 4.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+              ) {
+                Icon(
+                  imageVector = Icons.Filled.Close,
+                  contentDescription = LocalizationManager.pick(
+                    lang,
+                    "Удалить ВПП ${favRunway.designator} из избранного",
+                    "Remove RWY ${favRunway.designator} from favorites",
+                    "UGZ ${favRunway.designator} saýlananlardan aýyr",
+                  ),
+                  tint = palette.textMuted,
+                  modifier = Modifier.size(14.dp),
+                )
+              }
+            }
+          }
+        }
+
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(3.dp),
+          modifier = Modifier
+            .testTag("add_favorite_runway_button")
+            .clip(RoundedCornerShape(3.dp))
+            .background(palette.buttonBackground)
+            .border(1.dp, palette.border, RoundedCornerShape(3.dp))
+            .clickable { showAddFavoriteRunwayDialog = true }
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        ) {
+          Icon(
+            imageVector = Icons.Filled.Add,
+            contentDescription = LocalizationManager.pick(lang, "Добавить ВПП в избранное", "Add favorite runway", "Saýlanan UGZ goş"),
+            tint = palette.metarAmber,
+            modifier = Modifier.size(14.dp),
+          )
+          Text(
+            text = LocalizationManager.pick(lang, "ВПП", "RWY", "UGZ"),
+            color = palette.textPrimary,
+            fontSize = 11.5.sp,
+            fontWeight = FontWeight.SemiBold,
+          )
+        }
+      }
+
       // Quick Operational Actions Strip: Threshold Alerts & 24h History
       Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -583,7 +750,7 @@ fun MetarTableScreen(
         }
       }
 
-      // Configurable Auto-Refresh Control Bar (60s / 5 / 15 / 30 min) for METAR/TAF tables
+      // Configurable Auto-Refresh Control Bar (10s..30 min) for METAR/TAF tables
       AutoRefreshControlBar(
         autoRefreshEnabled = autoRefreshEnabled,
         autoRefreshIntervalMinutes = autoRefreshIntervalMinutes,
@@ -593,6 +760,7 @@ fun MetarTableScreen(
         onToggleAutoRefresh = onToggleAutoRefresh,
         onSelectAutoRefreshInterval = onSelectAutoRefreshInterval,
         onRefreshNow = onRefreshNow,
+        autoRefreshIntervalSeconds = autoRefreshIntervalSeconds,
       )
 
       // Voice Weather Dictation Bar for Rapid Table Entry
@@ -798,6 +966,7 @@ fun MetarTableScreen(
         initialTab = AviationTableTab.ALL,
         windTrend = windTrend,
         alertConfig = alertConfig,
+        activeRunwayIndex = selectedRunwayPairIndex,
         onToggleWindUnit = onToggleWindUnit,
         onTogglePressureUnit = onTogglePressureUnit,
         onToggleCloudAltitudeUnit = onToggleCloudAltitudeUnit,
@@ -860,6 +1029,95 @@ fun MetarTableScreen(
       dismissButton = {
         TextButton(onClick = { showAddFavoriteDialog = false }) {
           Text(tr("Отмена", "Cancel"))
+        }
+      },
+    )
+  }
+
+  if (showAddFavoriteRunwayDialog) {
+    val activePair = station.runways.getOrElse(selectedRunwayPairIndex) { station.runways.first() }
+    var rwyIcao by remember { mutableStateOf(station.icao) }
+    var rwyDesignator by remember { mutableStateOf(activePair.primaryDesignator) }
+    var rwyHeading by remember { mutableStateOf(activePair.primaryHeadingDeg.toString()) }
+    var rwyNote by remember { mutableStateOf("") }
+    val headingInt = rwyHeading.trim().toIntOrNull()
+    val canSave = rwyIcao.length == 4 && rwyDesignator.isNotBlank() && headingInt != null && headingInt in 1..360
+
+    AlertDialog(
+      onDismissRequest = { showAddFavoriteRunwayDialog = false },
+      modifier = Modifier.testTag("favorite_runway_editor_dialog"),
+      title = {
+        Text(
+          LocalizationManager.pick(
+            lang,
+            "Добавить избранную ВПП",
+            "Add Favorite Runway",
+            "Saýlanan UGZ goşmak",
+          ),
+        )
+      },
+      text = {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+          OutlinedTextField(
+            value = rwyIcao,
+            onValueChange = { raw ->
+              rwyIcao = raw.uppercase().filter { it.isLetter() }.take(4)
+            },
+            label = { Text(LocalizationManager.pick(lang, "Код ICAO (4 буквы)", "ICAO Code (4 letters)", "ICAO kody (4 harp)")) },
+            singleLine = true,
+            modifier = Modifier
+              .fillMaxWidth()
+              .testTag("favorite_runway_icao_input"),
+          )
+          OutlinedTextField(
+            value = rwyDesignator,
+            onValueChange = { raw ->
+              rwyDesignator = raw.uppercase().filter { it.isLetterOrDigit() }.take(3)
+            },
+            label = { Text(LocalizationManager.pick(lang, "Полоса (напр. 17L, 35)", "Runway (e.g. 17L, 35)", "UGZ (mys. 17L, 35)")) },
+            singleLine = true,
+            modifier = Modifier
+              .fillMaxWidth()
+              .testTag("favorite_runway_designator_input"),
+          )
+          OutlinedTextField(
+            value = rwyHeading,
+            onValueChange = { raw ->
+              rwyHeading = raw.filter { it.isDigit() }.take(3)
+            },
+            label = { Text(LocalizationManager.pick(lang, "Курс МПУ (1–360°)", "Magnetic Heading (1–360°)", "Magnit ugry (1–360°)")) },
+            singleLine = true,
+            modifier = Modifier
+              .fillMaxWidth()
+              .testTag("favorite_runway_heading_input"),
+          )
+          OutlinedTextField(
+            value = rwyNote,
+            onValueChange = { raw -> rwyNote = raw.take(60) },
+            label = { Text(LocalizationManager.pick(lang, "Заметка (необязательно)", "Note (optional)", "Bellik (hökmany däl)")) },
+            singleLine = true,
+            modifier = Modifier
+              .fillMaxWidth()
+              .testTag("favorite_runway_note_input"),
+          )
+        }
+      },
+      confirmButton = {
+        Button(
+          enabled = canSave,
+          onClick = {
+            val hdg = headingInt ?: return@Button
+            onAddFavoriteRunway(rwyIcao, rwyDesignator, hdg, rwyNote)
+            showAddFavoriteRunwayDialog = false
+          },
+          modifier = Modifier.testTag("confirm_add_favorite_runway_button"),
+        ) {
+          Text(LocalizationManager.pick(lang, "Сохранить", "Save", "Ýatda sakla"))
+        }
+      },
+      dismissButton = {
+        TextButton(onClick = { showAddFavoriteRunwayDialog = false }) {
+          Text(LocalizationManager.pick(lang, "Отмена", "Cancel", "Ýatyr"))
         }
       },
     )

@@ -64,6 +64,9 @@ object WeatherAlertSerializer {
       put("aircraftTypeId", config.aircraftTypeId)
       put("customAircraftName", config.customAircraftName)
       put("maxCrosswindKt", config.maxCrosswindKt)
+      put("rvrAlertMeters", config.rvrAlertMeters)
+      put("minRwyccAlert", config.minRwyccAlert)
+      put("snowtamAlertsEnabled", config.snowtamAlertsEnabled)
     }.toString()
   }
 
@@ -100,6 +103,9 @@ object WeatherAlertSerializer {
         aircraftTypeId = preset.id,
         customAircraftName = obj.optString("customAircraftName", "Мой самолёт"),
         maxCrosswindKt = obj.optInt("maxCrosswindKt", preset.defaultMaxCrosswindKt).coerceIn(5, 60),
+        rvrAlertMeters = obj.optInt("rvrAlertMeters", 550).coerceIn(150, 2000),
+        minRwyccAlert = obj.optInt("minRwyccAlert", 3).coerceIn(0, 5),
+        snowtamAlertsEnabled = obj.optBoolean("snowtamAlertsEnabled", true),
       )
     }.getOrDefault(WeatherAlertConfig())
   }

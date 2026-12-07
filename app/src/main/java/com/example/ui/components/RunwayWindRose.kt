@@ -246,14 +246,14 @@ fun RunwayWindRose(
         .fillMaxSize()
         .clipToBounds()
         .padding(
-          horizontal = if (compactMode) 10.dp else 16.dp,
-          vertical = if (compactMode) 8.dp else 14.dp,
+          horizontal = if (compactMode) 6.dp else 10.dp,
+          vertical = if (compactMode) 5.dp else 8.dp,
         ),
     ) {
       if (size.width <= 1f || size.height <= 1f) return@Canvas
       val cx = size.width / 2f
       val cy = size.height / 2f
-      val radius = (minOf(size.width, size.height) * 0.36f).coerceAtLeast(1f)
+      val radius = (minOf(size.width, size.height) * 0.388f).coerceAtLeast(1f)
 
       // Outer compass circle
       drawCircle(
