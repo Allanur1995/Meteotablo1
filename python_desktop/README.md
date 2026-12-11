@@ -1,4 +1,4 @@
-# Meteotablo — Python Desktop Edition (v2.5.0-py)
+# Meteotablo — Python Desktop Edition (v2.5.0)
 
 Лёгкая, быстрая десктопная версия **Meteotablo** на чистом Python 3 (без тяжёлого JVM и без обязательных сторонних библиотек — только стандартная библиотека: `tkinter`, `urllib`, `http.cookiejar`, `winreg`, `json`).
 

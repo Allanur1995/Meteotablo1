@@ -376,7 +376,7 @@ class ExampleRobolectricTest {
     composeTestRule.waitForIdle()
     assertEquals("UTAN", vm.uiState.value.station.icao)
 
-    // Recall saved UTAA 12R/30L setup via toolbar presets menu
+    // Recall saved UTAA 11L/29R setup via toolbar presets menu
     composeTestRule.onNodeWithTag("toolbar_presets_button").performScrollTo().performClick()
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("preset_menu_item_$savedId").performClick()
@@ -384,10 +384,10 @@ class ExampleRobolectricTest {
 
     assertEquals("UTAA", vm.uiState.value.station.icao)
     assertEquals(1, vm.uiState.value.selectedRunwayPairIndex)
-    assertEquals("12R", vm.uiState.value.activeRunwayPair.primaryDesignator)
+    assertEquals("11L", vm.uiState.value.activeRunwayPair.primaryDesignator)
     assertEquals(com.example.model.WindSpeedUnit.MPS, vm.uiState.value.windUnit)
     assertEquals(com.example.model.PressureUnit.INHG, vm.uiState.value.pressureUnit)
-    composeTestRule.onNodeWithTag("wind_center_box_12R").assertExists()
+    composeTestRule.onNodeWithTag("wind_center_box_11L").assertExists()
 
     // Delete via dialog management
     composeTestRule.onNodeWithTag("toolbar_presets_button").performScrollTo().performClick()
@@ -1591,16 +1591,16 @@ class ExampleRobolectricTest {
 
     composeTestRule.onNodeWithTag("dual_runway_wind_rose_panel").performScrollTo().assertIsDisplayed()
     composeTestRule.onNodeWithTag("dual_rwy_compass_canvas").performScrollTo().assertIsDisplayed()
-    composeTestRule.onNodeWithTag("dual_rwy_recommendation").performScrollTo().assertTextContains("12L", substring = true)
-    composeTestRule.onNodeWithTag("dual_rwy_card_12L").performScrollTo().assertIsDisplayed()
-    composeTestRule.onNodeWithTag("dual_rwy_card_30R").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("dual_rwy_recommendation").performScrollTo().assertTextContains("11R", substring = true)
+    composeTestRule.onNodeWithTag("dual_rwy_card_11R").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("dual_rwy_card_29L").performScrollTo().assertIsDisplayed()
 
-    // Switch selected runway pair 12L/30R -> 12R/30L right from dual wind rose selector
+    // Switch selected runway pair 11R/29L -> 11L/29R right from dual wind rose selector
     composeTestRule.onNodeWithTag("dual_rwy_pair_chip_1").performScrollTo().performClick()
     composeTestRule.waitForIdle()
     assertEquals(1, vm.uiState.value.selectedRunwayPairIndex)
-    composeTestRule.onNodeWithTag("dual_rwy_card_12R").performScrollTo().assertIsDisplayed()
-    composeTestRule.onNodeWithTag("dual_rwy_card_30L").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("dual_rwy_card_11L").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("dual_rwy_card_29R").performScrollTo().assertIsDisplayed()
 
     // Toggle unit inside dual wind rose kt -> м/с
     composeTestRule.onNodeWithTag("dual_rwy_unit_toggle").performScrollTo().performClick()
@@ -2267,6 +2267,84 @@ class ExampleRobolectricTest {
     val sharedText = innerIntent.getStringExtra(android.content.Intent.EXTRA_TEXT).orEmpty()
     assertTrue(sharedText.contains("UTAA"))
     assertTrue(sharedText.contains("12014KT"))
+  }
+
+  @Test
+  fun `utaa runways are 11R 29L and 11L 29R and all seven turkmen airports auto-refresh together`() {
+    val utaa = AirportCatalog.findKnown("UTAA")!!
+    assertEquals(2, utaa.runways.size)
+    assertEquals("11R", utaa.runways[0].primaryDesignator)
+    assertEquals(118, utaa.runways[0].primaryHeadingDeg)
+    assertEquals("29L", utaa.runways[0].reciprocalDesignator)
+    assertEquals(298, utaa.runways[0].reciprocalHeadingDeg)
+    assertEquals("11L", utaa.runways[1].primaryDesignator)
+    assertEquals(118, utaa.runways[1].primaryHeadingDeg)
+    assertEquals("29R", utaa.runways[1].reciprocalDesignator)
+    assertEquals(298, utaa.runways[1].reciprocalHeadingDeg)
+    assertEquals(
+      setOf("UTAA", "UTAK", "UTAT", "UTAN", "UTAV", "UTAE", "UTAM"),
+      AirportCatalog.coreTurkmenIcaos.toSet(),
+    )
+
+    val server = com.sun.net.httpserver.HttpServer.create(java.net.InetSocketAddress("127.0.0.1", 0), 0)
+    val satrBody = AirportCatalog.coreTurkmenIcaos.joinToString("\n") { code ->
+      "METAR $code 101200Z 11012KT CAVOK 24/06 Q1016="
+    }.toByteArray(Charsets.UTF_8)
+    val fttrBody = AirportCatalog.coreTurkmenIcaos.joinToString("\n") { code ->
+      "TAF $code 101100Z 1012/1112 11010KT CAVOK="
+    }.toByteArray(Charsets.UTF_8)
+
+    server.createContext("/cgi-bin/wdr") { ex ->
+      val body = "<a href='/DATA/METEO/SATR10_101200'>SATR10_101200</a><a href='/DATA/METEO/FTTR10_101100'>FTTR10_101100</a>"
+        .toByteArray(Charsets.UTF_8)
+      ex.responseHeaders.add("Content-Type", "text/html; charset=utf-8")
+      ex.sendResponseHeaders(200, body.size.toLong())
+      ex.responseBody.use { it.write(body) }
+    }
+    server.createContext("/DATA/METEO/SATR10_101200") { ex ->
+      ex.responseHeaders.add("Content-Type", "text/plain; charset=utf-8")
+      ex.sendResponseHeaders(200, satrBody.size.toLong())
+      ex.responseBody.use { it.write(satrBody) }
+    }
+    server.createContext("/DATA/METEO/FTTR10_101100") { ex ->
+      ex.responseHeaders.add("Content-Type", "text/plain; charset=utf-8")
+      ex.sendResponseHeaders(200, fttrBody.size.toLong())
+      ex.responseBody.use { it.write(fttrBody) }
+    }
+    server.start()
+    try {
+      val port = server.address.port
+      val serverCfgStorage = com.example.data.InMemoryServerConfigStorage(
+        ServerConfig(
+          url = "http://127.0.0.1:$port/cgi-bin/wdr",
+          proxyMode = com.example.data.ProxyMode.DIRECT,
+        ).withMode(DataSourceMode.IP_ONLY),
+      )
+      val vm = MeteoViewModel(
+        favoriteStorage = com.example.data.InMemoryFavoriteStorage(initial = emptyList()),
+        serverConfigStorage = serverCfgStorage,
+        autoFetch = true,
+      )
+
+      val deadline = System.currentTimeMillis() + 8_000L
+      while (System.currentTimeMillis() < deadline) {
+        composeTestRule.waitForIdle()
+        val cachedKeys = vm.uiState.value.mapWeatherByIcao.keys
+        if (AirportCatalog.coreTurkmenIcaos.all { it in cachedKeys }) {
+          break
+        }
+        Thread.sleep(50)
+      }
+
+      val finalMap = vm.uiState.value.mapWeatherByIcao
+      AirportCatalog.coreTurkmenIcaos.forEach { icao ->
+        assertTrue("Expected $icao in mapWeatherByIcao after startup auto-refresh", icao in finalMap)
+        assertTrue(finalMap[icao]!!.rawMetar.contains(icao))
+      }
+      assertEquals("UTAM", vm.uiState.value.station.icao)
+    } finally {
+      server.stop(0)
+    }
   }
 }
 

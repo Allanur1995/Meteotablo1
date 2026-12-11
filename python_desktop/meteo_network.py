@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import base64
 from collections import deque
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 import html as html_lib
@@ -366,6 +367,7 @@ class HttpRouteExecutor:
     """
 
     def __init__(self) -> None:
+        self._lock = threading.Lock()
         self.cookie_jar = http.cookiejar.CookieJar()
         self.last_route: str = "Direct"
         self._route_cache: Dict[str, Optional[Tuple[str, int]]] = {}
@@ -442,7 +444,8 @@ class HttpRouteExecutor:
         logs: Optional[List[str]] = None,
     ) -> HttpResponseData:
         netloc = urllib.parse.urlparse(url).netloc.lower()
-        use_verified = netloc not in self._unverified_netlocs
+        with self._lock:
+            use_verified = netloc not in self._unverified_netlocs
         attempts = [use_verified] + ([False] if use_verified and url.lower().startswith("https://") else [])
 
         req_headers = {"User-Agent": USER_AGENT, **headers}
@@ -459,15 +462,17 @@ class HttpRouteExecutor:
                     raw = resp.read()
                     hdrs = {k.lower(): v for k, v in resp.headers.items()}
                     txt = decode_smart_bytes(raw, hdrs.get("content-type", ""))
-                    self.last_route = route_label + ("" if ver else " SSL")
-                    if not ver:
-                        self._unverified_netlocs.add(netloc)
+                    eff_route = route_label + ("" if ver else " SSL")
+                    with self._lock:
+                        self.last_route = eff_route
+                        if not ver:
+                            self._unverified_netlocs.add(netloc)
                     return HttpResponseData(
                         final_url=resp.geturl() or url,
                         status_code=int(getattr(resp, "status", 200) or 200),
                         raw_bytes=raw,
                         text=txt,
-                        route_label=self.last_route,
+                        route_label=eff_route,
                         headers=hdrs,
                     )
             except urllib.error.HTTPError as e:
@@ -509,8 +514,10 @@ class HttpRouteExecutor:
 
         primary_proxy, primary_label = self.resolve_proxy_for_url(url, cfg)
         routes: List[Tuple[Optional[Tuple[str, int]], str]] = []
-        if host_key in self._route_cache:
-            routes.append((self._route_cache[host_key], self._route_label_cache[host_key]))
+        with self._lock:
+            cached_pair = (self._route_cache[host_key], self._route_label_cache[host_key]) if host_key in self._route_cache else None
+        if cached_pair is not None:
+            routes.append(cached_pair)
         routes.append((primary_proxy, primary_label))
 
         if primary_proxy is not None:
@@ -537,8 +544,9 @@ class HttpRouteExecutor:
             try:
                 resp = self._single_request(url, method, data, req_headers, proxy, label, cfg, timeout, logs=logs)
                 if 200 <= resp.status_code < 300:
-                    self._route_cache[host_key] = proxy
-                    self._route_label_cache[host_key] = label
+                    with self._lock:
+                        self._route_cache[host_key] = proxy
+                        self._route_label_cache[host_key] = label
                     if idx > 0 and logs is not None:
                         logs.append(f"Маршрут сработал / Route OK: {label} (HTTP {resp.status_code})")
                     return resp
@@ -816,6 +824,94 @@ class UmasWdrClient:
             logs.append(f"WDR error: {exc}")
             return (None, None, logs, str(exc))
 
+    def _merge_prioritized_links(self, links: List[dict], icaos: List[str], limit: int) -> List[dict]:
+        merged: List[dict] = []
+        seen_urls = set()
+        # Interleave prioritized lists across requested regions so regional bulletins (e.g. SATR/FTTR) come first
+        per_icao = [self.prioritize_links_for_station(links, code)[:limit] for code in icaos]
+        max_len = max((len(lst) for lst in per_icao), default=0)
+        for idx in range(max_len):
+            for lst in per_icao:
+                if idx < len(lst):
+                    item = lst[idx]
+                    u = item["url"]
+                    if u not in seen_urls:
+                        seen_urls.add(u)
+                        merged.append(item)
+                        if len(merged) >= limit:
+                            return merged
+        return merged
+
+    def fetch_stations_batch(
+        self,
+        icaos: List[str],
+        cfg: ServerConfig,
+    ) -> Tuple[Dict[str, Tuple[Optional[str], Optional[str]]], List[str], Optional[str], str]:
+        logs: List[str] = []
+        targets = list(dict.fromkeys([c.strip().upper() for c in icaos if len(c.strip()) == 4]))
+        results: Dict[str, Tuple[Optional[str], Optional[str]]] = {c: (None, None) for c in targets}
+        if not targets:
+            return (results, logs, None, self.executor.last_route)
+
+        wdr_url = self.resolve_wdr_url(cfg.url)
+        try:
+            post_resp = self._post_login(wdr_url, cfg, logs)
+            logs.append(f"WDR batch POST ({len(targets)} АП) -> HTTP {post_resp.status_code} ({post_resp.route_label}, {len(post_resp.text)} chars)")
+            if not (200 <= post_resp.status_code < 300) or not post_resp.text.strip():
+                return (results, logs, f"WDR HTTP {post_resp.status_code} ({post_resp.route_label})", post_resp.route_label)
+
+            satr, fttr = self.extract_satr_and_fttr_links(post_resp.text, post_resp.final_url)
+            logs.append(f"WDR batch ссылки: SATR={len(satr)}, FTTR={len(fttr)}")
+
+            def _scan_text(txt: str) -> None:
+                for code in targets:
+                    cur_m, cur_t = results[code]
+                    new_m = cur_m or self.extract_weather_message(txt, code, "METAR")
+                    new_t = cur_t or self.extract_weather_message(txt, code, "TAF")
+                    if new_m != cur_m or new_t != cur_t:
+                        results[code] = (new_m, new_t)
+
+            _scan_text(post_resp.text)
+
+            visited = set()
+            satr_pool = self._merge_prioritized_links(satr, targets, limit=24)
+            for link in satr_pool:
+                if all(results[c][0] is not None for c in targets):
+                    break
+                if link["url"] in visited:
+                    continue
+                visited.add(link["url"])
+                resp = self.executor.execute_with_fallback(link["url"], cfg, headers={"Cache-Control": "no-cache"}, logs=logs)
+                if 200 <= resp.status_code < 300 and resp.text.strip():
+                    before = sum(1 for c in targets if results[c][0] is not None)
+                    _scan_text(resp.text)
+                    after = sum(1 for c in targets if results[c][0] is not None)
+                    if after > before:
+                        logs.append(f"WDR batch METAR <- {link['name']} (+{after - before}, всего {after}/{len(targets)})")
+
+            if any(results[c][1] is None for c in targets):
+                fttr_pool = self._merge_prioritized_links(fttr, targets, limit=24)
+                for link in fttr_pool:
+                    if all(results[c][1] is not None for c in targets):
+                        break
+                    if link["url"] in visited:
+                        continue
+                    visited.add(link["url"])
+                    resp = self.executor.execute_with_fallback(link["url"], cfg, headers={"Cache-Control": "no-cache"}, logs=logs)
+                    if 200 <= resp.status_code < 300 and resp.text.strip():
+                        before_t = sum(1 for c in targets if results[c][1] is not None)
+                        _scan_text(resp.text)
+                        after_t = sum(1 for c in targets if results[c][1] is not None)
+                        if after_t > before_t:
+                            logs.append(f"WDR batch TAF <- {link['name']} (+{after_t - before_t}, всего {after_t}/{len(targets)})")
+
+            found_cnt = sum(1 for c in targets if results[c][0] or results[c][1])
+            err = None if found_cnt > 0 else f"Сводки не найдены на WDR ({len(satr)} SATR / {len(fttr)} FTTR)"
+            return (results, logs, err, post_resp.route_label)
+        except Exception as exc:
+            logs.append(f"WDR batch error: {exc}")
+            return (results, logs, str(exc), self.executor.last_route)
+
     def fetch_history_metars(self, icao: str, cfg: ServerConfig, limit_files: int = 12) -> Tuple[List[str], List[str]]:
         logs: List[str] = []
         results: List[str] = []
@@ -877,6 +973,57 @@ class InternetWeatherClient:
         # 3. Nearest station via bbox ONLY if neither exists AND station has non-default coords? Keep exact ICAO preference!
         # We only return exact ICAO or clearly indicate nearest if no exact METAR anywhere.
         return (raw_metar, raw_taf, source, logs)
+
+    def fetch_awc_batch(
+        self,
+        icaos: List[str],
+        cfg: ServerConfig,
+    ) -> Tuple[Dict[str, Tuple[Optional[str], Optional[str], str]], List[str]]:
+        logs: List[str] = []
+        targets = list(dict.fromkeys([c.strip().upper() for c in icaos if len(c.strip()) == 4]))
+        metars: Dict[str, Optional[str]] = {}
+        tafs: Dict[str, Optional[str]] = {}
+        if not targets:
+            return ({}, logs)
+        joined = ",".join(targets)
+        route_lbl = "aviationweather.gov"
+        try:
+            url = f"https://aviationweather.gov/api/data/metar?ids={joined}&format=json&hours=2"
+            resp = self.executor.execute_with_fallback(url, cfg, logs=logs)
+            if 200 <= resp.status_code < 300 and resp.text.strip().startswith("["):
+                route_lbl = f"aviationweather.gov ({resp.route_label})"
+                arr = json.loads(resp.text)
+                if isinstance(arr, list):
+                    for item in arr:
+                        if not isinstance(item, dict):
+                            continue
+                        code = str(item.get("icaoId") or "").strip().upper()
+                        raw_ob = (item.get("rawOb") or "").strip()
+                        if code and raw_ob and code not in metars:
+                            metars[code] = raw_ob
+        except Exception as exc:
+            logs.append(f"AWC batch METAR err: {exc}")
+
+        try:
+            url = f"https://aviationweather.gov/api/data/taf?ids={joined}&format=json"
+            resp = self.executor.execute_with_fallback(url, cfg, logs=logs)
+            if 200 <= resp.status_code < 300 and resp.text.strip().startswith("["):
+                arr = json.loads(resp.text)
+                if isinstance(arr, list):
+                    for item in arr:
+                        if not isinstance(item, dict):
+                            continue
+                        code = str(item.get("icaoId") or "").strip().upper()
+                        raw_t = (item.get("rawTAF") or "").strip()
+                        if code and raw_t and code not in tafs:
+                            tafs[code] = raw_t
+        except Exception as exc:
+            logs.append(f"AWC batch TAF err: {exc}")
+
+        out: Dict[str, Tuple[Optional[str], Optional[str], str]] = {}
+        for code in targets:
+            out[code] = (metars.get(code), tafs.get(code), route_lbl)
+        return (out, logs)
 
     def fetch_noaa_metar_taf(self, icao: str, cfg: ServerConfig) -> Tuple[Optional[str], Optional[str], List[str]]:
         logs: List[str] = []
@@ -1144,6 +1291,168 @@ class MeteoRepository:
             logs=logs,
             error=None,
         )
+
+    def fetch_stations_batch(
+        self,
+        stations: List[AirportStation],
+        cfg: ServerConfig,
+        lang: AppLanguage,
+    ) -> Tuple[Dict[str, WeatherFetchOutcome], List[str]]:
+        logs: List[str] = []
+        unique_stations: List[AirportStation] = []
+        seen_icaos = set()
+        for st in stations:
+            code = st.icao.strip().upper()
+            if len(code) == 4 and code not in seen_icaos:
+                seen_icaos.add(code)
+                unique_stations.append(st)
+
+        targets = [st.icao.strip().upper() for st in unique_stations]
+        if not targets:
+            return ({}, logs)
+
+        raw_metars: Dict[str, Optional[str]] = {c: None for c in targets}
+        raw_tafs: Dict[str, Optional[str]] = {c: None for c in targets}
+        src_labels: Dict[str, str] = {c: "" for c in targets}
+        errors_by_icao: Dict[str, List[str]] = {c: [] for c in targets}
+
+        def _fetch_server_batch(subset: List[str]) -> None:
+            if not subset:
+                return
+            if self.wdr.is_wdr_url(cfg.url):
+                res_map, w_logs, w_err, route_lbl = self.wdr.fetch_stations_batch(subset, cfg)
+                logs.extend(w_logs)
+                for c in subset:
+                    sm, st_msg = res_map.get(c, (None, None))
+                    if sm and not raw_metars[c]:
+                        raw_metars[c] = sm
+                        src_labels[c] = f"{src_labels[c]} + Сервер ({route_lbl})" if src_labels[c] else f"Сервер ({route_lbl})"
+                    if st_msg and not raw_tafs[c]:
+                        raw_tafs[c] = st_msg
+                        if not src_labels[c]:
+                            src_labels[c] = f"Сервер ({route_lbl})"
+                    if w_err and not sm and not st_msg:
+                        errors_by_icao[c].append(w_err)
+            else:
+                st_by_code = {s.icao.strip().upper(): s for s in unique_stations}
+                with ThreadPoolExecutor(max_workers=min(4, len(subset))) as pool:
+                    fut_map = {pool.submit(self._try_server, st_by_code[c], cfg, []): c for c in subset}
+                    for fut in as_completed(fut_map):
+                        c = fut_map[fut]
+                        try:
+                            sm, st_msg, ssrc, serr = fut.result()
+                            if sm and not raw_metars[c]:
+                                raw_metars[c] = sm
+                                src_labels[c] = f"{src_labels[c]} + {ssrc}" if src_labels[c] else ssrc
+                            if st_msg and not raw_tafs[c]:
+                                raw_tafs[c] = st_msg
+                                if not src_labels[c]:
+                                    src_labels[c] = ssrc
+                            if serr and not sm and not st_msg:
+                                errors_by_icao[c].append(serr)
+                        except Exception as exc:
+                            errors_by_icao[c].append(str(exc))
+
+        def _fetch_internet_batch(subset: List[str]) -> None:
+            if not subset:
+                return
+            if cfg.use_awc:
+                awc_map, alogs = self.internet.fetch_awc_batch(subset, cfg)
+                logs.extend(alogs)
+                for c in subset:
+                    am, at, asrc = awc_map.get(c, (None, None, "aviationweather.gov"))
+                    if am and not raw_metars[c]:
+                        raw_metars[c] = am
+                        src_labels[c] = f"{src_labels[c]} + {asrc}" if src_labels[c] else asrc
+                    if at and not raw_tafs[c]:
+                        raw_tafs[c] = at
+                        if not src_labels[c]:
+                            src_labels[c] = asrc
+
+            need_fallback = [c for c in subset if not raw_metars[c] or not raw_tafs[c]]
+            if need_fallback and (cfg.use_noaa or cfg.use_vatsim):
+                def _fb_one(code: str) -> Tuple[Optional[str], Optional[str], str, List[str]]:
+                    loc_logs: List[str] = []
+                    m_fb: Optional[str] = None
+                    t_fb: Optional[str] = None
+                    s_fb = ""
+                    if cfg.use_noaa:
+                        nm, nt, nlogs = self.internet.fetch_noaa_metar_taf(code, cfg)
+                        loc_logs.extend(nlogs)
+                        if nm:
+                            m_fb = nm
+                            s_fb = "NOAA"
+                        if nt:
+                            t_fb = nt
+                            s_fb = s_fb or "NOAA"
+                    if not raw_metars[code] and not m_fb and cfg.use_vatsim:
+                        vm, vlogs = self.internet.fetch_vatsim_metar(code, cfg)
+                        loc_logs.extend(vlogs)
+                        if vm:
+                            m_fb = vm
+                            s_fb = "VATSIM"
+                    return (m_fb, t_fb, s_fb, loc_logs)
+
+                with ThreadPoolExecutor(max_workers=min(4, len(need_fallback))) as pool:
+                    fut_map = {pool.submit(_fb_one, c): c for c in need_fallback}
+                    for fut in as_completed(fut_map):
+                        c = fut_map[fut]
+                        try:
+                            m_fb, t_fb, s_fb, f_logs = fut.result()
+                            logs.extend(f_logs)
+                            if m_fb and not raw_metars[c]:
+                                raw_metars[c] = m_fb
+                                src_labels[c] = f"{src_labels[c]} + {s_fb}" if src_labels[c] else s_fb
+                            if t_fb and not raw_tafs[c]:
+                                raw_tafs[c] = t_fb
+                                if not src_labels[c] and s_fb:
+                                    src_labels[c] = s_fb
+                        except Exception as exc:
+                            errors_by_icao[c].append(str(exc))
+
+        if cfg.source_mode == DataSourceMode.AUTO_IP_FIRST:
+            _fetch_server_batch(targets)
+            missing_inet = [c for c in targets if not raw_metars[c] or not raw_tafs[c]]
+            _fetch_internet_batch(missing_inet)
+        elif cfg.source_mode == DataSourceMode.AUTO_INTERNET_FIRST:
+            _fetch_internet_batch(targets)
+            missing_srv = [c for c in targets if not raw_metars[c] or not raw_tafs[c]]
+            _fetch_server_batch(missing_srv)
+        elif cfg.source_mode == DataSourceMode.IP_ONLY:
+            _fetch_server_batch(targets)
+        else:
+            _fetch_internet_batch(targets)
+
+        GLOBAL_LOGS.extend(logs)
+        outcomes: Dict[str, WeatherFetchOutcome] = {}
+        route_now = self.executor.last_route
+        for st in unique_stations:
+            c = st.icao.strip().upper()
+            rm = raw_metars[c]
+            rt = raw_tafs[c]
+            if not rm and not rt:
+                err_txt = " | ".join(errors_by_icao[c]) if errors_by_icao[c] else f"Нет данных {c}"
+                outcomes[c] = WeatherFetchOutcome(
+                    weather=None,
+                    route_info=route_now,
+                    logs=[],
+                    error=err_txt,
+                )
+            else:
+                dec = parse_metar_and_taf(
+                    raw_metar=rm or "",
+                    raw_taf=rt or "",
+                    station=st,
+                    source_label=src_labels[c] or "METEO",
+                    language=lang,
+                )
+                outcomes[c] = WeatherFetchOutcome(
+                    weather=dec,
+                    route_info=route_now,
+                    logs=[],
+                    error=None,
+                )
+        return (outcomes, logs)
 
     def fetch_history_24h(
         self,

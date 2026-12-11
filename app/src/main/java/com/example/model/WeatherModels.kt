@@ -7,6 +7,15 @@ data class RunwayPair(
   val reciprocalHeadingDeg: Int,
 )
 
+data class RunwayEndOption(
+  val pairIndex: Int,
+  val isPrimary: Boolean,
+  val designator: String,
+  val headingDeg: Int,
+  val oppositeDesignator: String,
+  val oppositeHeadingDeg: Int,
+)
+
 data class AirportStation(
   val icao: String,
   val name: String,
@@ -18,6 +27,31 @@ data class AirportStation(
   val timezoneLabel: String,
   val runways: List<RunwayPair>,
 ) {
+  fun allRunwayEnds(): List<RunwayEndOption> = buildList {
+    runways.forEachIndexed { idx, pair ->
+      add(
+        RunwayEndOption(
+          pairIndex = idx,
+          isPrimary = true,
+          designator = pair.primaryDesignator,
+          headingDeg = pair.primaryHeadingDeg,
+          oppositeDesignator = pair.reciprocalDesignator,
+          oppositeHeadingDeg = pair.reciprocalHeadingDeg,
+        ),
+      )
+      add(
+        RunwayEndOption(
+          pairIndex = idx,
+          isPrimary = false,
+          designator = pair.reciprocalDesignator,
+          headingDeg = pair.reciprocalHeadingDeg,
+          oppositeDesignator = pair.primaryDesignator,
+          oppositeHeadingDeg = pair.primaryHeadingDeg,
+        ),
+      )
+    }
+  }
+
   fun localizedCity(isEnglish: Boolean): String =
     localizedCity(if (isEnglish) AppLanguage.EN else AppLanguage.RU)
 

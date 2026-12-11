@@ -15,7 +15,7 @@ if not exist "%~dp0meteotablo.py" (
     exit /b 1
 )
 
-for %%F in (meteo_models.py meteo_domain.py meteo_network.py meteo_dialogs.py meteo_wind_rose.py) do (
+for %%F in (meteo_models.py meteo_domain.py meteo_network.py meteo_glossary.py meteo_dialogs.py meteo_wind_rose.py) do (
     if not exist "%~dp0%%F" (
         echo [ERROR] Missing required file: %%F in %~dp0
         echo Please extract the entire python_desktop folder from the ZIP archive!

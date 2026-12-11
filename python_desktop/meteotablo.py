@@ -33,8 +33,10 @@ from meteo_dialogs import (
     AirportsRunwaysDialog,
     ComparisonDialog,
     ConverterDialog,
+    CrosswindBreakdownDialog,
     DualRunwayRoseDialog,
     FlightOpsDialog,
+    MetarTableDialog,
     MetarTafDecoderDialog,
     NotamSectionDialog,
     NotificationsDialog,
@@ -44,6 +46,7 @@ from meteo_dialogs import (
     ToolsHubDialog,
     TrendsDialog,
     configure_ttk_style,
+    load_app_photo,
 )
 from meteo_wind_rose import draw_wind_rose_anim, draw_wind_rose_dial
 from meteo_domain import (
@@ -64,6 +67,7 @@ from meteo_models import (
     AlertConfig,
     AlertSeverity,
     AppLanguage,
+    CORE_TURKMEN_ICAOS,
     CloudAltitudeUnit,
     CockpitThemeMode,
     DecodedWeather,
@@ -162,6 +166,12 @@ class MeteoTabloApp(tk.Tk):
         self.current_icao: str = str(saved.get("current_icao", "UTAM") or "UTAM").upper()
         self.favorites: List[str] = list(saved.get("favorites") or ["UTAM", "UTAA", "UTAK", "UTAT", "UTAV", "UTAN", "UTAE", "OMDB", "LTFM"])
         self.recent_searches: List[str] = list(saved.get("recent_searches") or ["UTAM", "UTAA", "UTAK"])
+        raw_seen = saved.get("seen_airports") or []
+        self.seen_airports: List[str] = []
+        for s_code in ([self.current_icao] + list(raw_seen)):
+            up = str(s_code).strip().upper()
+            if len(up) == 4 and up.isalnum() and up not in self.seen_airports:
+                self.seen_airports.append(up)
         self.fav_runways: List[FavoriteRunway] = []
         for rw in (saved.get("fav_runways") or []):
             if isinstance(rw, dict) and "icao" in rw and "designator" in rw:
@@ -202,14 +212,17 @@ class MeteoTabloApp(tk.Tk):
         self._request_seq: int = 0
         self._is_loading: bool = False
         self._status_msg: str = ""
-        self._left_rwy_idx: int = 0
-        self._right_rwy_idx: int = 1
+        self._left_rwy_idx: int = int(saved.get("left_rwy_idx", 0) or 0)
+        self._right_rwy_idx: int = int(saved.get("right_rwy_idx", 1) if saved.get("right_rwy_idx") is not None else 1)
         self._anim_phase: float = 0.0
         self._widgets_root: Optional[tk.Frame] = None
         self._outer_canvas: Optional[tk.Canvas] = None
         self._flow_bars: List[FlowFrame] = []
+        self._win_icon_img: Optional[tk.PhotoImage] = None
+        self._badge_img: Optional[tk.PhotoImage] = None
 
         self.title(f"{APP_TITLE} v{APP_VERSION}")
+        self._apply_window_icon()
         sw = max(780, min(1360, self.winfo_screenwidth() - 32))
         sh = max(560, min(920, self.winfo_screenheight() - 48))
         self.geometry(f"{sw}x{sh}")
@@ -220,6 +233,21 @@ class MeteoTabloApp(tk.Tk):
         self._tick_clock()
         self._tick_anim()
         self.after(250, lambda: self.trigger_refresh(force=True))
+
+    def _apply_window_icon(self) -> None:
+        try:
+            ico_path = os.path.join(_THIS_DIR, "meteotablo_icon.ico")
+            if os.path.isfile(ico_path):
+                self.iconbitmap(default=ico_path)
+        except Exception:
+            pass
+        try:
+            img = load_app_photo("meteotablo_icon.png")
+            if img is not None:
+                self._win_icon_img = img
+                self.iconphoto(True, img)
+        except Exception:
+            pass
 
     @staticmethod
     def _enum(enum_cls, val, default):
@@ -254,6 +282,9 @@ class MeteoTabloApp(tk.Tk):
                 "current_icao": self.current_icao,
                 "favorites": self.favorites,
                 "recent_searches": self.recent_searches,
+                "seen_airports": self.seen_airports[:24],
+                "left_rwy_idx": self._left_rwy_idx,
+                "right_rwy_idx": self._right_rwy_idx,
                 "fav_runways": [rw.__dict__ for rw in self.fav_runways],
                 "shift_logbook": self.shift_logbook[:200],
                 "show_coordinates": self.show_coordinates,
@@ -398,25 +429,66 @@ class MeteoTabloApp(tk.Tk):
         self.bind_all("<MouseWheel>", self._on_mousewheel)
 
         # ── ROW 1: Compact Single-Line Cockpit Header + Consolidated "Sections" Hub ─
-        r1_wrap = tk.Frame(content, bg=pal.surface, highlightbackground=pal.border, highlightthickness=1, padx=8, pady=4)
-        r1_wrap.pack(fill="x", pady=(0, 4))
-        r1 = FlowFrame(r1_wrap, bg=pal.surface, hgap=5, vgap=3)
+        r1_wrap = tk.Frame(content, bg=pal.surface, highlightbackground=pal.border, highlightthickness=1, padx=6, pady=3)
+        r1_wrap.pack(fill="x", pady=(0, 3))
+        r1 = FlowFrame(r1_wrap, bg=pal.surface, hgap=4, vgap=2)
         r1.pack(fill="x")
         self._flow_bars.append(r1)
 
-        r1.add_item(tk.Label(r1, text=APP_TITLE, bg=pal.surface, fg=pal.text_primary, font=(UI_FONT, 14, "bold")))
-        self.status_lbl = tk.Label(r1, text="", bg=pal.surface, fg=pal.text_secondary, font=(UI_FONT, 10, "bold"))
-        r1.add_item(self.status_lbl)
+        self._badge_img = load_app_photo("meteotablo_badge.png")
+        if self._badge_img is not None:
+            r1.add_item(tk.Label(r1, image=self._badge_img, bg=pal.surface, padx=0, pady=0))
+        r1.add_item(tk.Label(r1, text=APP_TITLE, bg=pal.surface, fg=pal.text_primary, font=(UI_FONT, 13, "bold")))
+
+        self.station_menu_btn = tk.Menubutton(
+            r1,
+            text=f"{self.current_icao} ▾",
+            bg=pal.secondary_field_bg,
+            fg=pal.accent_cyan,
+            activebackground=pal.button_active_bg,
+            activeforeground=pal.text_primary,
+            highlightbackground=pal.border_strong,
+            highlightthickness=1,
+            relief="flat",
+            padx=7,
+            pady=2,
+            cursor="hand2",
+            font=(MONO_FONT, 10, "bold"),
+        )
+        r1.add_item(self.station_menu_btn)
+
+        self.seen_airports_btn = tk.Menubutton(
+            r1,
+            text=pick(
+                self.lang,
+                f"◷ Просм. ({len(self.seen_airports)}) ▾",
+                f"◷ Seen ({len(self.seen_airports)}) ▾",
+                f"◷ Görlen ({len(self.seen_airports)}) ▾",
+            ),
+            bg=pal.button_bg,
+            fg=pal.text_primary,
+            activebackground=pal.button_active_bg,
+            activeforeground=pal.text_primary,
+            highlightbackground=pal.border_strong,
+            highlightthickness=1,
+            relief="flat",
+            padx=7,
+            pady=2,
+            cursor="hand2",
+            font=(UI_FONT, 9, "bold"),
+        )
+        r1.add_item(self.seen_airports_btn)
+        self._rebuild_seen_airports_menus()
 
         self.refresh_btn = self._toolbar_btn(
             r1,
-            "↻ " + pick(self.lang, "Обновить", "Refresh", "Täzele"),
+            "↻ " + pick(self.lang, "Обн.", "Refr.", "Täz."),
             lambda: self.trigger_refresh(force=True),
             active=True,
             fg_override=pal.metar_amber,
-            font_tuple=(UI_FONT, 10, "bold"),
-            padx=8,
-            pady=3,
+            font_tuple=(UI_FONT, 9, "bold"),
+            padx=7,
+            pady=2,
         )
         r1.add_item(self.refresh_btn)
 
@@ -431,10 +503,10 @@ class MeteoTabloApp(tk.Tk):
             highlightbackground=pal.border,
             highlightthickness=1,
             relief="flat",
-            padx=8,
-            pady=3,
+            padx=7,
+            pady=2,
             cursor="hand2",
-            font=(UI_FONT, 10, "bold"),
+            font=(UI_FONT, 9, "bold"),
         )
         auto_menu = tk.Menu(
             self.auto_btn,
@@ -443,7 +515,7 @@ class MeteoTabloApp(tk.Tk):
             fg=pal.text_primary,
             activebackground=pal.button_active_bg,
             activeforeground=pal.text_primary,
-            font=(UI_FONT, 10, "bold"),
+            font=(UI_FONT, 9, "bold"),
         )
         for sec_opt in AUTO_REFRESH_OPTIONS:
             auto_menu.add_command(
@@ -460,9 +532,9 @@ class MeteoTabloApp(tk.Tk):
             fg=pal.positive_green,
             highlightbackground=pal.border_strong,
             highlightthickness=1,
-            font=(MONO_FONT, 10, "bold"),
-            padx=7,
-            pady=3,
+            font=(MONO_FONT, 9, "bold"),
+            padx=6,
+            pady=2,
         )
         r1.add_item(self.countdown_lbl)
 
@@ -474,7 +546,7 @@ class MeteoTabloApp(tk.Tk):
             (self.theme_mode.label(self.lang), self._cycle_theme, False),
             (self.lang.value, self._cycle_lang, False),
         ]:
-            r1.add_item(self._toolbar_btn(r1, label, cmd, active=active, font_tuple=(UI_FONT, 10, "bold"), padx=7, pady=3))
+            r1.add_item(self._toolbar_btn(r1, label, cmd, active=active, font_tuple=(UI_FONT, 9, "bold"), padx=6, pady=2))
 
         # Consolidated "All Sections / Tools" button + fast Settings & Author buttons
         r1.add_item(
@@ -484,30 +556,30 @@ class MeteoTabloApp(tk.Tk):
                 self._open_tools_hub,
                 active=True,
                 fg_override=pal.accent_cyan,
-                font_tuple=(UI_FONT, 10, "bold"),
-                padx=9,
-                pady=3,
+                font_tuple=(UI_FONT, 9, "bold"),
+                padx=8,
+                pady=2,
             )
         )
-        r1.add_item(self._toolbar_btn(r1, "⚙", self._open_settings, font_tuple=(UI_FONT, 11, "bold"), padx=7, pady=2))
-        r1.add_item(self._toolbar_btn(r1, "ℹ", self._open_about, fg_override=pal.metar_amber, font_tuple=(UI_FONT, 11, "bold"), padx=7, pady=2))
+        r1.add_item(self._toolbar_btn(r1, "⚙", self._open_settings, font_tuple=(UI_FONT, 10, "bold"), padx=6, pady=1))
+        r1.add_item(self._toolbar_btn(r1, "ℹ", self._open_about, fg_override=pal.metar_amber, font_tuple=(UI_FONT, 10, "bold"), padx=6, pady=1))
 
-        # ── ROW 2: Essential Quick Bar (ICAO Search + Favorites + Primary 3 Tools) ─
-        r2_wrap = tk.Frame(content, bg=pal.surface, highlightbackground=pal.border, highlightthickness=1, padx=8, pady=4)
-        r2_wrap.pack(fill="x", pady=(0, 4))
-        r2 = FlowFrame(r2_wrap, bg=pal.surface, hgap=5, vgap=3)
+        # ── ROW 2: Slim Quick Bar (ICAO Search + Favs + Table/Decoder/Codes/Dual/NOTAM/Alerts) ─
+        r2_wrap = tk.Frame(content, bg=pal.surface, highlightbackground=pal.border, highlightthickness=1, padx=6, pady=3)
+        r2_wrap.pack(fill="x", pady=(0, 3))
+        r2 = FlowFrame(r2_wrap, bg=pal.surface, hgap=4, vgap=2)
         r2.pack(fill="x")
         self._flow_bars.append(r2)
 
-        r2.add_item(tk.Label(r2, text="ICAO:", bg=pal.surface, fg=pal.text_secondary, font=(UI_FONT, 10, "bold")))
+        r2.add_item(tk.Label(r2, text="ICAO:", bg=pal.surface, fg=pal.text_secondary, font=(UI_FONT, 9, "bold")))
         self.search_var = tk.StringVar()
         self.search_entry = tk.Entry(
             r2,
             textvariable=self.search_var,
-            width=8,
+            width=6,
             bg=pal.field_bg,
             fg=pal.text_primary,
-            font=(MONO_FONT, 12, "bold"),
+            font=(MONO_FONT, 11, "bold"),
             insertbackground=pal.text_primary,
             highlightbackground=pal.border_strong,
             highlightthickness=1,
@@ -516,26 +588,9 @@ class MeteoTabloApp(tk.Tk):
         self.search_entry.bind("<Return>", lambda _e: self._submit_search())
         r2.add_item(self.search_entry)
 
-        r2.add_item(self._toolbar_btn(r2, "×", lambda: self.search_var.set(""), font_tuple=(UI_FONT, 10, "bold"), padx=6, pady=2))
-        r2.add_item(self._toolbar_btn(r2, pick(self.lang, "Открыть", "Load", "Aç"), self._submit_search, active=True, font_tuple=(UI_FONT, 10, "bold"), padx=8, pady=3))
+        r2.add_item(self._toolbar_btn(r2, pick(self.lang, "Откр.", "Load", "Aç"), self._submit_search, active=True, font_tuple=(UI_FONT, 9, "bold"), padx=7, pady=2))
 
-        self.coords_btn = tk.Button(
-            r2,
-            text="",
-            command=self._toggle_coords,
-            bg=pal.secondary_field_bg,
-            fg=pal.text_secondary,
-            highlightbackground=pal.border,
-            highlightthickness=1,
-            relief="flat",
-            padx=7,
-            pady=3,
-            cursor="hand2",
-            font=(MONO_FONT, 9, "bold"),
-        )
-        r2.add_item(self.coords_btn)
-
-        quick_pool = list(dict.fromkeys(self.favorites[:5] + [c for c in self.recent_searches if c not in self.favorites][:2]))[:6]
+        quick_pool = list(dict.fromkeys([self.current_icao] + self.favorites[:4] + [c for c in self.recent_searches if c not in self.favorites][:1]))[:4]
         for code in quick_pool:
             is_cur = code == self.current_icao
             r2.add_item(
@@ -545,50 +600,73 @@ class MeteoTabloApp(tk.Tk):
                     lambda c=code: self.switch_station(c),
                     active=is_cur,
                     fg_override=pal.accent_cyan if is_cur else pal.text_primary,
-                    font_tuple=(MONO_FONT, 10, "bold"),
-                    padx=7,
-                    pady=3,
+                    font_tuple=(MONO_FONT, 9, "bold"),
+                    padx=6,
+                    pady=2,
                 )
             )
 
-        # Essential quick-dispatch buttons right alongside Search/Favorites
-        self.notif_nav_btn = self._toolbar_btn(
-            r2,
-            "⚠ " + pick(self.lang, "Уведом. (0)", "Alerts (0)", "Duýd. (0)"),
-            lambda: self._open_notifications(0),
-            font_tuple=(UI_FONT, 10, "bold"),
-            padx=8,
-            pady=3,
-        )
-        r2.add_item(self.notif_nav_btn)
-        self.notam_nav_btn = self._toolbar_btn(r2, "⚑ NOTAM", self._open_notams, font_tuple=(UI_FONT, 10, "bold"), padx=8, pady=3)
-        r2.add_item(self.notam_nav_btn)
+        # Direct quick-dispatch buttons matching Android (Table, Decoder, Codes, Dual RWY, NOTAM, Alerts)
         r2.add_item(
             self._toolbar_btn(
                 r2,
-                "⊕ " + pick(self.lang, "2x ВПП", "Dual RWY", "Goşa UGZ"),
-                self._open_dual_rose,
+                "☰ " + pick(self.lang, "Таблица", "Table", "Tablisa"),
+                self._open_table,
+                active=True,
+                fg_override=pal.accent_cyan,
+                font_tuple=(UI_FONT, 9, "bold"),
+                padx=7,
+                pady=2,
+            )
+        )
+        r2.add_item(
+            self._toolbar_btn(
+                r2,
+                "◈ " + pick(self.lang, "Декодер", "Decoder", "Dekoder"),
+                self._open_decoder,
+                fg_override=pal.metar_amber,
+                font_tuple=(UI_FONT, 9, "bold"),
+                padx=7,
+                pady=2,
+            )
+        )
+        r2.add_item(
+            self._toolbar_btn(
+                r2,
+                "▤ " + pick(self.lang, "Коды", "Codes", "Kodlar"),
+                self._open_abbreviations,
+                font_tuple=(UI_FONT, 9, "bold"),
+                padx=7,
+                pady=2,
+            )
+        )
+        r2.add_item(
+            self._toolbar_btn(
+                r2,
+                "⊕ " + pick(self.lang, "Бок. ветер", "Crosswind", "Gapdal şemal"),
+                lambda: self._open_crosswind_breakdown(self._left_rwy_idx),
                 active=True,
                 fg_override=pal.metar_amber,
-                font_tuple=(UI_FONT, 10, "bold"),
-                padx=8,
-                pady=3,
+                font_tuple=(UI_FONT, 9, "bold"),
+                padx=7,
+                pady=2,
             )
         )
-        r2.add_item(
-            self._toolbar_btn(
-                r2,
-                "☰ " + pick(self.lang, "Таблица/TAF", "TAF/METAR", "Tablisa/TAF"),
-                self._open_decoder,
-                font_tuple=(UI_FONT, 10, "bold"),
-                padx=8,
-                pady=3,
-            )
+        self.notam_nav_btn = self._toolbar_btn(r2, "⚑ NOTAM", self._open_notams, font_tuple=(UI_FONT, 9, "bold"), padx=7, pady=2)
+        r2.add_item(self.notam_nav_btn)
+        self.notif_nav_btn = self._toolbar_btn(
+            r2,
+            "⚠ (0)",
+            lambda: self._open_notifications(0),
+            font_tuple=(UI_FONT, 9, "bold"),
+            padx=7,
+            pady=2,
         )
+        r2.add_item(self.notif_nav_btn)
 
         # ── ROW 3: Compact Always-Visible Notification Ticker Strip ───────────
         self.notif_bar = tk.Frame(content, bg=pal.field_bg, highlightbackground=pal.border, highlightthickness=1, cursor="hand2")
-        self.notif_bar.pack(fill="x", pady=(0, 4))
+        self.notif_bar.pack(fill="x", pady=(0, 3))
         self.notif_stripe = tk.Frame(self.notif_bar, bg=pal.accent_cyan, width=5)
         self.notif_stripe.pack(side="left", fill="y")
         self.notif_bar_lbl = tk.Label(
@@ -636,10 +714,25 @@ class MeteoTabloApp(tk.Tk):
         hdr_strip = tk.Frame(content, bg=pal.field_bg, highlightbackground=pal.border_strong, highlightthickness=1)
         hdr_strip.pack(fill="x", pady=(0, 4))
         tk.Frame(hdr_strip, bg=pal.accent_cyan, width=5).pack(side="left", fill="y")
-        hdr_inner = tk.Frame(hdr_strip, bg=pal.field_bg, padx=10, pady=4)
+        hdr_inner = tk.Frame(hdr_strip, bg=pal.field_bg, padx=10, pady=3)
         hdr_inner.pack(side="left", fill="both", expand=True)
-        self.station_strip_left = tk.Label(hdr_inner, text="", bg=pal.field_bg, fg=pal.text_primary, font=(UI_FONT, 14, "bold"), anchor="w")
+        self.station_strip_left = tk.Label(hdr_inner, text="", bg=pal.field_bg, fg=pal.text_primary, font=(UI_FONT, 13, "bold"), anchor="w")
         self.station_strip_left.pack(side="left")
+        self.coords_btn = tk.Button(
+            hdr_inner,
+            text="",
+            command=self._toggle_coords,
+            bg=pal.secondary_field_bg,
+            fg=pal.text_secondary,
+            highlightbackground=pal.border,
+            highlightthickness=1,
+            relief="flat",
+            padx=7,
+            pady=1,
+            cursor="hand2",
+            font=(MONO_FONT, 9, "bold"),
+        )
+        self.coords_btn.pack(side="left", padx=(10, 0))
         self.cat_badge = tk.Label(hdr_inner, text="VFR", bg=pal.positive_green, fg="#FFFFFF", font=(UI_FONT, 10, "bold"), padx=10, pady=2)
         self.cat_badge.pack(side="right", padx=(8, 0))
         self.station_strip_right = tk.Label(hdr_inner, text="", bg=pal.field_bg, fg=pal.metar_amber, font=(MONO_FONT, 11, "bold"), anchor="e")
@@ -658,20 +751,23 @@ class MeteoTabloApp(tk.Tk):
 
         left_hdr_wrap = tk.Frame(left_card, bg=pal.surface)
         left_hdr_wrap.pack(fill="x", pady=(0, 4))
-        self.left_rwy_title = tk.Label(
+        self.left_rwy_title = tk.Menubutton(
             left_hdr_wrap,
             text="UTAM 35L/17R ▾",
             bg=pal.button_active_bg,
             fg=pal.text_primary,
+            activebackground=pal.button_bg,
+            activeforeground=pal.text_primary,
             highlightbackground=pal.accent_cyan,
             highlightthickness=1,
+            relief="flat",
             font=(UI_FONT, 12, "bold"),
             padx=12,
             pady=2,
             cursor="hand2",
         )
         self.left_rwy_title.pack()
-        self.left_rwy_title.bind("<Button-1>", lambda _e: self._cycle_runway(0))
+        self._rebuild_runway_menu(self.left_rwy_title, 0)
 
         self.left_dial_box = tk.Frame(left_card, bg=pal.surface, highlightbackground=pal.border, highlightthickness=1)
         self.left_dial_box.pack(fill="both", expand=True)
@@ -692,8 +788,9 @@ class MeteoTabloApp(tk.Tk):
         left_qfe_row.pack(fill="x", pady=(0, 2))
         self.left_qfe_sec = tk.Label(left_bot, text="--", bg=pal.secondary_field_bg, fg=pal.text_secondary, font=(MONO_FONT, 10, "bold"), pady=2)
         self.left_qfe_sec.pack(fill="x", pady=(0, 3))
-        self.left_stats = tk.Label(left_bot, text="", bg=pal.secondary_field_bg, fg=pal.text_primary, font=(MONO_FONT, 10, "bold"), pady=3, justify="center")
+        self.left_stats = tk.Label(left_bot, text="", bg=pal.secondary_field_bg, fg=pal.text_primary, font=(MONO_FONT, 10, "bold"), pady=3, justify="center", cursor="hand2")
         self.left_stats.pack(fill="x")
+        self.left_stats.bind("<Button-1>", lambda _e: self._open_crosswind_breakdown(self._left_rwy_idx))
 
         # CENTER WEATHER PANEL
         center_card = tk.Frame(board, bg=pal.surface, highlightbackground=pal.border_strong, highlightthickness=1, padx=8, pady=5)
@@ -804,20 +901,23 @@ class MeteoTabloApp(tk.Tk):
 
         right_hdr_wrap = tk.Frame(right_card, bg=pal.surface)
         right_hdr_wrap.pack(fill="x", pady=(0, 4))
-        self.right_rwy_title = tk.Label(
+        self.right_rwy_title = tk.Menubutton(
             right_hdr_wrap,
             text="UTAM 35R/17L ▾",
             bg=pal.button_active_bg,
             fg=pal.text_primary,
+            activebackground=pal.button_bg,
+            activeforeground=pal.text_primary,
             highlightbackground=pal.accent_cyan,
             highlightthickness=1,
+            relief="flat",
             font=(UI_FONT, 12, "bold"),
             padx=12,
             pady=2,
             cursor="hand2",
         )
         self.right_rwy_title.pack()
-        self.right_rwy_title.bind("<Button-1>", lambda _e: self._cycle_runway(1))
+        self._rebuild_runway_menu(self.right_rwy_title, 1)
 
         self.right_dial_box = tk.Frame(right_card, bg=pal.surface, highlightbackground=pal.border, highlightthickness=1)
         self.right_dial_box.pack(fill="both", expand=True)
@@ -838,8 +938,9 @@ class MeteoTabloApp(tk.Tk):
         right_qfe_row.pack(fill="x", pady=(0, 2))
         self.right_qfe_sec = tk.Label(right_bot, text="--", bg=pal.secondary_field_bg, fg=pal.text_secondary, font=(MONO_FONT, 10, "bold"), pady=2)
         self.right_qfe_sec.pack(fill="x", pady=(0, 3))
-        self.right_stats = tk.Label(right_bot, text="", bg=pal.secondary_field_bg, fg=pal.text_primary, font=(MONO_FONT, 10, "bold"), pady=3, justify="center")
+        self.right_stats = tk.Label(right_bot, text="", bg=pal.secondary_field_bg, fg=pal.text_primary, font=(MONO_FONT, 10, "bold"), pady=3, justify="center", cursor="hand2")
         self.right_stats.pack(fill="x")
+        self.right_stats.bind("<Button-1>", lambda _e: self._open_crosswind_breakdown(self._right_rwy_idx))
 
         # ── ROW 6: FULL-WIDTH TAF & METAR FOOTER CARDS (always visible on screen!) ─
         taf_card = tk.Frame(content, bg=pal.field_bg, highlightbackground=pal.border_strong, highlightthickness=1)
@@ -868,7 +969,7 @@ class MeteoTabloApp(tk.Tk):
         self.metar_lbl = tk.Label(metar_body, text="METAR --", bg=pal.field_bg, fg=pal.text_primary, font=(MONO_FONT, 11, "bold"), justify="left", anchor="w", wraplength=740, cursor="hand2")
         self.metar_lbl.pack(fill="x")
         for w in (metar_card, metar_body, metar_top, self.metar_lbl, self.metar_meta_lbl):
-            w.bind("<Button-1>", lambda _e: self._open_decoder())
+            w.bind("<Button-1>", lambda _e: self._open_table())
 
     def _on_mousewheel(self, event) -> None:
         cv = self._outer_canvas
@@ -985,26 +1086,138 @@ class MeteoTabloApp(tk.Tk):
     def _get_runway_pool(self) -> List[tuple]:
         st = self.station
         pool = []
+        seen = set()
         for pair in st.runways:
-            pool.append((pair.primary_designator, pair.primary_heading_deg, pair.reciprocal_designator, pair.reciprocal_heading_deg))
+            t1 = (pair.primary_designator, pair.primary_heading_deg, pair.reciprocal_designator, pair.reciprocal_heading_deg)
+            t2 = (pair.reciprocal_designator, pair.reciprocal_heading_deg, pair.primary_designator, pair.primary_heading_deg)
+            for t in (t1, t2):
+                k = (t[0], t[1])
+                if k not in seen:
+                    seen.add(k)
+                    pool.append(t)
         for fav in self.fav_runways:
             if fav.icao == st.icao:
                 rec = ((fav.heading_deg + 179) % 360) + 1
-                pool.append((fav.designator, fav.heading_deg, f"{round(rec / 10.0) or 36:02d}", rec))
+                rec_d = f"{round(rec / 10.0) or 36:02d}"
+                for t in (
+                    (fav.designator, fav.heading_deg, rec_d, rec),
+                    (rec_d, rec, fav.designator, fav.heading_deg),
+                ):
+                    k = (t[0], t[1])
+                    if k not in seen:
+                        seen.add(k)
+                        pool.append(t)
         if not pool:
-            pool.append(("36", 360, "18", 180))
-        if len(pool) == 1:
-            p0 = pool[0]
-            pool.append((p0[2], p0[3], p0[0], p0[1]))
+            pool = [("36", 360, "18", 180), ("18", 180, "36", 360)]
         return pool
+
+    def _rebuild_runway_menu(self, btn: tk.Menubutton, slot: int) -> None:
+        pal = self.pal
+        menu = tk.Menu(
+            btn,
+            tearoff=0,
+            bg=pal.field_bg,
+            fg=pal.text_primary,
+            activebackground=pal.button_active_bg,
+            activeforeground=pal.text_primary,
+            font=(MONO_FONT, 10, "bold"),
+        )
+        pool = self._get_runway_pool()
+        st = self.station
+        for idx, (d1, h1, d2, h2) in enumerate(pool):
+            menu.add_command(
+                label=f"{st.icao} {d1} ({h1:03d}°)  ↔  {d2} ({h2:03d}°)",
+                command=lambda s=slot, i=idx: self._select_runway_slot(s, i),
+            )
+        menu.add_separator()
+        menu.add_command(
+            label="⊕ " + pick(self.lang, "Разбор ветра всех ВПП…", "Crosswind breakdown…", "Ähli UGZ seljermesi…"),
+            command=lambda s=slot: self._open_crosswind_breakdown(self._left_rwy_idx if s == 0 else self._right_rwy_idx),
+        )
+        btn.configure(menu=menu)
+
+    def _rebuild_seen_airports_menus(self) -> None:
+        pal = self.pal
+        seen_list = list(dict.fromkeys([self.current_icao] + self.seen_airports + list(self.weather_cache.keys())))
+        self.seen_airports = [c for c in seen_list if len(c) == 4][:24]
+
+        if hasattr(self, "station_menu_btn"):
+            self.station_menu_btn.config(text=f"{self.current_icao} ▾")
+            st_menu = tk.Menu(
+                self.station_menu_btn,
+                tearoff=0,
+                bg=pal.field_bg,
+                fg=pal.text_primary,
+                activebackground=pal.button_active_bg,
+                activeforeground=pal.text_primary,
+                font=(MONO_FONT, 10, "bold"),
+            )
+            for code in CORE_TURKMEN_ICAOS:
+                st_info = AirportCatalog.find_or_default(code)
+                st_menu.add_command(
+                    label=f"{code} — {st_info.localized_city(self.lang)}",
+                    command=lambda c=code: self.switch_station(c),
+                )
+            extra_seen = [c for c in self.seen_airports if c not in CORE_TURKMEN_ICAOS]
+            if extra_seen:
+                st_menu.add_separator()
+                for code in extra_seen:
+                    st_info = AirportCatalog.find_or_default(code)
+                    st_menu.add_command(
+                        label=f"{code} — {st_info.localized_city(self.lang)}",
+                        command=lambda c=code: self.switch_station(c),
+                    )
+            self.station_menu_btn.configure(menu=st_menu)
+
+        if hasattr(self, "seen_airports_btn"):
+            self.seen_airports_btn.config(
+                text=pick(
+                    self.lang,
+                    f"◷ Просм. ({len(self.seen_airports)}) ▾",
+                    f"◷ Seen ({len(self.seen_airports)}) ▾",
+                    f"◷ Görlen ({len(self.seen_airports)}) ▾",
+                )
+            )
+            seen_menu = tk.Menu(
+                self.seen_airports_btn,
+                tearoff=0,
+                bg=pal.field_bg,
+                fg=pal.text_primary,
+                activebackground=pal.button_active_bg,
+                activeforeground=pal.text_primary,
+                font=(UI_FONT, 10, "bold"),
+            )
+            for code in self.seen_airports:
+                st_info = AirportCatalog.find_or_default(code)
+                wx = self.weather_cache.get(code)
+                mark = "✓ " if code == self.current_icao else "   "
+                if wx is not None:
+                    wdir = "VRB" if wx.wind.is_variable else f"{wx.wind.direction_deg or 0:03d}°"
+                    wspd = UnitConverter.format_wind_speed(wx.wind.speed_kt, self.wind_unit)
+                    wu = self.wind_unit.label(self.lang)
+                    tail = f" · {wx.flight_category.value} {wdir} {wspd}{wu}"
+                else:
+                    tail = ""
+                seen_menu.add_command(
+                    label=f"{mark}{code} — {st_info.localized_city(self.lang)}{tail}",
+                    command=lambda c=code: self.switch_station(c),
+                )
+            self.seen_airports_btn.configure(menu=seen_menu)
+
+    def _select_runway_slot(self, slot: int, idx: int) -> None:
+        pool = self._get_runway_pool()
+        safe = idx % len(pool)
+        if slot == 0:
+            self._left_rwy_idx = safe
+        else:
+            self._right_rwy_idx = safe
+        self._save_state()
+        self._refresh_display()
 
     def _cycle_runway(self, slot: int) -> None:
         pool = self._get_runway_pool()
-        if slot == 0:
-            self._left_rwy_idx = (self._left_rwy_idx + 1) % len(pool)
-        else:
-            self._right_rwy_idx = (self._right_rwy_idx + 1) % len(pool)
-        self._refresh_display()
+        cur = self._left_rwy_idx if slot == 0 else self._right_rwy_idx
+        self._select_runway_slot(slot, (cur + 1) % len(pool))
 
     def _on_rose_click(self, canvas: tk.Canvas, slot: int, event) -> None:
         # Clicking the center Wind Readout Box cycles Wind Speed units; clicking outer dial cycles Runway
@@ -1027,6 +1240,9 @@ class MeteoTabloApp(tk.Tk):
         if clean not in self.recent_searches:
             self.recent_searches.insert(0, clean)
             self.recent_searches = self.recent_searches[:8]
+        if clean not in self.seen_airports:
+            self.seen_airports.insert(0, clean)
+            self.seen_airports = self.seen_airports[:24]
         self._left_rwy_idx = 0
         self._right_rwy_idx = 1
         self._save_state()
@@ -1049,31 +1265,44 @@ class MeteoTabloApp(tk.Tk):
             self._draw_wind_rose_anim(self.right_canvas, 1)
         self.after(75, self._tick_anim)
 
+    def _collect_auto_refresh_stations(self, target_station: AirportStation) -> List[AirportStation]:
+        codes: List[str] = [target_station.icao.strip().upper()]
+        for c in CORE_TURKMEN_ICAOS:
+            if c not in codes:
+                codes.append(c)
+        if self.alert_cfg.monitor_all_favorites:
+            for fav in self.favorites:
+                clean = fav.strip().upper()
+                if len(clean) == 4 and clean not in codes:
+                    codes.append(clean)
+        stations: List[AirportStation] = []
+        for c in codes:
+            stations.append(target_station if c == target_station.icao.strip().upper() else AirportCatalog.find_or_default(c))
+        return stations
+
     def trigger_refresh(self, force: bool = True) -> None:
         self._request_seq += 1
         seq = self._request_seq
         target_icao = self.current_icao
         target_station = self.station
+        batch_stations = self._collect_auto_refresh_stations(target_station)
         self._is_loading = True
         if force:
             self.seconds_until_refresh = self.auto_refresh_sec
-        self._status_msg = pick(self.lang, f"Загрузка {target_icao}…", f"Fetching {target_icao}…", f"{target_icao} ýüklenýär…")
-        self.status_lbl.config(text=self._status_msg, fg=self.pal.accent_cyan)
+        self._status_msg = ""
+        self.refresh_btn.config(fg=self.pal.accent_cyan)
         for fb in self._flow_bars:
             fb.relayout()
 
         def worker() -> None:
             notams: List[NotamNotice] = []
+            outcomes: Dict[str, WeatherFetchOutcome] = {}
+            batch_err: Optional[str] = None
             try:
-                outcome = self.repo.fetch_station_weather(target_station, self.server_cfg, self.lang)
+                outcomes, _batch_logs = self.repo.fetch_stations_batch(batch_stations, self.server_cfg, self.lang)
             except Exception as exc:
-                GLOBAL_LOGS.add(f"Fetch crash ({target_icao}): {exc}")
-                outcome = WeatherFetchOutcome(
-                    weather=None,
-                    route_info=self.repo.executor.last_route,
-                    logs=[str(exc)],
-                    error=str(exc),
-                )
+                GLOBAL_LOGS.add(f"Batch fetch crash ({target_icao}): {exc}")
+                batch_err = str(exc)
             try:
                 notams, _nsrc, _nlogs = self.repo.fetch_active_notams(target_station, self.server_cfg, self.lang, only_relevant=True)
             except Exception as exc:
@@ -1082,38 +1311,55 @@ class MeteoTabloApp(tk.Tk):
             def apply_ui() -> None:
                 if not self.winfo_exists():
                     return
-                if seq != self._request_seq or target_icao != self.current_icao:
-                    return
-                self._is_loading = False
-                if outcome.weather:
-                    prev_w = self._prev_weather_snap.get(target_icao)
-                    self.weather_cache[target_icao] = outcome.weather
-                    self._prev_weather_snap[target_icao] = outcome.weather
-                    self._evaluate_notifications(target_station, outcome.weather, prev_w)
-                    pts = self.history_cache.get(target_icao, [])
-                    pts.append(
-                        WindHistoryPoint(
-                            timestamp_utc=outcome.weather.observation_time_utc,
-                            epoch_sec=datetime.now(timezone.utc).timestamp(),
-                            direction_deg=outcome.weather.wind.direction_deg,
-                            speed_kt=outcome.weather.wind.speed_kt,
-                            gust_kt=outcome.weather.wind.gust_kt,
-                            qnh_hpa=outcome.weather.qnh_hpa,
-                            visibility_m=outcome.weather.visibility_meters,
-                            raw_metar=outcome.weather.raw_metar,
+                now_epoch = datetime.now(timezone.utc).timestamp()
+                for st in batch_stations:
+                    code = st.icao.strip().upper()
+                    oc = outcomes.get(code)
+                    if oc and oc.weather:
+                        prev_w = self._prev_weather_snap.get(code)
+                        self.weather_cache[code] = oc.weather
+                        self._prev_weather_snap[code] = oc.weather
+                        self._evaluate_notifications(st, oc.weather, prev_w)
+                        pts = self.history_cache.get(code, [])
+                        pts.append(
+                            WindHistoryPoint(
+                                timestamp_utc=oc.weather.observation_time_utc,
+                                epoch_sec=now_epoch,
+                                direction_deg=oc.weather.wind.direction_deg,
+                                speed_kt=oc.weather.wind.speed_kt,
+                                gust_kt=oc.weather.wind.gust_kt,
+                                qnh_hpa=oc.weather.qnh_hpa,
+                                visibility_m=oc.weather.visibility_meters,
+                                raw_metar=oc.weather.raw_metar,
+                            )
                         )
-                    )
-                    dedup = {p.timestamp_utc: p for p in pts}
-                    self.history_cache[target_icao] = sorted(dedup.values(), key=lambda p: p.epoch_sec)[-48:]
-                    self._status_msg = f"OK · {outcome.route_info}"
-                    self.status_lbl.config(text=self._status_msg, fg=self.pal.positive_green)
-                else:
-                    self._status_msg = outcome.error or pick(self.lang, "Ошибка связи", "Fetch error", "Baglanyşyk ýalňyşy")
-                    self.status_lbl.config(text=self._status_msg[:75], fg=self.pal.negative_red)
+                        dedup = {p.timestamp_utc: p for p in pts}
+                        self.history_cache[code] = sorted(dedup.values(), key=lambda p: p.epoch_sec)[-48:]
 
                 if notams:
                     self.notam_cache[target_icao] = notams
+
+                if seq != self._request_seq:
+                    self._save_state()
+                    return
+
+                self._is_loading = False
+                core_ok = sum(1 for c in CORE_TURKMEN_ICAOS if c in outcomes and outcomes[c].weather)
+                core_total = len(CORE_TURKMEN_ICAOS)
+                target_oc = outcomes.get(target_icao)
+
+                if target_oc and target_oc.weather:
+                    self._status_msg = ""
+                    self.refresh_btn.config(fg=self.pal.metar_amber)
+                elif core_ok > 0:
+                    self._status_msg = ""
+                    self.refresh_btn.config(fg=self.pal.metar_amber)
+                else:
+                    self._status_msg = ""
+                    self.refresh_btn.config(fg=self.pal.negative_red)
+
                 self._save_state()
+                self._rebuild_seen_airports_menus()
                 self._refresh_display()
 
             if self.winfo_exists():
@@ -1147,6 +1393,7 @@ class MeteoTabloApp(tk.Tk):
         st = self.station
         w = self.current_weather
         pal = self.pal
+        self._rebuild_seen_airports_menus()
 
         self.station_strip_left.config(text=f"{st.icao} · {st.localized_city(self.lang)}")
         self.coords_btn.config(text=st.coordinates_dms() if self.show_coordinates else f"ELEV {st.elevation_meters}m")
@@ -1261,7 +1508,7 @@ class MeteoTabloApp(tk.Tk):
         crit_unread = any(n.severity == AlertSeverity.CRITICAL for n in unread)
 
         self.notif_nav_btn.config(
-            text=f"⚠ {pick(self.lang, 'Уведом.', 'Alerts', 'Duýd.')} ({u_cnt})",
+            text=f"⚠ ({u_cnt})",
             fg=pal.negative_red if (breaches or crit_unread) else (pal.metar_amber if u_cnt else pal.text_primary),
             highlightbackground=pal.negative_red if (breaches or crit_unread) else (pal.metar_amber if u_cnt else pal.border),
         )
@@ -1529,9 +1776,35 @@ class MeteoTabloApp(tk.Tk):
 
         TrendsDialog(self, self.pal, self.lang, self.station, self.wind_unit, self.alert_cfg.max_wind_kt, pts, reload_cb)
 
+    def _open_table(self) -> None:
+        w = self.current_weather or parse_metar_and_taf("", "", self.station, "--", self.lang)
+        MetarTableDialog(
+            self,
+            self.pal,
+            self.lang,
+            self.station,
+            w,
+            self.wind_unit,
+            self.pressure_unit,
+            self.cloud_unit,
+            self.visibility_unit,
+            alert_cfg=self.alert_cfg,
+            on_open_decoder=self._open_decoder,
+            on_open_abbreviations=self._open_abbreviations,
+        )
+
     def _open_decoder(self) -> None:
         w = self.current_weather or parse_metar_and_taf("", "", self.station, "--", self.lang)
-        MetarTafDecoderDialog(self, self.pal, self.lang, self.station, w, self.wind_unit, self.pressure_unit)
+        MetarTafDecoderDialog(
+            self,
+            self.pal,
+            self.lang,
+            self.station,
+            w,
+            self.wind_unit,
+            self.pressure_unit,
+            on_open_abbreviations=self._open_abbreviations,
+        )
 
     def _open_flight_ops(self) -> None:
         def on_save_alerts(new_alerts: AlertConfig) -> None:
@@ -1548,6 +1821,24 @@ class MeteoTabloApp(tk.Tk):
             self.trigger_refresh(force=True)
 
         SettingsProxyDialog(self, self.pal, self.lang, self.server_cfg, self.current_icao, self.repo, on_save, initial_tab=initial_tab)
+
+    def _open_crosswind_breakdown(self, initial_idx: Optional[int] = None) -> None:
+        def toggle_u() -> WindSpeedUnit:
+            self._cycle_wind()
+            return self.wind_unit
+
+        CrosswindBreakdownDialog(
+            self,
+            self.pal,
+            self.lang,
+            self.station,
+            self.current_weather,
+            self.alert_cfg,
+            self.wind_unit,
+            fav_runways=self.fav_runways,
+            initial_runway_idx=self._left_rwy_idx if initial_idx is None else initial_idx,
+            on_toggle_unit=toggle_u,
+        )
 
     def _open_dual_rose(self) -> None:
         def toggle_u() -> WindSpeedUnit:
@@ -1572,6 +1863,30 @@ class MeteoTabloApp(tk.Tk):
         L = self.lang
         items = [
             (
+                "☰ " + pick(L, "Таблица METAR / TAF", "METAR / TAF Table", "METAR / TAF Tablisasy"),
+                pick(L, "Структурированная таблица METAR, токены и шкала TAF", "Structured METAR rows, tokens & TAF timeline", "Düzgün METAR tablisa, kodlar we TAF zolagy"),
+                pal.accent_cyan,
+                self._open_table,
+            ),
+            (
+                "◈ " + pick(L, "Декодер METAR / TAF", "Plain-Language Decoder", "METAR / TAF Dekoder"),
+                pick(L, "Пословная расшифровка сводки простым языком + ввод", "Plain-language token-by-token decoder & editor", "Sözme-söz düşündiriş we redaktor"),
+                pal.metar_amber,
+                self._open_decoder,
+            ),
+            (
+                "▤ " + pick(L, "Сокращения METAR / TAF", "Weather Abbreviations", "METAR / TAF Gysgaltmalar"),
+                pick(L, "Поиск сокращений погоды, облаков, осадков и трендов", "Searchable glossary of METAR, TAF & SNOWTAM codes", "METAR / TAF / SNOWTAM kodlar sözlügi"),
+                pal.accent_cyan,
+                self._open_abbreviations,
+            ),
+            (
+                "⊕ " + pick(L, "Разбор ветра по всем ВПП", "Crosswind Breakdown & Vector", "Ähli UGZ gapdal şemaly"),
+                pick(L, "Встречный и боковой ветер по всем ВПП + графический вектор", "Configured runways HW/XW breakdown & graphical wind vector", "Ähli UGZ-lar boýunça garşy/gapdal şemal we grafiki wektor"),
+                pal.metar_amber,
+                self._open_crosswind_breakdown,
+            ),
+            (
                 "⊕ " + pick(L, "Двойная Роза Ветров ВПП", "Dual Runway Wind Rose", "Goşa şemal rozasy UGZ"),
                 pick(L, "Оба противоположных торца ВПП рядом с векторами ветра", "Compare reciprocal runway ends side-by-side", "Zolagyň iki tarapyny ýanaşyk deňeşdirmek"),
                 pal.metar_amber,
@@ -1594,12 +1909,6 @@ class MeteoTabloApp(tk.Tk):
                 pick(L, "Динамика ветра, порывов, видимости и QNH за сутки", "24-hour wind, gust, visibility & pressure chart", "Şemal, görüş we basyş dinamikasy"),
                 pal.accent_cyan,
                 self._open_trends,
-            ),
-            (
-                "☰ " + pick(L, "Таблица METAR / TAF", "METAR / TAF Decoder", "METAR / TAF tablisa"),
-                pick(L, "Почасовая шкала TAF и детальная расшифровка METAR", "Color-coded TAF timeline & detailed METAR breakdown", "TAF zolagy we jikme-jik METAR"),
-                pal.accent_cyan,
-                self._open_decoder,
             ),
             (
                 "⚖ " + pick(L, "Сравнение аэродромов", "Alternate Comparison", "Aerodrom deňeşdirmesi"),
@@ -1636,12 +1945,6 @@ class MeteoTabloApp(tk.Tk):
                 pick(L, "Оперативные записи диспетчера и экспорт TXT", "Log operational remarks & export shift notes", "Dispetçer bellikleri we TXT eksport"),
                 pal.text_secondary,
                 self._open_logbook,
-            ),
-            (
-                "▤ " + pick(L, "Справочник кодов", "Aviation Codes Dictionary", "Kodlar sözlügi"),
-                pick(L, "Поиск сокращений METAR, TAF, SNOWTAM и NOTAM", "Searchable METAR, TAF, SNOWTAM & NOTAM glossary", "METAR / TAF / SNOWTAM düşündirişleri"),
-                pal.text_secondary,
-                self._open_abbreviations,
             ),
             (
                 "⚙ " + pick(L, "Настройки сети и Прокси", "Network & Proxy Settings", "Tor we Proksi sazlamalary"),

@@ -6,7 +6,10 @@ for Meteotablo Python Desktop Edition.
 from __future__ import annotations
 
 import math
+import os
 from pathlib import Path
+import re
+import sys
 import threading
 import tkinter as tk
 from tkinter import filedialog, messagebox, scrolledtext, ttk
@@ -20,7 +23,17 @@ from meteo_domain import (
     calculate_runway_components,
     compute_cloud_base_and_density_altitude,
     great_circle_km,
+    parse_metar_and_taf,
     parse_taf_timeline,
+)
+from meteo_glossary import (
+    AVIATION_GLOSSARY,
+    DecodedCodeItem,
+    DecodedMessageResult,
+    DecodedTokenSeverity,
+    GlossaryCategory,
+    MetarTafPlainDecoder,
+    filter_glossary,
 )
 from meteo_models import (
     APP_TITLE,
@@ -50,6 +63,7 @@ from meteo_models import (
     ServerConfig,
     ThemePalette,
     UI_FONT,
+    VisibilityUnit,
     WeatherNotification,
     WindData,
     WindSpeedUnit,
@@ -64,6 +78,20 @@ from meteo_network import (
     WindowsVoiceHelper,
 )
 from meteo_wind_rose import draw_wind_rose_anim, draw_wind_rose_dial
+
+_ASSETS_DIR = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
+
+
+def load_app_photo(filename: str) -> Optional[tk.PhotoImage]:
+    """Load a bundled PNG icon via pure Tk PhotoImage (no Pillow dependency)."""
+    try:
+        path = os.path.join(_ASSETS_DIR, filename)
+        if os.path.isfile(path):
+            return tk.PhotoImage(file=path)
+    except Exception:
+        pass
+    return None
+
 
 
 def configure_ttk_style(master: tk.Misc, pal: ThemePalette) -> None:
@@ -272,27 +300,68 @@ class ConverterDialog(tk.Toplevel):
         calc()
 
     def _build_crosswind_tab(self) -> None:
-        fr = tk.Frame(self.tabs, bg=self.pal.surface, padx=16, pady=16)
+        fr = tk.Frame(self.tabs, bg=self.pal.surface, padx=12, pady=10)
         self.tabs.add(fr, text=pick(self.lang, "Боковой ветер", "Crosswind Calc", "Gapdal şemal"))
 
-        inp = tk.Frame(fr, bg=self.pal.surface)
-        inp.pack(fill="x", pady=(0, 10))
+        inp = tk.Frame(fr, bg=self.pal.field_bg, highlightbackground=self.pal.border, highlightthickness=1, padx=10, pady=8)
+        inp.pack(fill="x", pady=(0, 8))
         rwy_var = tk.StringVar(value="354")
         wdir_var = tk.StringVar(value="270")
         wspd_var = tk.StringVar(value="18")
+        wgst_var = tk.StringVar(value="")
 
         for lbl, var in [
             (pick(self.lang, "Курс ВПП°:", "RWY Hdg°:", "UGZ°:"), rwy_var),
-            (pick(self.lang, "Напр. ветра°:", "Wind Dir°:", "Şemal ugry°:"), wdir_var),
-            (pick(self.lang, "Скорость (kt):", "Speed (kt):", "Tizlik (kt):"), wspd_var),
+            (pick(self.lang, "Напр.°:", "Wind°:", "Şemal°:"), wdir_var),
+            (pick(self.lang, "Скор.(kt):", "Spd(kt):", "Tizl.(kt):"), wspd_var),
+            (pick(self.lang, "Пор.(kt):", "Gst(kt):", "Güýç(kt):"), wgst_var),
         ]:
-            tk.Label(inp, text=lbl, bg=self.pal.surface, fg=self.pal.text_secondary, font=(UI_FONT, 11, "bold")).pack(side="left")
-            tk.Entry(inp, textvariable=var, width=7, font=(MONO_FONT, 13, "bold"), bg=self.pal.field_bg, fg=self.pal.text_primary).pack(side="left", padx=(4, 12))
+            tk.Label(inp, text=lbl, bg=self.pal.field_bg, fg=self.pal.text_secondary, font=(UI_FONT, 10, "bold")).pack(side="left")
+            tk.Entry(inp, textvariable=var, width=5, font=(MONO_FONT, 12, "bold"), bg=self.pal.secondary_field_bg, fg=self.pal.text_primary, insertbackground=self.pal.text_primary).pack(side="left", padx=(3, 9))
 
-        res_lbl = tk.Label(fr, text="--", bg=self.pal.field_bg, fg=self.pal.accent_cyan, font=(MONO_FONT, 14, "bold"), padx=14, pady=12, highlightbackground=self.pal.border, highlightthickness=1)
+        def flip_180() -> None:
+            try:
+                cur = int(float(rwy_var.get().strip()))
+                rwy_var.set(f"{((cur + 179) % 360) + 1:03d}")
+            except ValueError:
+                rwy_var.set("174")
+
+        tk.Button(
+            inp,
+            text="⇄ 180°",
+            command=flip_180,
+            bg=self.pal.button_active_bg,
+            fg=self.pal.metar_amber,
+            relief="flat",
+            padx=9,
+            pady=3,
+            cursor="hand2",
+            font=(UI_FONT, 10, "bold"),
+        ).pack(side="right")
+
+        quick = tk.Frame(fr, bg=self.pal.surface)
+        quick.pack(fill="x", pady=(0, 6))
+        tk.Label(quick, text=pick(self.lang, "Быстрые курсы:", "Quick RWY:", "Çalt UGZ:"), bg=self.pal.surface, fg=self.pal.text_muted, font=(UI_FONT, 9, "bold")).pack(side="left", padx=(0, 6))
+        for q_lbl, q_deg in [("35L · 354°", "354"), ("17R · 174°", "174"), ("11R · 118°", "118"), ("29L · 298°", "298")]:
+            tk.Button(
+                quick,
+                text=q_lbl,
+                command=lambda d=q_deg: rwy_var.set(d),
+                bg=self.pal.button_bg,
+                fg=self.pal.text_primary,
+                relief="flat",
+                padx=8,
+                pady=2,
+                cursor="hand2",
+                font=(MONO_FONT, 9, "bold"),
+            ).pack(side="left", padx=2)
+
+        res_lbl = tk.Label(fr, text="--", bg=self.pal.field_bg, fg=self.pal.accent_cyan, font=(MONO_FONT, 12, "bold"), padx=12, pady=8, highlightbackground=self.pal.border, highlightthickness=1)
         res_lbl.pack(fill="x", pady=(0, 8))
-        cv = tk.Canvas(fr, bg=self.pal.field_bg, height=220, highlightbackground=self.pal.border, highlightthickness=1)
+        cv = tk.Canvas(fr, bg=self.pal.surface, height=270, highlightbackground=self.pal.border_strong, highlightthickness=1)
         cv.pack(fill="both", expand=True)
+
+        demo_alerts = AlertConfig(enabled=True, max_wind_kt=35, max_crosswind_kt=20)
 
         def calc_xw(*_args) -> None:
             cv.delete("all")
@@ -300,30 +369,64 @@ class ConverterDialog(tk.Toplevel):
                 r_hdg = int(float(rwy_var.get().strip())) % 360 or 360
                 w_dir = int(float(wdir_var.get().strip())) % 360
                 w_spd = max(0, int(float(wspd_var.get().strip())))
+                g_raw = wgst_var.get().strip()
+                w_gst = max(w_spd, int(float(g_raw))) if g_raw else None
             except ValueError:
                 res_lbl.config(text="--")
                 return
 
-            c = calculate_runway_components("RWY", r_hdg, WindData(direction_deg=w_dir, speed_kt=w_spd))
+            r_des = f"{round(r_hdg / 10.0) or 36:02d}"
+            opp_hdg = ((r_hdg + 179) % 360) + 1
+            opp_des = f"{round(opp_hdg / 10.0) or 36:02d}"
+            w_data = WindData(direction_deg=w_dir, speed_kt=w_spd, gust_kt=w_gst, is_variable=False)
+            c = calculate_runway_components(r_des, r_hdg, w_data)
             hw_txt = pick(self.lang, "Попутный", "Tailwind", "Arka") if c.is_tailwind else pick(self.lang, "Встречный", "Headwind", "Garşy")
             res_lbl.config(
-                text=f"{hw_txt}: {abs(c.headwind_kt):.1f} kt ({abs(c.headwind_kt)*0.5144:.1f} m/s)  |  "
+                text=f"RWY {r_des} ({r_hdg:03d}°)  |  {hw_txt}: {abs(c.headwind_kt):.1f} kt ({abs(c.headwind_kt)*0.5144:.1f} m/s)  |  "
                      + pick(self.lang, "Боковой", "Crosswind", "Gapdal")
                      + f": {c.crosswind_kt:.1f} kt ({c.crosswind_kt*0.5144:.1f} m/s)"
             )
-            cw = max(cv.winfo_width(), 320)
-            ch = max(cv.winfo_height(), 180)
-            cx, cy = cw / 2.0, ch / 2.0
-            rad = min(cw, ch) * 0.38
-            cv.create_oval(cx - rad, cy - rad, cx + rad, cy + rad, outline=self.pal.border_strong, width=1.8)
-            rr = math.radians(r_hdg)
-            dx, dy = math.sin(rr), -math.cos(rr)
-            cv.create_line(cx - dx * rad * 0.7, cy - dy * rad * 0.7, cx + dx * rad * 0.7, cy + dy * rad * 0.7, width=10, fill="#475569")
-            wr = math.radians(w_dir)
-            wx, wy = math.sin(wr), -math.cos(wr)
-            cv.create_line(cx + wx * rad, cy + wy * rad, cx - wx * rad * 0.4, cy - wy * rad * 0.4, arrow=tk.LAST, width=3.2, fill=self.pal.accent_cyan)
+            fake_wx = DecodedWeather(
+                station_icao="CALC",
+                observation_time_utc="--:--Z",
+                wind=w_data,
+                visibility_meters=9999,
+                is_cavok=True,
+                clouds=[],
+                ceiling_feet=None,
+                ceiling_meters=None,
+                ceiling_code=None,
+                weather_phenomena="",
+                temperature_c=15,
+                dew_point_c=5,
+                qnh_hpa=1013,
+                qnh_inhg=29.92,
+                qfe_hpa=1013,
+                qfe_mmhg=760,
+                rvr_primary_meters=None,
+                rvr_secondary_meters=None,
+                sunrise_utc="06:00Z",
+                sunset_utc="18:00Z",
+                raw_metar="",
+                raw_taf="",
+                source_label="CALC",
+            )
+            draw_wind_rose_dial(
+                cv,
+                self.pal,
+                self.lang,
+                WindSpeedUnit.KT,
+                demo_alerts,
+                fake_wx,
+                r_des,
+                r_hdg,
+                opp_des,
+                opp_hdg,
+                None,
+                0.0,
+            )
 
-        for v in (rwy_var, wdir_var, wspd_var):
+        for v in (rwy_var, wdir_var, wspd_var, wgst_var):
             v.trace_add("write", calc_xw)
         cv.bind("<Configure>", calc_xw)
         calc_xw()
@@ -644,8 +747,8 @@ class TrendsDialog(tk.Toplevel):
                 self.qnh_canvas.create_oval(x - 3, y - 3, x + 3, y + 3, fill=self.pal.positive_green, outline="")
 
 
-class MetarTafDecoderDialog(tk.Toplevel):
-    """Structured METAR Token Table + Visual Colored TAF Timeline."""
+class MetarTableDialog(tk.Toplevel):
+    """Structured METAR & TAF Table matching Android MetarTableScreen & AviationWeatherTable."""
 
     def __init__(
         self,
@@ -656,92 +759,648 @@ class MetarTafDecoderDialog(tk.Toplevel):
         weather: DecodedWeather,
         wind_unit: WindSpeedUnit,
         pressure_unit: PressureUnit,
+        cloud_unit: CloudAltitudeUnit = CloudAltitudeUnit.METERS,
+        visibility_unit: VisibilityUnit = VisibilityUnit.METERS,
+        alert_cfg: Optional[AlertConfig] = None,
+        on_open_decoder: Optional[Callable[[], None]] = None,
+        on_open_abbreviations: Optional[Callable[[], None]] = None,
     ) -> None:
         super().__init__(parent)
         self.pal = pal
         self.lang = lang
-        self.title(f"{station.icao} · " + pick(lang, "Таблица METAR и шкала TAF", "METAR Decoder & TAF Timeline", "METAR tablisa we TAF zolagy"))
+        self.station = station
+        self.weather = weather
+        self.wind_unit = wind_unit
+        self.pressure_unit = pressure_unit
+        self.cloud_unit = cloud_unit
+        self.visibility_unit = visibility_unit
+        self.alert_cfg = alert_cfg or AlertConfig()
+        self.on_open_decoder = on_open_decoder
+        self.on_open_abbreviations = on_open_abbreviations
+        self.active_tab = "ALL"
+
+        self.title(f"{station.icao} · " + pick(lang, "Таблица METAR и TAF", "METAR & TAF Table", "METAR we TAF tablisasy"))
         self.configure(bg=pal.bg)
-        _center_window(self, 920, 680)
+        _center_window(self, 980, 720)
 
-        nb = ttk.Notebook(self)
-        nb.pack(fill="both", expand=True, padx=12, pady=12)
+        # Header + unit toggles + quick actions
+        hdr = tk.Frame(self, bg=pal.surface, highlightbackground=pal.border_strong, highlightthickness=1, padx=12, pady=8)
+        hdr.pack(fill="x", padx=10, pady=(10, 6))
 
-        # Tab 1: METAR Table
-        t_metar = tk.Frame(nb, bg=pal.surface, padx=12, pady=12)
-        nb.add(t_metar, text=pick(lang, "Таблица METAR", "METAR Table", "METAR Tablisa"))
+        top_row = tk.Frame(hdr, bg=pal.surface)
+        top_row.pack(fill="x")
+        tk.Label(
+            top_row,
+            text=f"☰ {pick(lang, 'Таблица METAR / TAF', 'METAR / TAF Table', 'METAR / TAF Tablisasy')} · {station.icao}",
+            bg=pal.surface,
+            fg=pal.text_primary,
+            font=(UI_FONT, 13, "bold"),
+        ).pack(side="left")
 
-        rows = [
-            ("ICAO / Aerodrome", f"{station.icao} · {station.localized_city(lang)} ({station.coordinates_dms()})"),
-            (pick(lang, "Время (UTC)", "Observation Time", "Wagt (UTC)"), weather.observation_time_utc),
-            (pick(lang, "Категория полётов", "Flight Category", "Uçuş kategoriýasy"), weather.flight_category.value),
-            (
-                pick(lang, "Ветер", "Wind", "Şemal"),
-                f"{'VRB' if weather.wind.is_variable else (f'{weather.wind.direction_deg:03d}°' if weather.wind.direction_deg is not None else '--')} "
-                f"{UnitConverter.format_wind_speed(weather.wind.speed_kt, wind_unit)} {wind_unit.label(lang)}"
-                + (f" (G{UnitConverter.format_wind_speed(weather.wind.gust_kt, wind_unit)})" if weather.wind.gust_kt else ""),
-            ),
-            (pick(lang, "Видимость", "Visibility", "Görüş"), "CAVOK" if weather.is_cavok else (f"{weather.visibility_meters} м" if weather.visibility_meters is not None else "--")),
-            (pick(lang, "Явления погоды", "Weather", "Howa hadysalary"), weather.weather_phenomena),
-            (pick(lang, "Облачность", "Clouds", "Bulutlar"), ", ".join(f"{c.cover} {c.base_feet}ft" for c in weather.clouds) or ("CAVOK" if weather.is_cavok else "--")),
-            (pick(lang, "ВНГО / Ceiling", "Ceiling", "Bulut araçägi"), f"{weather.ceiling_meters} м ({weather.ceiling_feet} ft)" if weather.ceiling_meters is not None else "--"),
-            (pick(lang, "Температура / Роса", "Temp / Dewpoint", "Temp / Çyg"), f"{weather.temperature_c if weather.temperature_c is not None else '--'}°C / {weather.dew_point_c if weather.dew_point_c is not None else '--'}°C"),
-            ("QNH", UnitConverter.format_qnh(weather, pressure_unit, lang)),
-            ("QFE", f"{weather.qfe_hpa or '--'} гПа / {weather.qfe_mmhg or '--'} мм рт.ст."),
-            ("RVR", f"R1: {weather.rvr_primary_meters or '--'} м | R2: {weather.rvr_secondary_meters or '--'} м"),
-            ("SNOWTAM / RWYCC", f"{weather.snowtam_token or '--'} | μ={weather.friction_coeff or '--'} | RWYCC={weather.rwycc or '--'}"),
-            (pick(lang, "Восход / Заход UTC", "Sunrise / Sunset UTC", "Gün doguşy / ýaşyşy"), f"{weather.sunrise_utc} / {weather.sunset_utc}"),
-            (pick(lang, "Источник", "Source", "Çeşme"), weather.source_label),
+        cat_col = _flight_cat_color(weather.flight_category, pal)
+        tk.Label(
+            top_row,
+            text=weather.flight_category.value,
+            bg=cat_col,
+            fg="#FFFFFF",
+            font=(MONO_FONT, 10, "bold"),
+            padx=8,
+            pady=2,
+        ).pack(side="left", padx=10)
+
+        tk.Label(
+            top_row,
+            text=f"{station.localized_city(lang)} · {station.elevation_meters}m · METAR {weather.observation_time_utc}",
+            bg=pal.surface,
+            fg=pal.text_secondary,
+            font=(UI_FONT, 10, "bold"),
+        ).pack(side="left")
+
+        if on_open_abbreviations is not None:
+            tk.Button(
+                top_row,
+                text="▤ " + pick(lang, "Коды", "Codes", "Kodlar"),
+                command=lambda: (self.destroy(), on_open_abbreviations()),
+                bg=pal.button_bg,
+                fg=pal.text_primary,
+                highlightbackground=pal.border,
+                highlightthickness=1,
+                relief="flat",
+                padx=9,
+                pady=3,
+                cursor="hand2",
+                font=(UI_FONT, 10, "bold"),
+            ).pack(side="right", padx=(4, 0))
+        if on_open_decoder is not None:
+            tk.Button(
+                top_row,
+                text="◈ " + pick(lang, "Декодер", "Decoder", "Dekoder"),
+                command=lambda: (self.destroy(), on_open_decoder()),
+                bg=pal.button_active_bg,
+                fg=pal.accent_cyan,
+                highlightbackground=pal.accent_cyan,
+                highlightthickness=1,
+                relief="flat",
+                padx=9,
+                pady=3,
+                cursor="hand2",
+                font=(UI_FONT, 10, "bold"),
+            ).pack(side="right", padx=(4, 0))
+
+        # Controls + tabs row
+        ctrl = tk.Frame(hdr, bg=pal.surface)
+        ctrl.pack(fill="x", pady=(6, 0))
+
+        self.tab_btns: Dict[str, tk.Button] = {}
+        for mode, lbl in [
+            ("ALL", pick(lang, "Все (METAR + TAF)", "All (METAR + TAF)", "Ählisi (METAR + TAF)")),
+            ("METAR", "METAR"),
+            ("TAF", "TAF"),
+        ]:
+            b = tk.Button(
+                ctrl,
+                text=lbl,
+                command=lambda m=mode: self._set_tab(m),
+                bg=pal.button_bg,
+                fg=pal.text_primary,
+                highlightbackground=pal.border,
+                highlightthickness=1,
+                relief="flat",
+                padx=11,
+                pady=4,
+                cursor="hand2",
+                font=(UI_FONT, 10, "bold"),
+            )
+            b.pack(side="left", padx=(0, 5))
+            self.tab_btns[mode] = b
+
+        self.wind_btn = tk.Button(ctrl, text="", command=self._cycle_wind, bg=pal.secondary_field_bg, fg=pal.text_primary, relief="flat", padx=8, pady=4, cursor="hand2", font=(UI_FONT, 10, "bold"))
+        self.wind_btn.pack(side="right", padx=2)
+        self.press_btn = tk.Button(ctrl, text="", command=self._cycle_press, bg=pal.secondary_field_bg, fg=pal.text_primary, relief="flat", padx=8, pady=4, cursor="hand2", font=(UI_FONT, 10, "bold"))
+        self.press_btn.pack(side="right", padx=2)
+        self.cloud_btn = tk.Button(ctrl, text="", command=self._cycle_cloud, bg=pal.secondary_field_bg, fg=pal.text_primary, relief="flat", padx=8, pady=4, cursor="hand2", font=(UI_FONT, 10, "bold"))
+        self.cloud_btn.pack(side="right", padx=2)
+        self.vis_btn = tk.Button(ctrl, text="", command=self._cycle_vis, bg=pal.secondary_field_bg, fg=pal.text_primary, relief="flat", padx=8, pady=4, cursor="hand2", font=(UI_FONT, 10, "bold"))
+        self.vis_btn.pack(side="right", padx=2)
+
+        body_host = tk.Frame(self, bg=pal.bg)
+        body_host.pack(fill="both", expand=True, padx=10, pady=(0, 8))
+        _cv, self.scroll_box = _make_scrollable_body(body_host, pal.bg)
+
+        foot = tk.Frame(self, bg=pal.bg, padx=10, pady=6)
+        foot.pack(fill="x")
+        tk.Label(
+            foot,
+            text=pick(lang, f"Источник: {weather.source_label} · {weather.observation_time_utc}", f"Source: {weather.source_label} · {weather.observation_time_utc}", f"Çeşme: {weather.source_label} · {weather.observation_time_utc}"),
+            bg=pal.bg,
+            fg=pal.text_secondary,
+            font=(UI_FONT, 10),
+        ).pack(side="left")
+        tk.Button(
+            foot,
+            text=pick(lang, "Закрыть", "Close", "Ýap"),
+            command=self.destroy,
+            bg=pal.button_bg,
+            fg=pal.text_primary,
+            relief="flat",
+            padx=14,
+            pady=4,
+            cursor="hand2",
+            font=(UI_FONT, 10, "bold"),
+        ).pack(side="right")
+
+        self._render()
+
+    def _set_tab(self, m: str) -> None:
+        self.active_tab = m
+        self._render()
+
+    def _cycle_wind(self) -> None:
+        self.wind_unit = self.wind_unit.next()
+        self._render()
+
+    def _cycle_press(self) -> None:
+        self.pressure_unit = self.pressure_unit.next()
+        self._render()
+
+    def _cycle_cloud(self) -> None:
+        self.cloud_unit = self.cloud_unit.next()
+        self._render()
+
+    def _cycle_vis(self) -> None:
+        self.visibility_unit = self.visibility_unit.next()
+        self._render()
+
+    @staticmethod
+    def _classify_token(tok: str, lang: AppLanguage) -> tuple[str, bool]:
+        u = tok.upper().rstrip("=")
+        if u in ("METAR", "SPECI", "TAF"):
+            return pick(lang, "Тип", "Type", "Görnüş"), False
+        if re.match(r"^[A-Z]{4}$", u) and u not in ("CAVOK", "NOSIG", "TEMPO", "BECMG", "AUTO"):
+            return "ICAO", False
+        if re.match(r"^\d{6}Z$", u):
+            return pick(lang, "Время", "Time", "Wagt"), False
+        if re.match(r"^(\d{3}|VRB)\d{2,3}(G\d{2,3})?(KT|MPS|KPH)$", u):
+            return pick(lang, "Ветер", "Wind", "Şemal"), True
+        if re.match(r"^\d{3}V\d{3}$", u):
+            return pick(lang, "Сектор", "Sector", "Sektor"), False
+        if u == "CAVOK" or re.match(r"^(\d{4}|\d+SM)$", u):
+            return pick(lang, "Видим.", "Visib.", "Görüş"), True
+        if re.match(r"^(FEW|SCT|BKN|OVC|VV)\d{3}", u) or u in ("NSC", "SKC", "CLR"):
+            return pick(lang, "Облака", "Clouds", "Bulut"), False
+        if re.match(r"^M?\d{2}/(M?\d{2}|//)$", u):
+            return "T / DP", False
+        if re.match(r"^[QA]\d{4}$", u):
+            return "QNH", True
+        if re.match(r"^R\d{2}[LRC]?/", u):
+            return pick(lang, "ВПП", "RWY", "UGZ"), False
+        if u in ("NOSIG", "TEMPO", "BECMG"):
+            return pick(lang, "Тренд", "Trend", "Trend"), False
+        return pick(lang, "Явление", "Wx/Code", "Kod"), False
+
+    def _build_metar_rows(self) -> List[dict]:
+        w = self.weather
+        st = self.station
+        L = self.lang
+        ac = self.alert_cfg
+
+        tokens = [t for t in w.raw_metar.split() if t.strip()]
+        wind_tok = next((t for t in tokens if re.match(r"^(\d{3}|VRB)\d{2,3}(G\d{2,3})?(KT|MPS|KPH)$", t, re.I)), "---")
+        vis_tok = "CAVOK" if w.is_cavok else next((t for t in tokens if t != wind_tok and re.match(r"^(\d{4}|\d+SM)$", t, re.I)), "---")
+        qnh_tok = next((t for t in tokens if re.match(r"^[QA]\d{4}$", t)), "---")
+        obs_tok = next((t for t in tokens if re.match(r"^\d{6}Z$", t)), "---")
+        tmp_tok = next((t for t in tokens if re.match(r"^M?\d{2}/(M?\d{2}|//)$", t)), "---")
+        rwy_tok = w.snowtam_token or next((t for t in tokens if re.match(r"^R\d{2}[LRC]?/", t)), "---")
+        cld_tok = " ".join(c.raw_token for c in w.clouds) or ("CAVOK" if w.is_cavok else "NSC")
+
+        wu = self.wind_unit.label(L)
+        if w.wind.speed_kt == 0 and not w.wind.is_variable and w.wind.direction_deg is None:
+            wdir = pick(L, "Штиль", "Calm", "Asuda")
+        elif w.wind.is_variable:
+            wdir = pick(L, "Переменный (VRB)", "Variable (VRB)", "Üýtgeýän (VRB)")
+        elif w.wind.direction_deg is not None:
+            wdir = f"{w.wind.direction_deg:03d}°"
+        else:
+            wdir = "--"
+
+        spd_val = UnitConverter.format_wind_speed(w.wind.speed_kt, self.wind_unit)
+        spd_mps = round(w.wind.speed_kt * 0.514444)
+        spd_kph = round(w.wind.speed_kt * 1.852)
+        wind_all = f"{w.wind.speed_kt} kt · {spd_mps} {pick(L, 'м/с', 'm/s', 'm/s')} · {spd_kph} {pick(L, 'км/ч', 'km/h', 'km/sag')}"
+        if w.wind.gust_kt:
+            g_v = UnitConverter.format_wind_speed(w.wind.gust_kt, self.wind_unit)
+            wind_all += f" · {pick(L, 'порывы', 'gusts', 'güýçlenme')} {g_v} {wu}"
+
+        pair = st.runways[0] if st.runways else None
+        xw_breach = False
+        if pair:
+            c1 = calculate_runway_components(pair.primary_designator, pair.primary_heading_deg, w.wind)
+            xw_d = UnitConverter.wind_from_knots(c1.crosswind_kt, self.wind_unit)
+            hw_d = UnitConverter.wind_from_knots(c1.headwind_kt, self.wind_unit)
+            wind_all += f" · {pick(L, 'ВПП', 'RWY', 'UGZ')} {pair.primary_designator}: HW {abs(hw_d):.1f} / XW {xw_d:.1f} {wu}"
+            xw_breach = ac.enabled and c1.crosswind_kt > ac.max_crosswind_kt
+
+        peak_kt = max(w.wind.speed_kt, w.wind.gust_kt or 0)
+        wind_breach = ac.enabled and peak_kt > ac.max_wind_kt
+        wind_sev = "ALERT" if (wind_breach or xw_breach) else ("CAUTION" if peak_kt >= 15 else "NORMAL")
+        wind_badge = []
+        if wind_breach:
+            wind_badge.append(f"⚠ WIND > {ac.max_wind_kt} kt")
+        if xw_breach:
+            wind_badge.append(f"⚠ XW > {ac.max_crosswind_kt} kt")
+
+        mu = pick(L, "м", "m", "m")
+        kmu = pick(L, "км", "km", "km")
+        if w.is_cavok:
+            vis_prim = ">= 10 SM (CAVOK)" if self.visibility_unit == VisibilityUnit.SM else f">= 10 {kmu} (CAVOK)"
+        elif w.visibility_meters is not None:
+            if self.visibility_unit == VisibilityUnit.SM:
+                vis_prim = f"{w.visibility_meters / 1609.34:.1f} SM ({w.visibility_meters} {mu})"
+            elif w.visibility_meters >= 9999:
+                vis_prim = f">= 10 {kmu} (9999 {mu})"
+            else:
+                vis_prim = f"{w.visibility_meters} {mu}"
+        else:
+            vis_prim = pick(L, "Нет данных", "No data", "Maglumat ýok")
+
+        vis_det = f"{pick(L, 'Явления', 'Weather', 'Hadysa')}: {w.weather_phenomena}"
+        if w.rvr_primary_meters is not None:
+            vis_det += f" · RVR {w.rvr_primary_meters} {mu}"
+        vis_breach = ac.enabled and not w.is_cavok and w.visibility_meters is not None and w.visibility_meters < ac.min_visibility_m
+        rvr_breach = ac.enabled and w.rvr_primary_meters is not None and w.rvr_primary_meters < ac.min_rvr_m
+        vis_sev = "ALERT" if (vis_breach or rvr_breach) else ("CAUTION" if (w.visibility_meters and w.visibility_meters < 5000) else "NORMAL")
+        vis_badge = []
+        if vis_breach:
+            vis_badge.append(f"⚠ VIS < {ac.min_visibility_m} {mu}")
+        if rvr_breach:
+            vis_badge.append(f"⚠ RVR < {ac.min_rvr_m} {mu}")
+
+        qnh_prim = UnitConverter.format_qnh(w, self.pressure_unit, L)
+        qnh_mm = round(UnitConverter.hpa_to_mmhg(w.qnh_hpa)) if w.qnh_hpa else "--"
+        qnh_alt = f"{w.qnh_inhg:.2f} inHg" if (self.pressure_unit == PressureUnit.HPA and w.qnh_inhg) else f"{w.qnh_hpa or '--'} hPa"
+        qnh_sec = f"{qnh_mm} {pick(L, 'мм рт.ст.', 'mmHg', 'mm s.s.')} · {qnh_alt}"
+        if w.qfe_hpa:
+            qnh_sec += f" · QFE: {w.qfe_hpa} hPa / {w.qfe_mmhg or '--'} mmHg"
+
+        if self.cloud_unit == CloudAltitudeUnit.FEET:
+            ceil_prim = f"{pick(L, 'ВНГО', 'Ceiling', 'Araçäk')} {w.ceiling_feet} ft" if w.ceiling_feet is not None else ("CAVOK" if w.is_cavok else pick(L, "Без ВНГО", "No Ceiling", "Araçäk ýok"))
+            cld_det = ", ".join(f"{c.cover} {c.base_feet} ft" for c in w.clouds) or pick(L, "Слои не зафиксированы", "No cloud layers", "Bulut gatlagy ýok")
+        else:
+            ceil_prim = f"{pick(L, 'ВНГО', 'Ceiling', 'Araçäk')} {w.ceiling_meters} {mu}" if w.ceiling_meters is not None else ("CAVOK" if w.is_cavok else pick(L, "Без ВНГО", "No Ceiling", "Araçäk ýok"))
+            cld_det = ", ".join(f"{c.cover} {UnitConverter.feet_to_meters(c.base_feet)} {mu}" for c in w.clouds) or pick(L, "Слои не зафиксированы", "No cloud layers", "Bulut gatlagy ýok")
+        ceil_breach = ac.enabled and w.ceiling_feet is not None and w.ceiling_feet < ac.min_ceiling_ft
+        cld_sev = "ALERT" if ceil_breach else ("CAUTION" if (w.ceiling_feet and w.ceiling_feet <= 1500) else "NORMAL")
+        cld_badge = [f"⚠ CEIL < {ac.min_ceiling_ft} ft"] if ceil_breach else []
+
+        if w.temperature_c is not None and w.dew_point_c is not None:
+            t_prim = f"{w.temperature_c} °C / {w.dew_point_c} °C"
+            spread = w.temperature_c - w.dew_point_c
+            t_det = pick(L, f"Дефицит точки росы: {spread} °C", f"Dewpoint spread: {spread} °C", f"Çyglylyk aralygy: {spread} °C")
+            t_sev = "CAUTION" if spread <= 2 else "NORMAL"
+        else:
+            t_prim, t_det, t_sev = "-- / --", "", "NORMAL"
+
+        fr_breach = ac.enabled and w.friction_coeff is not None and w.friction_coeff < ac.min_friction_coeff
+        rwy_prim = f"μ = {w.friction_coeff:.2f} (RWYCC {w.rwycc or '--'})" if w.friction_coeff is not None else pick(L, "Без замечаний", "Normal / Dry", "Kada görä")
+        rwy_det = w.snowtam_token or pick(L, "Код состояния ВПП в сводке не указан", "No SNOWTAM/state group in report", "Maglumatda UGZ kody ýok")
+        rwy_badge = [f"⚠ μ < {ac.min_friction_coeff:.2f}"] if fr_breach else []
+
+        sun = SolarCalculator.calculate(st.latitude, st.longitude)
+        return [
+            {"label": pick(L, "Ветер", "Wind", "Şemal"), "sub": "Wind / HW / XW", "val": f"{wdir}, {spd_val} {wu}", "det": wind_all, "tok": wind_tok, "sev": wind_sev, "badge": " · ".join(wind_badge)},
+            {"label": pick(L, "Видимость", "Visibility", "Görüş"), "sub": "MOR / RVR", "val": vis_prim, "det": vis_det, "tok": vis_tok, "sev": vis_sev, "badge": " · ".join(vis_badge)},
+            {"label": pick(L, "Давление QNH", "Pressure QNH", "QNH basyşy"), "sub": "QNH / QFE", "val": qnh_prim, "det": qnh_sec, "tok": qnh_tok, "sev": "NORMAL", "badge": ""},
+            {"label": pick(L, "Облачность", "Clouds", "Bulutlylyk"), "sub": "Clouds / Ceiling", "val": ceil_prim, "det": cld_det, "tok": cld_tok, "sev": cld_sev, "badge": " · ".join(cld_badge)},
+            {"label": pick(L, "Темп. / Роса", "Temp / DP", "Temp / Çyg"), "sub": "T / Dewpoint", "val": t_prim, "det": t_det, "tok": tmp_tok, "sev": t_sev, "badge": ""},
+            {"label": pick(L, "Состояние ВПП", "Runway State", "UGZ ýagdaýy"), "sub": "SNOWTAM / μ", "val": rwy_prim, "det": rwy_det, "tok": rwy_tok, "sev": "ALERT" if fr_breach else "NORMAL", "badge": " · ".join(rwy_badge)},
+            {"label": pick(L, "Время (UTC)", "Obs Time", "Wagt (UTC)"), "sub": "UTC / Solar", "val": w.observation_time_utc, "det": f"{pick(L, 'Восход', 'Sunrise', 'Doguş')} {sun['sunrise']} · {pick(L, 'Заход', 'Sunset', 'Ýaşyş')} {sun['sunset']}", "tok": obs_tok, "sev": "NORMAL", "badge": ""},
         ]
 
-        tree = ttk.Treeview(t_metar, columns=("k", "v"), show="headings", height=16)
-        tree.heading("k", text=pick(lang, "Параметр", "Parameter", "Parametr"))
-        tree.heading("v", text=pick(lang, "Значение", "Value", "Bahasy"))
-        tree.column("k", width=230, anchor="w")
-        tree.column("v", width=600, anchor="w")
-        for k, v in rows:
-            tree.insert("", "end", values=(k, v))
-        tree.pack(fill="both", expand=True)
+    def _render(self) -> None:
+        pal = self.pal
+        L = self.lang
+        for m, b in self.tab_btns.items():
+            act = m == self.active_tab
+            b.config(bg=pal.button_active_bg if act else pal.button_bg, fg=pal.accent_cyan if act else pal.text_primary, highlightbackground=pal.accent_cyan if act else pal.border)
+        self.wind_btn.config(text=self.wind_unit.label(L))
+        self.press_btn.config(text=self.pressure_unit.label(L))
+        self.cloud_btn.config(text=pick(L, "Обл:", "Cld:", "Bul:") + self.cloud_unit.value)
+        self.vis_btn.config(text=pick(L, "Вид:", "Vis:", "Gör:") + ("m" if self.visibility_unit == VisibilityUnit.METERS else "SM"))
 
-        # Tab 2: TAF Visual Timeline
-        t_taf = tk.Frame(nb, bg=pal.surface, padx=12, pady=12)
-        nb.add(t_taf, text=pick(lang, "Шкала TAF (Timeline)", "TAF Visual Timeline", "TAF Zolak"))
+        for ch in self.scroll_box.winfo_children():
+            ch.destroy()
 
-        periods = parse_taf_timeline(weather.raw_taf)
-        bar_cv = tk.Canvas(t_taf, bg=pal.field_bg, height=96, highlightthickness=1, highlightbackground=pal.border)
-        bar_cv.pack(fill="x", pady=(0, 10))
+        w = self.weather
+        rows = self._build_metar_rows()
+        alerts = [f"{r['label']}: {r['badge']}" for r in rows if r["badge"]]
+        if alerts:
+            ab = tk.Frame(self.scroll_box, bg=pal.field_bg, highlightbackground=pal.negative_red, highlightthickness=2, padx=12, pady=8)
+            ab.pack(fill="x", pady=(0, 8))
+            tk.Label(
+                ab,
+                text="⚠ " + pick(L, "ПРЕВЫШЕНИЕ ПОРОГОВ: ", "THRESHOLD ALERT: ", "ÇÄK GEÇILDI: ") + " · ".join(alerts),
+                bg=pal.field_bg,
+                fg=pal.negative_red,
+                font=(UI_FONT, 11, "bold"),
+                anchor="w",
+                wraplength=880,
+            ).pack(fill="x")
 
-        def draw_bar(_e=None) -> None:
-            bar_cv.delete("all")
-            bw = max(bar_cv.winfo_width(), 400)
-            if not periods:
-                bar_cv.create_text(bw / 2, 48, text="TAF --", fill=pal.text_muted, font=("Segoe UI", 11))
-                return
-            slot_w = (bw - 24) / len(periods)
+        # Raw METAR + Token chips strip
+        raw_box = tk.Frame(self.scroll_box, bg=pal.surface, highlightbackground=pal.border_strong, highlightthickness=1, padx=12, pady=8)
+        raw_box.pack(fill="x", pady=(0, 8))
+        rt = tk.Frame(raw_box, bg=pal.surface)
+        rt.pack(fill="x")
+        tk.Label(rt, text=pick(L, "ИСХОДНАЯ СВОДКА METAR", "RAW METAR REPORT", "ASYL METAR MAGLUMATY"), bg=pal.surface, fg=pal.metar_amber, font=(UI_FONT, 10, "bold")).pack(side="left")
+        tk.Button(rt, text=pick(L, "Копировать METAR", "Copy METAR", "METAR kopiýala"), command=lambda: (self.clipboard_clear(), self.clipboard_append(w.raw_metar)), bg=pal.button_bg, fg=pal.text_primary, relief="flat", padx=8, pady=2, cursor="hand2", font=(UI_FONT, 9, "bold")).pack(side="right")
+        tk.Label(raw_box, text=w.raw_metar or "--", bg=pal.field_bg, fg=pal.text_primary, font=(MONO_FONT, 12, "bold"), anchor="w", justify="left", wraplength=900, padx=8, pady=6).pack(fill="x", pady=(4, 6))
+
+        tok_grid = tk.Frame(raw_box, bg=pal.surface)
+        tok_grid.pack(fill="x")
+        toks = [t for t in (w.raw_metar or "").split() if t.strip()][:18]
+        for idx, tok in enumerate(toks):
+            cat_name, is_key = self._classify_token(tok, L)
+            r_i, c_i = divmod(idx, 6)
+            chip = tk.Frame(tok_grid, bg=pal.button_active_bg if is_key else pal.secondary_field_bg, highlightbackground=pal.accent_cyan if is_key else pal.border, highlightthickness=1, padx=6, pady=3)
+            chip.grid(row=r_i, column=c_i, sticky="ew", padx=2, pady=2)
+            tk.Label(chip, text=tok, bg=chip.cget("bg"), fg=pal.text_primary, font=(MONO_FONT, 10, "bold")).pack(anchor="w")
+            tk.Label(chip, text=cat_name, bg=chip.cget("bg"), fg=pal.metar_amber if is_key else pal.text_muted, font=(UI_FONT, 8, "bold")).pack(anchor="w")
+        for c_i in range(6):
+            tok_grid.columnconfigure(c_i, weight=1)
+
+        if self.active_tab in ("ALL", "METAR"):
+            sec = tk.Frame(self.scroll_box, bg=pal.surface, highlightbackground=pal.border_strong, highlightthickness=1)
+            sec.pack(fill="x", pady=(0, 8))
+            sh = tk.Frame(sec, bg=pal.status_bg, padx=12, pady=6)
+            sh.pack(fill="x")
+            tk.Label(sh, text=f"✈ METAR · {self.station.icao} ({w.observation_time_utc})", bg=pal.status_bg, fg=pal.text_primary, font=(UI_FONT, 11, "bold")).pack(side="left")
+            tk.Label(sh, text=pick(L, "ПАРАМЕТР / ЗНАЧЕНИЕ / КОД", "PARAMETER / DECODED / TOKEN", "PARAMETR / BAHASY / KOD"), bg=pal.status_bg, fg=pal.text_secondary, font=(UI_FONT, 9, "bold")).pack(side="right")
+
+            for idx, r in enumerate(rows):
+                col = pal.negative_red if r["sev"] == "ALERT" else (pal.metar_amber if r["sev"] == "CAUTION" else pal.accent_cyan)
+                row_bg = pal.field_bg if idx % 2 == 0 else pal.secondary_field_bg
+                rf = tk.Frame(sec, bg=row_bg)
+                rf.pack(fill="x", pady=(0, 1))
+                tk.Frame(rf, bg=col, width=4).pack(side="left", fill="y")
+                inner = tk.Frame(rf, bg=row_bg, padx=10, pady=7)
+                inner.pack(side="left", fill="both", expand=True)
+                inner.columnconfigure(0, weight=2, uniform="tbl")
+                inner.columnconfigure(1, weight=4, uniform="tbl")
+                inner.columnconfigure(2, weight=2, uniform="tbl")
+
+                c0 = tk.Frame(inner, bg=row_bg)
+                c0.grid(row=0, column=0, sticky="w", padx=(0, 8))
+                tk.Label(c0, text=r["label"], bg=row_bg, fg=pal.text_primary, font=(UI_FONT, 11, "bold"), anchor="w").pack(anchor="w")
+                tk.Label(c0, text=r["sub"], bg=row_bg, fg=pal.text_muted, font=(UI_FONT, 9), anchor="w").pack(anchor="w")
+
+                c1 = tk.Frame(inner, bg=row_bg)
+                c1.grid(row=0, column=1, sticky="ew", padx=(0, 8))
+                tk.Label(c1, text=r["val"], bg=row_bg, fg=pal.negative_red if r["sev"] == "ALERT" else pal.text_primary, font=(UI_FONT, 12, "bold"), anchor="w").pack(anchor="w")
+                if r["det"]:
+                    tk.Label(c1, text=r["det"], bg=row_bg, fg=pal.text_secondary, font=(UI_FONT, 10), anchor="w", justify="left", wraplength=420).pack(anchor="w")
+                if r["badge"]:
+                    tk.Label(c1, text=r["badge"], bg=pal.negative_red, fg="#FFFFFF", font=(MONO_FONT, 9, "bold"), padx=6, pady=1).pack(anchor="w", pady=(2, 0))
+
+                tk.Label(inner, text=r["tok"], bg=pal.surface, fg=pal.metar_amber, highlightbackground=pal.border, highlightthickness=1, font=(MONO_FONT, 10, "bold"), padx=8, pady=4, anchor="e").grid(row=0, column=2, sticky="e")
+
+        if self.active_tab in ("ALL", "TAF"):
+            tsec = tk.Frame(self.scroll_box, bg=pal.surface, highlightbackground=pal.border_strong, highlightthickness=1, padx=12, pady=8)
+            tsec.pack(fill="x")
+            th = tk.Frame(tsec, bg=pal.surface)
+            th.pack(fill="x", pady=(0, 4))
+            tk.Label(th, text=f"▤ TAF · {self.station.icao}", bg=pal.surface, fg=pal.accent_cyan, font=(UI_FONT, 11, "bold")).pack(side="left")
+            tk.Button(th, text=pick(L, "Копировать TAF", "Copy TAF", "TAF kopiýala"), command=lambda: (self.clipboard_clear(), self.clipboard_append(w.raw_taf)), bg=pal.button_bg, fg=pal.text_primary, relief="flat", padx=8, pady=2, cursor="hand2", font=(UI_FONT, 9, "bold")).pack(side="right")
+            tk.Label(tsec, text=w.raw_taf or "--", bg=pal.field_bg, fg=pal.text_primary, font=(MONO_FONT, 11, "bold"), anchor="w", justify="left", wraplength=900, padx=8, pady=6).pack(fill="x", pady=(0, 6))
+
+            periods = parse_taf_timeline(w.raw_taf)
+            bar_cv = tk.Canvas(tsec, bg=pal.field_bg, height=84, highlightthickness=1, highlightbackground=pal.border)
+            bar_cv.pack(fill="x", pady=(0, 8))
+
+            def draw_bar(_e=None) -> None:
+                if not bar_cv.winfo_exists():
+                    return
+                bar_cv.delete("all")
+                bw = max(bar_cv.winfo_width(), 400)
+                if not periods:
+                    bar_cv.create_text(bw / 2, 42, text="TAF --", fill=pal.text_muted, font=(UI_FONT, 11, "bold"))
+                    return
+                slot_w = (bw - 20) / len(periods)
+                for idx, p in enumerate(periods):
+                    x0 = 10 + idx * slot_w
+                    x1 = x0 + slot_w - 4
+                    fill = (
+                        pal.negative_red if p["hazard"] == "YES"
+                        else pal.metar_amber if p["kind"] == "TEMPO"
+                        else pal.accent_cyan if p["kind"] in ("BECMG", "FM")
+                        else pal.positive_green
+                    )
+                    bar_cv.create_rectangle(x0, 10, x1, 56, fill=fill, outline=pal.surface, width=2)
+                    bar_cv.create_text((x0 + x1) / 2, 24, text=p["kind"], fill="#FFFFFF", font=(UI_FONT, 10, "bold"))
+                    bar_cv.create_text((x0 + x1) / 2, 43, text=p["period"], fill="#FFFFFF", font=(MONO_FONT, 9, "bold"))
+                    bar_cv.create_text((x0 + x1) / 2, 70, text=("! HAZARD" if p["hazard"] == "YES" else "OK"), fill=pal.text_secondary, font=(UI_FONT, 9, "bold"))
+
+            bar_cv.bind("<Configure>", draw_bar)
+            draw_bar()
+
             for idx, p in enumerate(periods):
-                x0 = 12 + idx * slot_w
-                x1 = x0 + slot_w - 4
-                fill = (
+                pcol = (
                     pal.negative_red if p["hazard"] == "YES"
                     else pal.metar_amber if p["kind"] == "TEMPO"
                     else pal.accent_cyan if p["kind"] in ("BECMG", "FM")
                     else pal.positive_green
                 )
-                bar_cv.create_rectangle(x0, 16, x1, 66, fill=fill, outline=pal.surface, width=2)
-                bar_cv.create_text((x0 + x1) / 2, 33, text=p["kind"], fill="#FFFFFF", font=(UI_FONT, 11, "bold"))
-                bar_cv.create_text((x0 + x1) / 2, 52, text=p["period"], fill="#FFFFFF", font=(MONO_FONT, 10, "bold"))
-                bar_cv.create_text((x0 + x1) / 2, 82, text=("! HAZARD" if p["hazard"] == "YES" else "OK"), fill=pal.text_secondary, font=(UI_FONT, 10, "bold"))
+                pf = tk.Frame(tsec, bg=pal.field_bg if idx % 2 == 0 else pal.secondary_field_bg, highlightbackground=pal.border, highlightthickness=1)
+                pf.pack(fill="x", pady=3)
+                tk.Frame(pf, bg=pcol, width=4).pack(side="left", fill="y")
+                pin = tk.Frame(pf, bg=pf.cget("bg"), padx=10, pady=6)
+                pin.pack(side="left", fill="both", expand=True)
+                ph = tk.Frame(pin, bg=pin.cget("bg"))
+                ph.pack(fill="x")
+                tk.Label(ph, text=p["kind"], bg=pcol, fg="#FFFFFF", font=(MONO_FONT, 9, "bold"), padx=6, pady=1).pack(side="left")
+                tk.Label(ph, text=f" {p['period']}", bg=pin.cget("bg"), fg=pal.text_primary, font=(MONO_FONT, 10, "bold")).pack(side="left", padx=6)
+                if p["hazard"] == "YES":
+                    tk.Label(ph, text="! HAZARD / IMC", bg=pal.negative_red, fg="#FFFFFF", font=(MONO_FONT, 9, "bold"), padx=6, pady=1).pack(side="right")
+                tk.Label(pin, text=p["text"], bg=pin.cget("bg"), fg=pal.text_secondary, font=(MONO_FONT, 11), anchor="w", justify="left", wraplength=860).pack(fill="x", pady=(3, 0))
 
-        bar_cv.bind("<Configure>", draw_bar)
 
-        txt = scrolledtext.ScrolledText(t_taf, wrap="word", height=16, bg=pal.field_bg, fg=pal.text_primary, font=(MONO_FONT, 12))
-        txt.pack(fill="both", expand=True)
-        txt.insert("end", f"RAW TAF:\n{weather.raw_taf}\n\n" + "=" * 60 + "\n")
-        for idx, p in enumerate(periods, 1):
-            mark = " [! HAZARD]" if p["hazard"] == "YES" else ""
-            txt.insert("end", f"\n{idx}. [{p['kind']}] ({p['period']}){mark}\n   {p['text']}\n")
-        txt.insert("end", f"\n" + "=" * 60 + f"\nRAW METAR:\n{weather.raw_metar}\n")
-        txt.configure(state="disabled")
+class MetarTafDecoderDialog(tk.Toplevel):
+    """Interactive Plain-Language Token-by-Token METAR & TAF Decoder matching Android MetarTafDecoderScreen."""
+
+    def __init__(
+        self,
+        parent: tk.Misc,
+        pal: ThemePalette,
+        lang: AppLanguage,
+        station: AirportStation,
+        weather: DecodedWeather,
+        wind_unit: WindSpeedUnit = WindSpeedUnit.KT,
+        pressure_unit: PressureUnit = PressureUnit.HPA,
+        on_open_abbreviations: Optional[Callable[[], None]] = None,
+    ) -> None:
+        super().__init__(parent)
+        self.pal = pal
+        self.lang = lang
+        self.station = station
+        self.weather = weather
+        self.on_open_abbreviations = on_open_abbreviations
+        self.scope = "ALL"
+
+        self.title(f"{station.icao} · " + pick(lang, "Декодер METAR и TAF (Простой язык)", "METAR & TAF Plain Decoder", "METAR we TAF Dekoder"))
+        self.configure(bg=pal.bg)
+        _center_window(self, 960, 720)
+
+        hdr = tk.Frame(self, bg=pal.surface, highlightbackground=pal.border_strong, highlightthickness=1, padx=12, pady=8)
+        hdr.pack(fill="x", padx=10, pady=(10, 6))
+
+        top_r = tk.Frame(hdr, bg=pal.surface)
+        top_r.pack(fill="x")
+        tk.Label(
+            top_r,
+            text="◈ " + pick(lang, f"Открытый декодер METAR / TAF · {station.icao}", f"Plain-Language METAR / TAF Decoder · {station.icao}", f"METAR / TAF Dekoder · {station.icao}"),
+            bg=pal.surface,
+            fg=pal.text_primary,
+            font=(UI_FONT, 13, "bold"),
+        ).pack(side="left")
+
+        if on_open_abbreviations is not None:
+            tk.Button(
+                top_r,
+                text="▤ " + pick(lang, "Сокращения", "Abbreviations", "Gysgaltmalar"),
+                command=lambda: (self.destroy(), on_open_abbreviations()),
+                bg=pal.button_bg,
+                fg=pal.accent_cyan,
+                highlightbackground=pal.accent_cyan,
+                highlightthickness=1,
+                relief="flat",
+                padx=10,
+                pady=3,
+                cursor="hand2",
+                font=(UI_FONT, 10, "bold"),
+            ).pack(side="right", padx=(6, 0))
+
+        tk.Button(
+            top_r,
+            text=pick(lang, "Копировать расшифровку", "Copy Report", "Hasabaty kopiýala"),
+            command=self._copy_report,
+            bg=pal.button_active_bg,
+            fg=pal.text_primary,
+            highlightbackground=pal.border_strong,
+            highlightthickness=1,
+            relief="flat",
+            padx=10,
+            pady=3,
+            cursor="hand2",
+            font=(UI_FONT, 10, "bold"),
+        ).pack(side="right")
+
+        tab_r = tk.Frame(hdr, bg=pal.surface)
+        tab_r.pack(fill="x", pady=(6, 0))
+        self.scope_btns: Dict[str, tk.Button] = {}
+        for m, lbl in [("ALL", "METAR + TAF"), ("METAR", "METAR"), ("TAF", "TAF")]:
+            b = tk.Button(tab_r, text=lbl, command=lambda mode=m: self._set_scope(mode), bg=pal.button_bg, fg=pal.text_primary, highlightbackground=pal.border, highlightthickness=1, relief="flat", padx=12, pady=3, cursor="hand2", font=(UI_FONT, 10, "bold"))
+            b.pack(side="left", padx=(0, 6))
+            self.scope_btns[m] = b
+
+        tk.Button(tab_r, text="↻ " + pick(lang, "Текущая сводка", "Load Current", "Häzirki maglumat"), command=self._reset_current, bg=pal.button_bg, fg=pal.text_primary, relief="flat", padx=10, pady=3, cursor="hand2", font=(UI_FONT, 10, "bold")).pack(side="right", padx=(4, 0))
+        tk.Button(tab_r, text="× " + pick(lang, "Очистить", "Clear", "Arassala"), command=self._clear_inputs, bg=pal.button_bg, fg=pal.negative_red, relief="flat", padx=10, pady=3, cursor="hand2", font=(UI_FONT, 10, "bold")).pack(side="right", padx=4)
+        tk.Button(tab_r, text="✓ " + pick(lang, "Расшифровать", "Decode", "Dekoderle"), command=self._decode_and_render, bg=pal.button_active_bg, fg=pal.metar_amber, highlightbackground=pal.metar_amber, highlightthickness=1, relief="flat", padx=12, pady=3, cursor="hand2", font=(UI_FONT, 10, "bold")).pack(side="right")
+
+        # Editable raw inputs panel
+        inp = tk.Frame(self, bg=pal.surface, highlightbackground=pal.border, highlightthickness=1, padx=10, pady=8)
+        inp.pack(fill="x", padx=10, pady=(0, 6))
+        inp.columnconfigure(0, weight=1, uniform="decin")
+        inp.columnconfigure(1, weight=1, uniform="decin")
+
+        f_m = tk.Frame(inp, bg=pal.surface)
+        f_m.grid(row=0, column=0, sticky="nsew", padx=(0, 6))
+        tk.Label(f_m, text="METAR (edit / paste):", bg=pal.surface, fg=pal.metar_amber, font=(UI_FONT, 10, "bold")).pack(anchor="w")
+        self.metar_txt = tk.Text(f_m, height=3, wrap="word", bg=pal.field_bg, fg=pal.text_primary, insertbackground=pal.text_primary, font=(MONO_FONT, 10, "bold"))
+        self.metar_txt.pack(fill="x", pady=(2, 0))
+        self.metar_txt.insert("1.0", weather.raw_metar or f"METAR {station.icao} --")
+
+        f_t = tk.Frame(inp, bg=pal.surface)
+        f_t.grid(row=0, column=1, sticky="nsew", padx=(6, 0))
+        tk.Label(f_t, text="TAF (edit / paste):", bg=pal.surface, fg=pal.accent_cyan, font=(UI_FONT, 10, "bold")).pack(anchor="w")
+        self.taf_txt = tk.Text(f_t, height=3, wrap="word", bg=pal.field_bg, fg=pal.text_primary, insertbackground=pal.text_primary, font=(MONO_FONT, 10, "bold"))
+        self.taf_txt.pack(fill="x", pady=(2, 0))
+        self.taf_txt.insert("1.0", weather.raw_taf or f"TAF {station.icao} --")
+
+        # Scrollable decoded token cards
+        out_host = tk.Frame(self, bg=pal.bg)
+        out_host.pack(fill="both", expand=True, padx=10, pady=(0, 6))
+        _cv, self.cards_box = _make_scrollable_body(out_host, pal.bg)
+
+        foot = tk.Frame(self, bg=pal.bg, padx=10, pady=4)
+        foot.pack(fill="x")
+        tk.Button(foot, text=pick(lang, "Закрыть", "Close", "Ýap"), command=self.destroy, bg=pal.button_bg, fg=pal.text_primary, relief="flat", padx=14, pady=4, cursor="hand2", font=(UI_FONT, 10, "bold")).pack(side="right")
+
+        self._decode_and_render()
+
+    def _set_scope(self, mode: str) -> None:
+        self.scope = mode
+        self._decode_and_render()
+
+    def _reset_current(self) -> None:
+        self.metar_txt.delete("1.0", "end")
+        self.metar_txt.insert("1.0", self.weather.raw_metar or "")
+        self.taf_txt.delete("1.0", "end")
+        self.taf_txt.insert("1.0", self.weather.raw_taf or "")
+        self._decode_and_render()
+
+    def _clear_inputs(self) -> None:
+        self.metar_txt.delete("1.0", "end")
+        self.taf_txt.delete("1.0", "end")
+        self._decode_and_render()
+
+    def _copy_report(self) -> None:
+        raw_m = self.metar_txt.get("1.0", "end").strip()
+        raw_t = self.taf_txt.get("1.0", "end").strip()
+        rep = MetarTafPlainDecoder.format_plain_text_report(raw_m, raw_t, self.station, self.lang)
+        self.clipboard_clear()
+        self.clipboard_append(rep)
+        messagebox.showinfo(APP_TITLE, pick(self.lang, "Расшифровка скопирована в буфер обмена", "Plain-language report copied to clipboard", "Dekoder hasabaty kopiýalandy"), parent=self)
+
+    def _render_result_section(self, res: DecodedMessageResult, title_col: str) -> None:
+        pal = self.pal
+        L = self.lang
+        hdr = tk.Frame(self.cards_box, bg=pal.surface, highlightbackground=title_col, highlightthickness=1, padx=12, pady=8)
+        hdr.pack(fill="x", pady=(4, 6))
+        tk.Label(hdr, text=f"{res.message_type} · {pick(L, 'Сводка простым языком', 'Plain-Language Summary', 'Ýönekeý dilde gysgaça')}", bg=pal.surface, fg=title_col, font=(UI_FONT, 11, "bold"), anchor="w").pack(fill="x")
+        tk.Label(hdr, text=res.plain_summary_paragraph, bg=pal.field_bg, fg=pal.text_primary, font=(UI_FONT, 11), anchor="w", justify="left", wraplength=880, padx=10, pady=8).pack(fill="x", pady=(4, 0))
+
+        for it in res.items:
+            col = pal.negative_red if it.severity == DecodedTokenSeverity.HAZARD else (pal.metar_amber if it.severity == DecodedTokenSeverity.CAUTION else pal.positive_green)
+            card = tk.Frame(self.cards_box, bg=pal.surface, highlightbackground=pal.border, highlightthickness=1)
+            card.pack(fill="x", pady=3)
+            tk.Frame(card, bg=col, width=4).pack(side="left", fill="y")
+            body = tk.Frame(card, bg=pal.surface, padx=10, pady=6)
+            body.pack(side="left", fill="both", expand=True)
+
+            top = tk.Frame(body, bg=pal.surface)
+            top.pack(fill="x")
+            tk.Label(top, text=it.raw_code, bg=pal.secondary_field_bg, fg=col, highlightbackground=col, highlightthickness=1, font=(MONO_FONT, 10, "bold"), padx=7, pady=1).pack(side="left")
+            tk.Label(top, text=it.category, bg=pal.surface, fg=pal.text_secondary, font=(UI_FONT, 10, "bold")).pack(side="left", padx=8)
+            tk.Label(top, text=it.short_value, bg=pal.surface, fg=pal.text_primary, font=(UI_FONT, 10, "bold")).pack(side="right")
+
+            tk.Label(body, text=it.full_explanation, bg=pal.surface, fg=pal.text_secondary, font=(UI_FONT, 10), anchor="w", justify="left", wraplength=860).pack(fill="x", pady=(4, 0))
+
+    def _decode_and_render(self) -> None:
+        pal = self.pal
+        for m, b in self.scope_btns.items():
+            act = m == self.scope
+            b.config(bg=pal.button_active_bg if act else pal.button_bg, fg=pal.accent_cyan if act else pal.text_primary, highlightbackground=pal.accent_cyan if act else pal.border)
+
+        for ch in self.cards_box.winfo_children():
+            ch.destroy()
+
+        raw_m = self.metar_txt.get("1.0", "end").strip()
+        raw_t = self.taf_txt.get("1.0", "end").strip()
+        if self.scope in ("ALL", "METAR"):
+            res_m = MetarTafPlainDecoder.decode_metar(raw_m, self.station, self.lang)
+            self._render_result_section(res_m, pal.metar_amber)
+        if self.scope in ("ALL", "TAF"):
+            res_t = MetarTafPlainDecoder.decode_taf(raw_t, self.station, self.lang)
+            self._render_result_section(res_t, pal.accent_cyan)
 
 
 class FlightOpsDialog(tk.Toplevel):
@@ -1079,15 +1738,23 @@ class SettingsProxyDialog(tk.Toplevel):
 
         card = tk.Frame(t3, bg=pal.secondary_field_bg, highlightbackground=pal.border_strong, highlightthickness=1, padx=18, pady=14)
         card.pack(fill="x", pady=(0, 10))
-        tk.Label(card, text=f"{APP_TITLE} v{APP_VERSION}", bg=pal.secondary_field_bg, fg=pal.text_primary, font=(UI_FONT, 17, "bold"), anchor="w").pack(fill="x", pady=(0, 5))
+
+        hero = tk.Frame(card, bg=pal.secondary_field_bg)
+        hero.pack(fill="x", pady=(0, 6))
+        self._about_logo = load_app_photo("meteotablo_icon.png")
+        if self._about_logo is not None:
+            tk.Label(hero, image=self._about_logo, bg=pal.secondary_field_bg).pack(side="left", padx=(0, 14))
+        hero_txt = tk.Frame(hero, bg=pal.secondary_field_bg)
+        hero_txt.pack(side="left", fill="x", expand=True)
+        tk.Label(hero_txt, text=f"{APP_TITLE} v{APP_VERSION}", bg=pal.secondary_field_bg, fg=pal.text_primary, font=(UI_FONT, 17, "bold"), anchor="w").pack(fill="x", pady=(0, 3))
         tk.Label(
-            card,
+            hero_txt,
             text=f"{pick(lang, 'Автор', 'Author', 'Awtor')}: {AUTHOR_NAME} ({AUTHOR_HANDLE})",
             bg=pal.secondary_field_bg,
             fg=pal.metar_amber,
             font=(UI_FONT, 14, "bold"),
             anchor="w",
-        ).pack(fill="x", pady=(0, 5))
+        ).pack(fill="x")
         tk.Label(card, text=f"Email: {AUTHOR_EMAIL}", bg=pal.secondary_field_bg, fg=pal.accent_cyan, font=(MONO_FONT, 12, "bold"), anchor="w").pack(fill="x", pady=(0, 8))
         tk.Label(
             card,
@@ -1606,56 +2273,110 @@ class SigmetDialog(tk.Toplevel):
 
 
 class AbbreviationsDialog(tk.Toplevel):
-    """Searchable Aviation METAR / TAF / NOTAM Abbreviations Dictionary."""
-
-    _ENTRIES = [
-        ("CAVOK", "Ceiling And Visibility OK (вид. >=10 км, нет облаков <5000 ft и CB/явлений)", "Visibility >=10km, no cloud <5000ft, no CB/NSW"),
-        ("NOSIG", "Без существенных изменений в ближайшие 2 часа", "No significant change within next 2 hours"),
-        ("TEMPO", "Временные колебания условий (<1 часа)", "Temporary fluctuations lasting < 1 hour"),
-        ("BECMG", "Постепенное изменение условий в указанный период", "Gradual expected change during period"),
-        ("FEW / SCT / BKN / OVC", "Облачность: 1–2 / 3–4 / 5–7 / 8 октантов (BKN/OVC = ВНГО)", "Cloud cover octas (BKN/OVC = ceiling)"),
-        ("CB / TCU", "Кучево-дождевые (грозовые) / мощные кучевые облака", "Cumulonimbus / Towering Cumulus"),
-        ("BR / FG / FZFG", "Дымка (1–5 км) / Туман (<1 км) / Переохлаждённый туман", "Mist / Fog / Freezing Fog"),
-        ("RA / SN / RASN / SH / TS", "Дождь / Снег / Дождь со снегом / Ливень / Гроза", "Rain / Snow / Rain&Snow / Showers / Thunderstorm"),
-        ("QNH / QFE", "Давление привед. к уровню моря / Давление на уровне ВПП", "Sea-level altimeter / Aerodrome field elevation pressure"),
-        ("RVR (R35L/0900N)", "Дальность видимости на ВПП (м) и тенденция (U/D/N)", "Runway Visual Range (m) & trend"),
-        ("R88/CLRD70", "ВПП очищены (CLRD), сцепление μ=0.70 (хорошее)", "All runways cleared, braking action 0.70"),
-        ("PA / DA", "Барометрическая высота / Плотностная высота (взлётные расчёты)", "Pressure Altitude / Density Altitude"),
-        ("RWYCC", "Код состояния ВПП (6 — сухая, 5 — мокрая, 1 — плохая)", "Runway Condition Code (6=Dry .. 1=Poor)"),
-        ("PERM / EST / U/S / CLSD", "Постоянный / Ориентировочно / Не работает / Закрыто", "Permanent / Estimated / Unserviceable / Closed"),
-    ]
+    """Searchable 44+ Aviation METAR / TAF Abbreviations Glossary matching Android WeatherAbbreviationsScreen."""
 
     def __init__(self, parent: tk.Misc, pal: ThemePalette, lang: AppLanguage) -> None:
         super().__init__(parent)
         self.pal = pal
         self.lang = lang
-        self.title(pick(lang, "Справочник кодов METAR / TAF / NOTAM", "Aviation Weather Codes Dictionary", "METAR / TAF / NOTAM sözlügi"))
+        self.selected_cat = GlossaryCategory.ALL
+
+        self.title("▤ " + pick(lang, "Сокращения METAR / TAF (Справочник)", "METAR / TAF Abbreviations Glossary", "METAR / TAF Gysgaltmalar sözlügi"))
         self.configure(bg=pal.bg)
-        _center_window(self, 820, 580)
+        _center_window(self, 920, 680)
 
-        top = tk.Frame(self, bg=pal.surface, padx=12, pady=10)
-        top.pack(fill="x", padx=12, pady=(12, 6))
-        tk.Label(top, text=pick(lang, "Поиск:", "Search:", "Gözle:"), bg=pal.surface, fg=pal.text_secondary, font=(UI_FONT, 12, "bold")).pack(side="left")
-        q_var = tk.StringVar()
-        tk.Entry(top, textvariable=q_var, bg=pal.field_bg, fg=pal.text_primary, font=(MONO_FONT, 13, "bold"), width=28).pack(side="left", padx=8)
+        top = tk.Frame(self, bg=pal.surface, highlightbackground=pal.border_strong, highlightthickness=1, padx=12, pady=8)
+        top.pack(fill="x", padx=10, pady=(10, 6))
 
-        tree = ttk.Treeview(self, columns=("code", "desc"), show="headings", height=16)
-        tree.heading("code", text=pick(lang, "Код", "Token", "Kod"))
-        tree.heading("desc", text=pick(lang, "Расшифровка", "Meaning", "Manysy"))
-        tree.column("code", width=210, anchor="w")
-        tree.column("desc", width=560, anchor="w")
-        tree.pack(fill="both", expand=True, padx=12, pady=(0, 12))
+        sr = tk.Frame(top, bg=pal.surface)
+        sr.pack(fill="x")
+        tk.Label(sr, text=pick(lang, "Поиск:", "Search:", "Gözle:"), bg=pal.surface, fg=pal.text_secondary, font=(UI_FONT, 11, "bold")).pack(side="left")
+        self.q_var = tk.StringVar()
+        tk.Entry(sr, textvariable=self.q_var, bg=pal.field_bg, fg=pal.text_primary, insertbackground=pal.text_primary, font=(MONO_FONT, 12, "bold"), width=28).pack(side="left", padx=8)
+        tk.Button(sr, text="×", command=lambda: self.q_var.set(""), bg=pal.button_bg, fg=pal.text_primary, relief="flat", padx=8, pady=2, cursor="hand2", font=(UI_FONT, 10, "bold")).pack(side="left")
+        self.count_lbl = tk.Label(sr, text="", bg=pal.secondary_field_bg, fg=pal.accent_cyan, font=(MONO_FONT, 10, "bold"), padx=8, pady=2)
+        self.count_lbl.pack(side="right")
 
-        def fill(*_args) -> None:
-            q = q_var.get().strip().upper()
-            tree.delete(*tree.get_children())
-            for code, ru_desc, en_desc in self._ENTRIES:
-                desc = en_desc if lang == AppLanguage.EN else ru_desc
-                if not q or q in code.upper() or q in desc.upper():
-                    tree.insert("", "end", values=(code, desc))
+        cat_r = tk.Frame(top, bg=pal.surface)
+        cat_r.pack(fill="x", pady=(6, 0))
+        self.cat_btns: Dict[GlossaryCategory, tk.Button] = {}
+        for cat in GlossaryCategory:
+            b = tk.Button(
+                cat_r,
+                text=cat.localized_title(lang),
+                command=lambda c=cat: self._set_cat(c),
+                bg=pal.button_bg,
+                fg=pal.text_primary,
+                highlightbackground=pal.border,
+                highlightthickness=1,
+                relief="flat",
+                padx=8,
+                pady=3,
+                cursor="hand2",
+                font=(UI_FONT, 9, "bold"),
+            )
+            b.pack(side="left", padx=(0, 4))
+            self.cat_btns[cat] = b
 
-        q_var.trace_add("write", fill)
-        fill()
+        host = tk.Frame(self, bg=pal.bg)
+        host.pack(fill="both", expand=True, padx=10, pady=(0, 6))
+        _cv, self.cards_box = _make_scrollable_body(host, pal.bg)
+
+        foot = tk.Frame(self, bg=pal.bg, padx=10, pady=4)
+        foot.pack(fill="x")
+        tk.Button(foot, text=pick(lang, "Закрыть", "Close", "Ýap"), command=self.destroy, bg=pal.button_bg, fg=pal.text_primary, relief="flat", padx=14, pady=4, cursor="hand2", font=(UI_FONT, 10, "bold")).pack(side="right")
+
+        self.q_var.trace_add("write", lambda *_: self._render())
+        self._render()
+
+    def _set_cat(self, cat: GlossaryCategory) -> None:
+        self.selected_cat = cat
+        self._render()
+
+    def _render(self) -> None:
+        pal = self.pal
+        L = self.lang
+        for c, b in self.cat_btns.items():
+            act = c == self.selected_cat
+            b.config(bg=pal.button_active_bg if act else pal.button_bg, fg=pal.accent_cyan if act else pal.text_primary, highlightbackground=pal.accent_cyan if act else pal.border)
+
+        for ch in self.cards_box.winfo_children():
+            ch.destroy()
+
+        entries = filter_glossary(self.q_var.get(), self.selected_cat)
+        self.count_lbl.config(text=f"{len(entries)} / {len(AVIATION_GLOSSARY)}")
+
+        if not entries:
+            tk.Label(
+                self.cards_box,
+                text=pick(L, "По вашему запросу коды не найдены.", "No matching abbreviations found.", "Gözleg boýunça kod tapylmady."),
+                bg=pal.surface,
+                fg=pal.text_secondary,
+                font=(UI_FONT, 12, "bold"),
+                padx=16,
+                pady=24,
+            ).pack(fill="x", pady=8)
+            return
+
+        for e in entries:
+            col = pal.negative_red if e.is_hazardous else pal.metar_amber
+            card = tk.Frame(self.cards_box, bg=pal.surface, highlightbackground=col if e.is_hazardous else pal.border, highlightthickness=1)
+            card.pack(fill="x", pady=3)
+            tk.Frame(card, bg=col, width=4).pack(side="left", fill="y")
+            body = tk.Frame(card, bg=pal.surface, padx=10, pady=7)
+            body.pack(side="left", fill="both", expand=True)
+
+            hdr = tk.Frame(body, bg=pal.surface)
+            hdr.pack(fill="x")
+            tk.Label(hdr, text=e.code, bg=pal.secondary_field_bg, fg=col, highlightbackground=col, highlightthickness=1, font=(MONO_FONT, 11, "bold"), padx=8, pady=1).pack(side="left")
+            if e.is_hazardous:
+                tk.Label(hdr, text="HAZARD", bg=pal.negative_red, fg="#FFFFFF", font=(MONO_FONT, 9, "bold"), padx=6, pady=1).pack(side="left", padx=6)
+            tk.Label(hdr, text=e.localized_title(L), bg=pal.surface, fg=pal.text_primary, font=(UI_FONT, 11, "bold")).pack(side="left", padx=8)
+            tk.Label(hdr, text=e.category.localized_title(L), bg=pal.surface, fg=pal.accent_cyan, font=(UI_FONT, 9, "bold")).pack(side="right")
+
+            tk.Label(body, text=e.localized_description(L), bg=pal.surface, fg=pal.text_secondary, font=(UI_FONT, 10), anchor="w", justify="left", wraplength=840).pack(fill="x", pady=(4, 2))
+            if e.example:
+                tk.Label(body, text=f"{pick(L, 'Пример', 'Example', 'Mysal')}: {e.example}", bg=pal.field_bg, fg=pal.positive_green, font=(MONO_FONT, 10, "bold"), anchor="w", padx=8, pady=2).pack(anchor="w")
 
 
 class ShiftLogbookDialog(tk.Toplevel):
@@ -1894,7 +2615,8 @@ class DualRunwayRoseDialog(tk.Toplevel):
 
     def _cycle_unit(self) -> None:
         if self.on_toggle_unit is not None:
-            self.wind_unit = self.on_toggle_unit()
+            res = self.on_toggle_unit()
+            self.wind_unit = res if isinstance(res, WindSpeedUnit) else self.wind_unit.next()
         else:
             self.wind_unit = self.wind_unit.next()
         self._redraw()
@@ -2311,5 +3033,523 @@ class NotificationsDialog(tk.Toplevel):
                 cursor="hand2",
                 font=(UI_FONT, 9, "bold"),
             ).pack(anchor="e")
+
+
+class CrosswindBreakdownDialog(tk.Toplevel):
+    """
+    Detailed Configured Runways Crosswind & Headwind Breakdown Dialog
+    with Interactive Graphical Wind Vector HSI Visualizer.
+    """
+
+    def __init__(
+        self,
+        parent: tk.Misc,
+        pal: ThemePalette,
+        lang: AppLanguage,
+        station: AirportStation,
+        weather: Optional[DecodedWeather],
+        alert_cfg: AlertConfig,
+        wind_unit: WindSpeedUnit,
+        fav_runways: Optional[List[FavoriteRunway]] = None,
+        initial_runway_idx: int = 0,
+        on_toggle_unit: Optional[Callable[[], Optional[WindSpeedUnit]]] = None,
+    ) -> None:
+        super().__init__(parent)
+        self.pal = pal
+        self.lang = lang
+        self.station = station
+        self.weather = weather
+        self.alert_cfg = alert_cfg
+        self.wind_unit = wind_unit
+        self.fav_runways = list(fav_runways or [])
+        self.on_toggle_unit = on_toggle_unit
+        self._anim_phase = 0.0
+
+        self.runway_ends = self._build_runway_ends()
+        safe_idx = initial_runway_idx % len(self.runway_ends)
+        self.selected_idx = safe_idx
+        self.custom_hdg: Optional[int] = None
+        self.custom_wind: Optional[WindData] = None
+
+        self.title(
+            "⊕ "
+            + pick(
+                lang,
+                f"Разбор бокового и встречного ветра · {station.icao}",
+                f"Runway Crosswind & Headwind Breakdown · {station.icao}",
+                f"Gapdal we garşy şemal seljermesi · {station.icao}",
+            )
+        )
+        self.configure(bg=pal.bg)
+        _center_window(self, 1020, 690)
+
+        # Header
+        hdr = tk.Frame(self, bg=pal.surface, highlightbackground=pal.border_strong, highlightthickness=1, padx=14, pady=9)
+        hdr.pack(fill="x", padx=10, pady=(10, 6))
+        tk.Label(
+            hdr,
+            text="⊕ "
+            + pick(
+                lang,
+                f"ВСЕ ВПП {station.icao} · Встречный / Попутный и Боковой ветер",
+                f"ALL RUNWAYS {station.icao} · Headwind / Tailwind & Crosswind",
+                f"ÄHLI UGZ {station.icao} · Garşy / Arka we Gapdal şemal",
+            ),
+            bg=pal.surface,
+            fg=pal.text_primary,
+            font=(UI_FONT, 13, "bold"),
+        ).pack(side="left")
+
+        self.unit_btn = tk.Button(
+            hdr,
+            text=wind_unit.label(lang),
+            command=self._cycle_unit,
+            bg=pal.button_active_bg,
+            fg=pal.metar_amber,
+            relief="flat",
+            padx=12,
+            pady=4,
+            cursor="hand2",
+            font=(MONO_FONT, 10, "bold"),
+        )
+        self.unit_btn.pack(side="right", padx=(8, 0))
+
+        self.wx_summary_lbl = tk.Label(hdr, text="", bg=pal.surface, fg=pal.accent_cyan, font=(MONO_FONT, 11, "bold"))
+        self.wx_summary_lbl.pack(side="right")
+
+        # Main 2-column content: Left = Configured Runways Breakdown List, Right = Graphical Vector Dial + Controls
+        body = tk.Frame(self, bg=pal.bg)
+        body.pack(fill="both", expand=True, padx=10, pady=(0, 6))
+        body.columnconfigure(0, weight=11, uniform="xwcols")
+        body.columnconfigure(1, weight=12, uniform="xwcols")
+        body.rowconfigure(0, weight=1)
+
+        left_box = tk.Frame(body, bg=pal.surface, highlightbackground=pal.border_strong, highlightthickness=1, padx=8, pady=8)
+        left_box.grid(row=0, column=0, sticky="nsew", padx=(0, 5))
+        tk.Label(
+            left_box,
+            text=pick(
+                lang,
+                f"Настроенные ВПП ({len(self.runway_ends)}) · нажмите для вектора",
+                f"Configured Runways ({len(self.runway_ends)}) · click for vector",
+                f"Sazlanan UGZ-lar ({len(self.runway_ends)}) · wektor üçin saýlaň",
+            ),
+            bg=pal.surface,
+            fg=pal.metar_amber,
+            font=(UI_FONT, 11, "bold"),
+            anchor="w",
+        ).pack(fill="x", pady=(0, 6))
+        list_host = tk.Frame(left_box, bg=pal.surface)
+        list_host.pack(fill="both", expand=True)
+        _cv_list, self.rows_box = _make_scrollable_body(list_host, pal.surface)
+
+        right_box = tk.Frame(body, bg=pal.surface, highlightbackground=pal.border_strong, highlightthickness=1, padx=10, pady=8)
+        right_box.grid(row=0, column=1, sticky="nsew", padx=(5, 0))
+
+        self.sel_title_lbl = tk.Label(right_box, text="", bg=pal.surface, fg=pal.accent_cyan, font=(MONO_FONT, 12, "bold"))
+        self.sel_title_lbl.pack(fill="x", pady=(0, 4))
+
+        self.vector_canvas = tk.Canvas(
+            right_box,
+            bg=pal.surface,
+            height=300,
+            highlightbackground=pal.border,
+            highlightthickness=1,
+            cursor="hand2",
+        )
+        self.vector_canvas.pack(fill="both", expand=True)
+        self.vector_canvas.bind("<Configure>", lambda _e: self._draw_vector())
+        self.vector_canvas.bind("<Button-1>", lambda _e: self._cycle_unit())
+
+        self.comp_banner = tk.Label(
+            right_box,
+            text="",
+            bg=pal.field_bg,
+            fg=pal.text_primary,
+            font=(MONO_FONT, 10, "bold"),
+            padx=8,
+            pady=6,
+            highlightbackground=pal.border,
+            highlightthickness=1,
+        )
+        self.comp_banner.pack(fill="x", pady=(6, 6))
+
+        # Heading & Manual Test Wind controls
+        ctrl = tk.Frame(right_box, bg=pal.field_bg, highlightbackground=pal.border, highlightthickness=1, padx=8, pady=6)
+        ctrl.pack(fill="x")
+
+        rwy_ctrl = tk.Frame(ctrl, bg=pal.field_bg)
+        rwy_ctrl.pack(fill="x", pady=(0, 5))
+        tk.Label(rwy_ctrl, text=pick(lang, "Курс°:", "Hdg°:", "UGZ°:"), bg=pal.field_bg, fg=pal.text_secondary, font=(UI_FONT, 9, "bold")).pack(side="left")
+        self.hdg_var = tk.StringVar(value=f"{self.runway_ends[safe_idx][1]:03d}")
+        tk.Entry(rwy_ctrl, textvariable=self.hdg_var, width=5, font=(MONO_FONT, 11, "bold"), bg=pal.secondary_field_bg, fg=pal.text_primary).pack(side="left", padx=(4, 6))
+        for btxt, delta in [("-10°", -10), ("+10°", 10), ("⇄ 180°", 180)]:
+            tk.Button(
+                rwy_ctrl,
+                text=btxt,
+                command=lambda d=delta: self._nudge_heading(d),
+                bg=pal.button_bg,
+                fg=pal.metar_amber if delta == 180 else pal.text_primary,
+                relief="flat",
+                padx=7,
+                pady=2,
+                cursor="hand2",
+                font=(MONO_FONT, 9, "bold"),
+            ).pack(side="left", padx=2)
+        tk.Button(
+            rwy_ctrl,
+            text=pick(lang, "Прим.", "Apply", "Ulan"),
+            command=self._on_manual_wind,
+            bg=pal.button_active_bg,
+            fg=pal.accent_cyan,
+            relief="flat",
+            padx=8,
+            pady=2,
+            cursor="hand2",
+            font=(UI_FONT, 9, "bold"),
+        ).pack(side="right")
+
+        wind_ctrl = tk.Frame(ctrl, bg=pal.field_bg)
+        wind_ctrl.pack(fill="x")
+        base_w = weather.wind if weather else WindData(direction_deg=270, speed_kt=15)
+        self.wdir_var = tk.StringVar(value=f"{base_w.direction_deg if base_w.direction_deg is not None else 270:03d}")
+        self.wspd_var = tk.StringVar(value=str(base_w.speed_kt))
+        self.wgst_var = tk.StringVar(value=str(base_w.gust_kt) if base_w.gust_kt else "")
+        for lbl, var in [
+            (pick(lang, "Ветер°:", "Dir°:", "Şemal°:"), self.wdir_var),
+            (pick(lang, "kt:", "kt:", "kt:"), self.wspd_var),
+            (pick(lang, "Пор:", "Gst:", "Güýç:"), self.wgst_var),
+        ]:
+            tk.Label(wind_ctrl, text=lbl, bg=pal.field_bg, fg=pal.text_secondary, font=(UI_FONT, 9, "bold")).pack(side="left")
+            tk.Entry(wind_ctrl, textvariable=var, width=4, font=(MONO_FONT, 10, "bold"), bg=pal.secondary_field_bg, fg=pal.text_primary).pack(side="left", padx=(2, 7))
+        tk.Button(
+            wind_ctrl,
+            text="METAR",
+            command=self._reset_to_metar,
+            bg=pal.button_bg,
+            fg=pal.positive_green,
+            relief="flat",
+            padx=8,
+            pady=2,
+            cursor="hand2",
+            font=(MONO_FONT, 9, "bold"),
+        ).pack(side="right")
+
+        foot = tk.Frame(self, bg=pal.bg)
+        foot.pack(fill="x", padx=10, pady=(0, 10))
+        tk.Button(
+            foot,
+            text=pick(lang, "Закрыть", "Close", "Ýap"),
+            command=self.destroy,
+            bg=pal.button_bg,
+            fg=pal.text_primary,
+            relief="flat",
+            padx=16,
+            pady=5,
+            cursor="hand2",
+            font=(UI_FONT, 11, "bold"),
+        ).pack(side="right")
+
+        self._render_all()
+        self._tick()
+
+    def _build_runway_ends(self) -> List[tuple]:
+        out: List[tuple] = []
+        seen = set()
+        for pair in self.station.runways:
+            k1 = (pair.primary_designator, pair.primary_heading_deg)
+            if k1 not in seen:
+                seen.add(k1)
+                out.append((pair.primary_designator, pair.primary_heading_deg, pair.reciprocal_designator, pair.reciprocal_heading_deg))
+            k2 = (pair.reciprocal_designator, pair.reciprocal_heading_deg)
+            if k2 not in seen:
+                seen.add(k2)
+                out.append((pair.reciprocal_designator, pair.reciprocal_heading_deg, pair.primary_designator, pair.primary_heading_deg))
+        for fav in self.fav_runways:
+            if fav.icao == self.station.icao:
+                rec_h = ((fav.heading_deg + 179) % 360) + 1
+                rec_d = f"{round(rec_h / 10.0) or 36:02d}"
+                if (fav.designator, fav.heading_deg) not in seen:
+                    seen.add((fav.designator, fav.heading_deg))
+                    out.append((fav.designator, fav.heading_deg, rec_d, rec_h))
+                if (rec_d, rec_h) not in seen:
+                    seen.add((rec_d, rec_h))
+                    out.append((rec_d, rec_h, fav.designator, fav.heading_deg))
+        if not out:
+            out = [("36", 360, "18", 180), ("18", 180, "36", 360)]
+        return out
+
+    def _effective_wind(self) -> WindData:
+        if self.custom_wind is not None:
+            return self.custom_wind
+        if self.weather is not None:
+            return self.weather.wind
+        return WindData(direction_deg=270, speed_kt=15, is_variable=False)
+
+    def _nudge_heading(self, delta: int) -> None:
+        try:
+            cur = int(float(self.hdg_var.get().strip()))
+        except ValueError:
+            cur = self.runway_ends[self.selected_idx][1]
+        nxt = ((cur + delta - 1) % 360) + 1
+        self.custom_hdg = nxt
+        self.hdg_var.set(f"{nxt:03d}")
+        self._render_all()
+
+    def _on_manual_wind(self) -> None:
+        try:
+            hdg = int(float(self.hdg_var.get().strip())) % 360 or 360
+            wdir = int(float(self.wdir_var.get().strip())) % 360
+            wspd = max(0, int(float(self.wspd_var.get().strip())))
+            graw = self.wgst_var.get().strip()
+            wgst = max(wspd, int(float(graw))) if graw else None
+        except ValueError:
+            return
+        self.custom_hdg = hdg
+        self.custom_wind = WindData(direction_deg=wdir, speed_kt=wspd, gust_kt=wgst, is_variable=False)
+        self._render_all()
+
+    def _reset_to_metar(self) -> None:
+        self.custom_hdg = None
+        self.custom_wind = None
+        des, hdg, _od, _oh = self.runway_ends[self.selected_idx]
+        self.hdg_var.set(f"{hdg:03d}")
+        w = self.weather.wind if self.weather else WindData(direction_deg=270, speed_kt=15)
+        self.wdir_var.set(f"{w.direction_deg if w.direction_deg is not None else 270:03d}")
+        self.wspd_var.set(str(w.speed_kt))
+        self.wgst_var.set(str(w.gust_kt) if w.gust_kt else "")
+        self._render_all()
+
+    def _select_runway(self, idx: int) -> None:
+        self.selected_idx = idx % len(self.runway_ends)
+        self.custom_hdg = None
+        self.hdg_var.set(f"{self.runway_ends[self.selected_idx][1]:03d}")
+        self._render_all()
+
+    def _cycle_unit(self) -> None:
+        if self.on_toggle_unit is not None:
+            res = self.on_toggle_unit()
+            self.wind_unit = res if isinstance(res, WindSpeedUnit) else self.wind_unit.next()
+        else:
+            self.wind_unit = self.wind_unit.next()
+        self._render_all()
+
+    def _render_all(self) -> None:
+        if not self.winfo_exists():
+            return
+        pal = self.pal
+        lang = self.lang
+        eff_wind = self._effective_wind()
+        wu = self.wind_unit.label(lang)
+        self.unit_btn.config(text=pick(lang, f"Ед. ({wu})", f"Unit ({wu})", f"Birlik ({wu})"))
+        if eff_wind.is_calm:
+            w_desc = pick(lang, f"Штиль · 0 {wu}", f"Calm · 0 {wu}", f"Asuda · 0 {wu}")
+        elif eff_wind.is_variable:
+            w_desc = f"VRB {UnitConverter.format_wind_speed(eff_wind.speed_kt, self.wind_unit)} {wu}"
+        else:
+            gst = f" G{UnitConverter.format_wind_speed(eff_wind.gust_kt, self.wind_unit)}" if eff_wind.gust_kt else ""
+            w_desc = f"{eff_wind.direction_deg or 0:03d}° · {UnitConverter.format_wind_speed(eff_wind.speed_kt, self.wind_unit)}{gst} {wu}"
+        src_tag = pick(lang, "ТЕСТ", "SIM", "SYN") if self.custom_wind is not None else (self.weather.observation_time_utc if self.weather else "--:--Z")
+        self.wx_summary_lbl.config(text=f"{src_tag}  |  {w_desc}")
+
+        for ch in self.rows_box.winfo_children():
+            ch.destroy()
+
+        lim_xw = max(5.0, float(self.alert_cfg.max_crosswind_kt))
+        calcs = [
+            (idx, d, h, calculate_runway_components(d, h, eff_wind))
+            for idx, (d, h, _od, _oh) in enumerate(self.runway_ends)
+        ]
+        opt_idx = max(calcs, key=lambda t: (t[3].headwind_kt, -t[3].crosswind_kt))[0] if calcs else 0
+
+        for idx, des, hdg, comp in calcs:
+            is_sel = idx == self.selected_idx and self.custom_hdg is None
+            is_opt = idx == opt_idx and not eff_wind.is_calm
+            xw_pct = round(comp.crosswind_kt * 100.0 / lim_xw)
+            if comp.crosswind_kt > lim_xw + 0.05:
+                st_col, st_txt = pal.negative_red, pick(lang, "ЛИМИТ", "LIMIT", "ÇÄK")
+            elif comp.crosswind_kt >= lim_xw * 0.75:
+                st_col, st_txt = pal.metar_amber, pick(lang, "ВНИМ", "WARN", "ÜNS")
+            else:
+                st_col, st_txt = pal.positive_green, pick(lang, "НОРМА", "SAFE", "GOWY")
+
+            card = tk.Frame(
+                self.rows_box,
+                bg=pal.button_active_bg if is_sel else pal.field_bg,
+                highlightbackground=pal.accent_cyan if is_sel else pal.border,
+                highlightthickness=2 if is_sel else 1,
+                cursor="hand2",
+                padx=8,
+                pady=6,
+            )
+            card.pack(fill="x", pady=3)
+            top = tk.Frame(card, bg=card.cget("bg"))
+            top.pack(fill="x")
+
+            star = " ★" if is_opt else ""
+            l_des = tk.Label(
+                top,
+                text=f"{des} · {hdg:03d}°{star}",
+                bg=card.cget("bg"),
+                fg=pal.accent_cyan if is_sel else pal.text_primary,
+                font=(MONO_FONT, 11, "bold"),
+            )
+            l_des.pack(side="left")
+
+            hw_v = UnitConverter.wind_from_knots(abs(comp.headwind_kt), self.wind_unit)
+            xw_v = UnitConverter.wind_from_knots(comp.crosswind_kt, self.wind_unit)
+            hw_s = f"↓ TW -{hw_v:.1f}" if comp.is_tailwind else f"↑ HW +{hw_v:.1f}"
+            hw_lbl = tk.Label(
+                top,
+                text=f"{hw_s} {wu}",
+                bg=card.cget("bg"),
+                fg=pal.negative_red if comp.is_tailwind else pal.positive_green,
+                font=(MONO_FONT, 10, "bold"),
+            )
+            hw_lbl.pack(side="left", padx=(10, 8))
+
+            xw_lbl = tk.Label(
+                top,
+                text=f"XW {xw_v:.1f} {wu}",
+                bg=card.cget("bg"),
+                fg=st_col,
+                font=(MONO_FONT, 10, "bold"),
+            )
+            xw_lbl.pack(side="left")
+
+            badge_lbl = tk.Label(
+                top,
+                text=f"{st_txt} {xw_pct}%",
+                bg=pal.secondary_field_bg,
+                fg=st_col,
+                font=(MONO_FONT, 9, "bold"),
+                padx=6,
+                pady=1,
+            )
+            badge_lbl.pack(side="right")
+
+            bar_cv = tk.Canvas(card, bg=pal.secondary_field_bg, height=6, highlightthickness=0)
+            bar_cv.pack(fill="x", pady=(4, 0))
+            frac = min(1.0, max(0.0, comp.crosswind_kt / lim_xw))
+            bar_cv.bind(
+                "<Configure>",
+                lambda e, cv=bar_cv, f=frac, col=st_col: (
+                    cv.delete("all"),
+                    cv.create_rectangle(0, 0, max(4, e.width * f), 6, fill=col, outline=""),
+                ),
+            )
+
+            for w in (card, top, l_des, hw_lbl, xw_lbl, badge_lbl, bar_cv):
+                w.bind("<Button-1>", lambda _e, r_i=idx: self._select_runway(r_i))
+
+        self._draw_vector()
+
+    def _active_pair_for_dial(self) -> tuple:
+        d, h, od, oh = self.runway_ends[self.selected_idx]
+        if self.custom_hdg is not None:
+            hdg = self.custom_hdg
+            des = f"{round(hdg / 10.0) or 36:02d}"
+            opp_h = ((hdg + 179) % 360) + 1
+            opp_d = f"{round(opp_h / 10.0) or 36:02d}"
+            return (des, hdg, opp_d, opp_h)
+        return (d, h, od, oh)
+
+    def _draw_vector(self) -> None:
+        if not self.winfo_exists():
+            return
+        d1, h1, d2, h2 = self._active_pair_for_dial()
+        eff_wind = self._effective_wind()
+        if self.weather is not None and self.custom_wind is None:
+            dial_wx = self.weather
+            rvr_v = self.weather.rvr_primary_meters
+        else:
+            dial_wx = DecodedWeather(
+                station_icao=self.station.icao,
+                observation_time_utc="SIM",
+                wind=eff_wind,
+                visibility_meters=9999,
+                is_cavok=True,
+                clouds=[],
+                ceiling_feet=None,
+                ceiling_meters=None,
+                ceiling_code=None,
+                weather_phenomena="",
+                temperature_c=self.weather.temperature_c if self.weather else 20,
+                dew_point_c=self.weather.dew_point_c if self.weather else 8,
+                qnh_hpa=self.weather.qnh_hpa if self.weather else 1013,
+                qnh_inhg=self.weather.qnh_inhg if self.weather else 29.92,
+                qfe_hpa=self.weather.qfe_hpa if self.weather else 1013,
+                qfe_mmhg=self.weather.qfe_mmhg if self.weather else 760,
+                rvr_primary_meters=None,
+                rvr_secondary_meters=None,
+                sunrise_utc="06:00Z",
+                sunset_utc="18:00Z",
+                raw_metar="",
+                raw_taf="",
+                source_label="SIM",
+            )
+            rvr_v = None
+
+        self.sel_title_lbl.config(text=f"{self.station.icao}  RWY {d1} ({h1:03d}°)  /  {d2} ({h2:03d}°)")
+        calc = draw_wind_rose_dial(
+            self.vector_canvas,
+            self.pal,
+            self.lang,
+            self.wind_unit,
+            self.alert_cfg,
+            dial_wx,
+            d1,
+            h1,
+            d2,
+            h2,
+            rvr_v,
+            self._anim_phase,
+        )
+        if calc is not None:
+            wu = self.wind_unit.label(self.lang)
+            hw_v = UnitConverter.wind_from_knots(abs(calc.headwind_kt), self.wind_unit)
+            xw_v = UnitConverter.wind_from_knots(calc.crosswind_kt, self.wind_unit)
+            hw_word = pick(self.lang, "Попутный", "Tailwind", "Arka") if calc.is_tailwind else pick(self.lang, "Встречный", "Headwind", "Garşy")
+            xw_word = pick(self.lang, "Боковой", "Crosswind", "Gapdal")
+            self.comp_banner.config(
+                text=f"{hw_word}: {hw_v:.1f} {wu}   |   {xw_word}: {xw_v:.1f} {wu}",
+                fg=self.pal.negative_red if calc.is_tailwind else self.pal.positive_green,
+            )
+
+    def _tick(self) -> None:
+        if not self.winfo_exists():
+            return
+        self._anim_phase = (self._anim_phase + 0.065) % 1.0
+        eff_wind = self._effective_wind()
+        if eff_wind.speed_kt > 0 or eff_wind.is_variable:
+            d1, h1, _d2, _h2 = self._active_pair_for_dial()
+            dial_wx = self.weather if (self.weather is not None and self.custom_wind is None) else DecodedWeather(
+                station_icao=self.station.icao,
+                observation_time_utc="SIM",
+                wind=eff_wind,
+                visibility_meters=9999,
+                is_cavok=True,
+                clouds=[],
+                ceiling_feet=None,
+                ceiling_meters=None,
+                ceiling_code=None,
+                weather_phenomena="",
+                temperature_c=20,
+                dew_point_c=8,
+                qnh_hpa=1013,
+                qnh_inhg=29.92,
+                qfe_hpa=1013,
+                qfe_mmhg=760,
+                rvr_primary_meters=None,
+                rvr_secondary_meters=None,
+                sunrise_utc="06:00Z",
+                sunset_utc="18:00Z",
+                raw_metar="",
+                raw_taf="",
+                source_label="SIM",
+            )
+            draw_wind_rose_anim(self.vector_canvas, self.pal, self.alert_cfg, dial_wx, d1, h1, self._anim_phase)
+        self.after(75, self._tick)
+
 
 

@@ -124,6 +124,8 @@ fun MeteoTopToolbar(
   onSelectStation: (String) -> Unit,
   onSelectSourceMode: (DataSourceMode) -> Unit,
   favoriteIcaos: List<String> = emptyList(),
+  recentSearches: List<String> = emptyList(),
+  cachedWeatherByIcao: Map<String, DecodedWeather> = emptyMap(),
   savedPresets: List<SavedWeatherPreset> = emptyList(),
   unreadAlertCount: Int = 0,
   alertsEnabled: Boolean = true,
@@ -155,10 +157,24 @@ fun MeteoTopToolbar(
 ) {
   val palette = LocalMeteoPalette.current
   var stationMenuExpanded by remember { mutableStateOf(false) }
+  var seenMenuExpanded by remember { mutableStateOf(false) }
   var sourceMenuExpanded by remember { mutableStateOf(false) }
   var presetsMenuExpanded by remember { mutableStateOf(false) }
   var autoRefreshMenuExpanded by remember { mutableStateOf(false) }
   val activeMode = serverConfig.resolvedMode()
+  val seenAirports = remember(station.icao, recentSearches, cachedWeatherByIcao) {
+    buildList {
+      add(station.icao)
+      recentSearches.forEach { code ->
+        val up = code.trim().uppercase()
+        if (up.length == 4 && up !in this) add(up)
+      }
+      cachedWeatherByIcao.keys.forEach { code ->
+        val up = code.trim().uppercase()
+        if (up.length == 4 && up !in this) add(up)
+      }
+    }
+  }
 
   Row(
     verticalAlignment = Alignment.CenterVertically,
@@ -262,6 +278,36 @@ fun MeteoTopToolbar(
               modifier = Modifier.testTag("toolbar_station_item_${preset.icao}"),
             )
           }
+          if (seenAirports.isNotEmpty()) {
+            HorizontalDivider()
+            DropdownMenuItem(
+              text = {
+                Text(
+                  text = tr("Просмотренные аэропорты (${seenAirports.size}):", "Seen airports (${seenAirports.size}):", "Görlen aeroportlar (${seenAirports.size}):"),
+                  color = palette.accentCyan,
+                  fontSize = 11.sp,
+                  fontWeight = FontWeight.Bold,
+                )
+              },
+              enabled = false,
+              onClick = {},
+            )
+            seenAirports.forEach { icaoCode ->
+              val stInfo = AirportCatalog.findOrDefault(icaoCode)
+              DropdownMenuItem(
+                text = {
+                  Text(
+                    text = "$icaoCode — ${stInfo.localizedCity(lang)}",
+                    fontWeight = if (icaoCode == station.icao) FontWeight.Bold else FontWeight.Normal,
+                  )
+                },
+                onClick = {
+                  stationMenuExpanded = false
+                  onSelectStation(icaoCode)
+                },
+              )
+            }
+          }
           HorizontalDivider()
           DropdownMenuItem(
             text = { Text(tr("Все аэропорты / Ввод METAR…", "All airports / Enter METAR…")) },
@@ -309,8 +355,122 @@ fun MeteoTopToolbar(
             .padding(horizontal = 4.dp, vertical = 6.dp),
         )
 
-        // Direct Source Selector Chip (IP→Инет ▼) matching classic top bar layout
+        // Quick Seen / Visited Airports Dropdown ("Görlen aeroportlar")
         val lang = LocalAppLanguage.current
+        Box {
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
+            modifier = Modifier
+              .testTag("toolbar_seen_airports_button")
+              .heightIn(min = 36.dp)
+              .clip(RoundedCornerShape(3.dp))
+              .background(palette.buttonBackground)
+              .border(1.dp, palette.borderStrong, RoundedCornerShape(3.dp))
+              .clickable { seenMenuExpanded = true }
+              .padding(start = 7.dp, end = 4.dp, top = 5.dp, bottom = 5.dp),
+          ) {
+            Icon(
+              imageVector = Icons.Filled.History,
+              contentDescription = tr("Просмотренные аэропорты", "Seen airports", "Görlen aeroportlar"),
+              tint = palette.accentCyan,
+              modifier = Modifier.size(14.dp),
+            )
+            Text(
+              text = tr(
+                "Просм. (${seenAirports.size})",
+                "Seen (${seenAirports.size})",
+                "Görlen (${seenAirports.size})",
+              ),
+              color = palette.textPrimary,
+              fontSize = 11.5.sp,
+              fontWeight = FontWeight.Bold,
+              maxLines = 1,
+            )
+            Icon(
+              imageVector = Icons.Filled.ArrowDropDown,
+              contentDescription = null,
+              tint = palette.textSecondary,
+              modifier = Modifier.size(16.dp),
+            )
+          }
+
+          DropdownMenu(
+            expanded = seenMenuExpanded,
+            onDismissRequest = { seenMenuExpanded = false },
+            modifier = Modifier.testTag("seen_airports_dropdown_menu"),
+          ) {
+            DropdownMenuItem(
+              text = {
+                Text(
+                  text = tr(
+                    "Просмотренные аэропорты (${seenAirports.size})",
+                    "Visited / Seen Airports (${seenAirports.size})",
+                    "Görlen aeroportlar (${seenAirports.size})",
+                  ),
+                  color = palette.metarAmber,
+                  fontSize = 11.5.sp,
+                  fontWeight = FontWeight.Bold,
+                )
+              },
+              enabled = false,
+              onClick = {},
+            )
+            HorizontalDivider()
+            seenAirports.forEach { icaoCode ->
+              val stInfo = AirportCatalog.findOrDefault(icaoCode)
+              val cached = cachedWeatherByIcao[icaoCode]
+              val isCurrent = icaoCode.equals(station.icao, ignoreCase = true)
+              val windBrief = cached?.let { wx ->
+                if (wx.wind.isCalm) tr("Штиль", "Calm", "Asuda")
+                else if (wx.wind.isVariable) "VRB ${UnitConverter.formatWindSpeedValue(wx.wind.speedKt, windUnit)} ${windUnit.label}"
+                else String.format(
+                  Locale.US,
+                  "%03d° %d %s · %s",
+                  wx.wind.directionDeg ?: 0,
+                  UnitConverter.formatWindSpeedValue(wx.wind.speedKt, windUnit),
+                  windUnit.label,
+                  wx.observationTimeUtc,
+                )
+              }
+              DropdownMenuItem(
+                text = {
+                  Column {
+                    Text(
+                      text = "$icaoCode — ${stInfo.localizedCity(lang)}",
+                      fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
+                      color = if (isCurrent) palette.accentCyan else palette.textPrimary,
+                    )
+                    if (windBrief != null) {
+                      Text(
+                        text = windBrief,
+                        fontSize = 10.5.sp,
+                        fontFamily = FontFamily.Monospace,
+                        color = palette.textSecondary,
+                      )
+                    }
+                  }
+                },
+                trailingIcon = {
+                  if (isCurrent) {
+                    Icon(
+                      imageVector = Icons.Filled.Check,
+                      contentDescription = null,
+                      tint = palette.accentCyan,
+                    )
+                  }
+                },
+                onClick = {
+                  seenMenuExpanded = false
+                  onSelectStation(icaoCode)
+                },
+                modifier = Modifier.testTag("seen_airport_item_$icaoCode"),
+              )
+            }
+          }
+        }
+
+        // Direct Source Selector Chip (IP→Инет ▼) matching classic top bar layout
         Box {
           Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -968,6 +1128,8 @@ fun RunwayColumnPanel(
   pressureUnit: PressureUnit,
   isPrimarySelector: Boolean,
   onSelectRunwayPair: (Int) -> Unit,
+  onSelectRunwayEnd: ((Int) -> Unit)? = null,
+  onOpenCrosswindBreakdown: (() -> Unit)? = null,
   onSelectStation: (String) -> Unit,
   onOpenStationDialog: () -> Unit,
   onToggleUnit: () -> Unit,
@@ -983,115 +1145,146 @@ fun RunwayColumnPanel(
   val palette = LocalMeteoPalette.current
   val lang = LocalAppLanguage.current
   var dropdownExpanded by remember { mutableStateOf(false) }
+  val allRunwayEnds = remember(station) { station.allRunwayEnds() }
+  val headerTag = if (isPrimarySelector) "runway_dropdown_button" else "right_runway_dropdown_button"
+  val sidePrefix = if (isPrimarySelector) "left" else "right"
 
   Column(
     horizontalAlignment = Alignment.CenterHorizontally,
     modifier = modifier.fillMaxWidth(),
   ) {
-    // Header: either Dropdown selector (left panel) or bold text (right panel)
-    if (isPrimarySelector) {
-      Box(
-        contentAlignment = Alignment.Center,
+    // Interactive Runway End Selector Dropdown on BOTH left and right wind rose panels
+    Box(
+      contentAlignment = Alignment.Center,
+      modifier = Modifier
+        .fillMaxWidth()
+        .padding(bottom = if (compactMode) 3.dp else 6.dp),
+    ) {
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
-          .fillMaxWidth()
-          .padding(bottom = if (compactMode) 3.dp else 6.dp),
+          .testTag(headerTag)
+          .heightIn(min = if (compactMode) 28.dp else 36.dp)
+          .clip(RoundedCornerShape(3.dp))
+          .background(palette.fieldBackground)
+          .border(1.dp, palette.border, RoundedCornerShape(3.dp))
+          .clickable { dropdownExpanded = true }
+          .padding(horizontal = 10.dp, vertical = if (compactMode) 3.dp else 5.dp),
       ) {
-        Row(
-          verticalAlignment = Alignment.CenterVertically,
-          modifier = Modifier
-            .testTag("runway_dropdown_button")
-            .heightIn(min = if (compactMode) 28.dp else 36.dp)
-            .clip(RoundedCornerShape(3.dp))
-            .background(palette.fieldBackground)
-            .border(1.dp, palette.border, RoundedCornerShape(3.dp))
-            .clickable { dropdownExpanded = true }
-            .padding(horizontal = 10.dp, vertical = if (compactMode) 3.dp else 5.dp),
-        ) {
-          Text(
-            text = "${station.icao} ${calculation.designator}",
-            color = palette.textPrimary,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.SemiBold,
-          )
-          Spacer(modifier = Modifier.width(6.dp))
-          Icon(
-            imageVector = Icons.Filled.ArrowDropDown,
-            contentDescription = tr("Выбрать ВПП или аэропорт", "Select runway or airport"),
-            tint = palette.textSecondary,
-            modifier = Modifier.size(18.dp),
-          )
-        }
+        Text(
+          text = String.format(Locale.US, "%s %s · %03d°", station.icao, calculation.designator, calculation.headingDeg),
+          color = palette.textPrimary,
+          fontSize = 13.sp,
+          fontWeight = FontWeight.SemiBold,
+        )
+        Spacer(modifier = Modifier.width(6.dp))
+        Icon(
+          imageVector = Icons.Filled.ArrowDropDown,
+          contentDescription = tr("Выбрать ВПП или аэропорт", "Select runway or airport", "UGZ ýa-da aerodrom saýla"),
+          tint = palette.textSecondary,
+          modifier = Modifier.size(18.dp),
+        )
+      }
 
-        DropdownMenu(
-          expanded = dropdownExpanded,
-          onDismissRequest = { dropdownExpanded = false },
-        ) {
-          station.runways.forEachIndexed { idx, pair ->
-            DropdownMenuItem(
-              text = {
-                Text("${station.icao} ${pair.primaryDesignator} / ${pair.reciprocalDesignator}")
-              },
-              onClick = {
-                dropdownExpanded = false
-                onSelectRunwayPair(idx)
-              },
-            )
-          }
-          HorizontalDivider()
-          AirportCatalog.presets.filter { it.icao.startsWith("UT") }.forEach { preset ->
-            DropdownMenuItem(
-              text = {
-                Text(
-                  text = "${preset.icao} — ${preset.localizedCity(lang)}",
-                  fontWeight = if (preset.icao == station.icao) FontWeight.Bold else FontWeight.Normal,
-                )
-              },
-              onClick = {
-                dropdownExpanded = false
-                onSelectStation(preset.icao)
-              },
-            )
-          }
-          HorizontalDivider()
-          if (onOpenManageRunways != null) {
-            DropdownMenuItem(
-              text = {
-                Text(
-                  text = tr("Управлять ВПП (${station.icao})…", "Manage runways (${station.icao})…"),
-                  color = palette.metarAmber,
-                  fontWeight = FontWeight.SemiBold,
-                )
-              },
-              onClick = {
-                dropdownExpanded = false
-                onOpenManageRunways()
-              },
-              modifier = Modifier.testTag("runway_manage_button"),
-            )
-            HorizontalDivider()
-          }
+      DropdownMenu(
+        expanded = dropdownExpanded,
+        onDismissRequest = { dropdownExpanded = false },
+      ) {
+        allRunwayEnds.forEachIndexed { endIdx, endOpt ->
+          val isCurrentEnd = endOpt.designator == calculation.designator &&
+            endOpt.headingDeg == calculation.headingDeg
           DropdownMenuItem(
-            text = { Text(tr("Другой аэропорт / Ввести METAR…", "Other airport / Enter METAR…")) },
+            text = {
+              Text(
+                text = String.format(
+                  Locale.US,
+                  "%s %s (%03d°)  ↔  %s (%03d°)",
+                  station.icao,
+                  endOpt.designator,
+                  endOpt.headingDeg,
+                  endOpt.oppositeDesignator,
+                  endOpt.oppositeHeadingDeg,
+                ),
+                fontWeight = if (isCurrentEnd) FontWeight.Bold else FontWeight.Normal,
+                color = if (isCurrentEnd) palette.accentCyan else palette.textPrimary,
+              )
+            },
+            trailingIcon = {
+              if (isCurrentEnd) {
+                Icon(
+                  imageVector = Icons.Filled.Check,
+                  contentDescription = null,
+                  tint = palette.accentCyan,
+                )
+              }
+            },
             onClick = {
               dropdownExpanded = false
-              onOpenStationDialog()
+              if (onSelectRunwayEnd != null) {
+                onSelectRunwayEnd(endIdx)
+              } else {
+                onSelectRunwayPair(endOpt.pairIndex)
+              }
+            },
+            modifier = Modifier.testTag("runway_end_item_${sidePrefix}_${endOpt.designator}"),
+          )
+        }
+        if (onOpenCrosswindBreakdown != null) {
+          HorizontalDivider()
+          DropdownMenuItem(
+            text = {
+              Text(
+                text = tr("Разбор ветра всех ВПП…", "Crosswind breakdown of all runways…", "Ähli UGZ şemal seljermesi…"),
+                color = palette.accentCyan,
+                fontWeight = FontWeight.SemiBold,
+              )
+            },
+            onClick = {
+              dropdownExpanded = false
+              onOpenCrosswindBreakdown()
+            },
+            modifier = Modifier.testTag("runway_breakdown_${sidePrefix}_open"),
+          )
+        }
+        HorizontalDivider()
+        AirportCatalog.presets.filter { it.icao.startsWith("UT") }.forEach { preset ->
+          DropdownMenuItem(
+            text = {
+              Text(
+                text = "${preset.icao} — ${preset.localizedCity(lang)}",
+                fontWeight = if (preset.icao == station.icao) FontWeight.Bold else FontWeight.Normal,
+              )
+            },
+            onClick = {
+              dropdownExpanded = false
+              onSelectStation(preset.icao)
             },
           )
         }
-      }
-    } else {
-      Box(
-        contentAlignment = Alignment.Center,
-        modifier = Modifier
-          .fillMaxWidth()
-          .heightIn(min = if (compactMode) 28.dp else 36.dp)
-          .padding(bottom = if (compactMode) 3.dp else 6.dp),
-      ) {
-        Text(
-          text = "${station.icao} ${calculation.designator}",
-          color = palette.textPrimary,
-          fontSize = if (compactMode) 15.sp else 18.sp,
-          fontWeight = FontWeight.Medium,
+        HorizontalDivider()
+        if (onOpenManageRunways != null) {
+          DropdownMenuItem(
+            text = {
+              Text(
+                text = tr("Управлять ВПП (${station.icao})…", "Manage runways (${station.icao})…"),
+                color = palette.metarAmber,
+                fontWeight = FontWeight.SemiBold,
+              )
+            },
+            onClick = {
+              dropdownExpanded = false
+              onOpenManageRunways()
+            },
+            modifier = Modifier.testTag("runway_manage_button"),
+          )
+          HorizontalDivider()
+        }
+        DropdownMenuItem(
+          text = { Text(tr("Другой аэропорт / Ввести METAR…", "Other airport / Enter METAR…")) },
+          onClick = {
+            dropdownExpanded = false
+            onOpenStationDialog()
+          },
         )
       }
     }

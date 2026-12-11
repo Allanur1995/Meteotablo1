@@ -13,7 +13,7 @@ if not exist "%~dp0meteotablo.py" (
     exit /b 1
 )
 
-for %%F in (meteo_models.py meteo_domain.py meteo_network.py meteo_dialogs.py meteo_wind_rose.py) do (
+for %%F in (meteo_models.py meteo_domain.py meteo_network.py meteo_glossary.py meteo_dialogs.py meteo_wind_rose.py) do (
     if not exist "%~dp0%%F" (
         echo [ERROR] Missing required file: %%F in %~dp0
         pause
@@ -63,9 +63,14 @@ echo Building dist\Meteotablo.exe ...
     --onefile ^
     --windowed ^
     --paths "." ^
+    --icon=meteotablo_icon.ico ^
+    --add-data "meteotablo_icon.png;." ^
+    --add-data "meteotablo_badge.png;." ^
+    --add-data "meteotablo_icon.ico;." ^
     --hidden-import=meteo_models ^
     --hidden-import=meteo_domain ^
     --hidden-import=meteo_network ^
+    --hidden-import=meteo_glossary ^
     --hidden-import=meteo_dialogs ^
     --hidden-import=meteo_wind_rose ^
     --hidden-import=tkinter ^

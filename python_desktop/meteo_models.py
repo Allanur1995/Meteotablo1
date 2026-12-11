@@ -11,7 +11,7 @@ from typing import Dict, List, Optional, Tuple
 
 
 APP_TITLE = "Meteotablo"
-APP_VERSION = "2.5.0-py"
+APP_VERSION = "2.5.0"
 AUTHOR_NAME = "Allanur Saparow"
 AUTHOR_HANDLE = "@Allanur1995"
 AUTHOR_EMAIL = "allanur.saparow9509@gmail.com"
@@ -364,6 +364,10 @@ class WindData:
     var_from_deg: Optional[int] = None
     var_to_deg: Optional[int] = None
 
+    @property
+    def is_calm(self) -> bool:
+        return self.speed_kt <= 0
+
 
 @dataclass
 class RunwayCalculation:
@@ -585,6 +589,9 @@ class AlertConfig:
         )
 
 
+CORE_TURKMEN_ICAOS: Tuple[str, ...] = ("UTAA", "UTAK", "UTAT", "UTAN", "UTAV", "UTAE", "UTAM")
+
+
 KNOWN_AIRPORTS: List[AirportStation] = [
     # UTAM Mary exact coordinates N37.37.18 E061.53.48 = 37.6217, 61.8967
     AirportStation(
@@ -613,8 +620,8 @@ KNOWN_AIRPORTS: List[AirportStation] = [
         elevation_meters=211,
         utc_offset_hours=5.0,
         runways=(
-            RunwayPair("12L", 122, "30R", 302),
-            RunwayPair("12R", 122, "30L", 302),
+            RunwayPair("11R", 118, "29L", 298),
+            RunwayPair("11L", 118, "29R", 298),
         ),
     ),
     AirportStation(

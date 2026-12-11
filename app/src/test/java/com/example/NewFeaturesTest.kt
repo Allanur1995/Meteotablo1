@@ -1842,7 +1842,109 @@ class NewFeaturesTest {
     composeTestRule.onNodeWithTag("snowtam_rvr_alert_banner").performScrollTo().assertIsDisplayed()
     composeTestRule.onNodeWithTag("toolbar_compare_button").assertExists()
   }
+
+  @Test
+  fun independentLeftAndRightRunwayEndSelectionAllows174And354OnBoard() {
+    val vm = MeteoViewModel(
+      unitPreferencesStorage = InMemoryUnitPreferencesStorage(),
+      autoFetch = false,
+    )
+    vm.applyCustomMetar("METAR UTAM 061000Z 20015KT 9999 CAVOK 22/08 Q1015", "TAF UTAM 060900Z 0612/0712 20012KT CAVOK")
+
+    composeTestRule.setContent {
+      MeteoTabloTheme(isNightMode = false) {
+        androidx.compose.foundation.layout.Box(modifier = Modifier.size(1000.dp, 720.dp)) {
+          MeteoTabloScreen(viewModel = vm, onFullscreenChanged = {})
+        }
+      }
+    }
+    composeTestRule.waitForIdle()
+
+    val ends = vm.uiState.value.station.allRunwayEnds()
+    val idx174 = ends.indexOfFirst { it.headingDeg == 174 }
+    val idx354 = ends.indexOfFirst { it.headingDeg == 354 }
+    assertTrue(idx174 >= 0)
+    assertTrue(idx354 >= 0)
+
+    // Pick 174° (17R) on left panel
+    composeTestRule.onNodeWithTag("runway_dropdown_button").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("runway_end_item_left_${ends[idx174].designator}").performClick()
+    composeTestRule.waitForIdle()
+    assertEquals(174, vm.uiState.value.primaryRunwayCalc.headingDeg)
+
+    // Independently pick 354° (35L) on right panel
+    composeTestRule.onNodeWithTag("right_runway_dropdown_button").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("runway_end_item_right_${ends[idx354].designator}").performClick()
+    composeTestRule.waitForIdle()
+    assertEquals(174, vm.uiState.value.primaryRunwayCalc.headingDeg)
+    assertEquals(354, vm.uiState.value.reciprocalRunwayCalc.headingDeg)
+  }
+
+  @Test
+  fun crosswindBreakdownDialogDisplaysConfiguredRunwaysAndGraphicalVisualizers() {
+    val vm = MeteoViewModel(
+      unitPreferencesStorage = InMemoryUnitPreferencesStorage(),
+      autoFetch = false,
+    )
+    vm.selectStation("UTAA")
+    vm.applyCustomMetar("METAR UTAA 061000Z 21022KT 9999 CAVOK 24/08 Q1014", "TAF UTAA 060900Z 0612/0712 21018KT CAVOK")
+
+    composeTestRule.setContent {
+      MeteoTabloTheme(isNightMode = false) {
+        androidx.compose.foundation.layout.Box(modifier = Modifier.size(1000.dp, 720.dp)) {
+          MeteoTabloScreen(viewModel = vm, onFullscreenChanged = {})
+        }
+      }
+    }
+    composeTestRule.waitForIdle()
+
+    composeTestRule.onNodeWithTag("toolbar_crosswind_button").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+
+    composeTestRule.onNodeWithTag("crosswind_calculator_dialog").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("crosswind_configured_runways_section").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("crosswind_breakdown_row_11R").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("crosswind_breakdown_row_29L").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+
+    composeTestRule.onNodeWithTag("custom_runway_heading_input").assertTextContains("298", substring = true)
+    composeTestRule.onNodeWithTag("runway_orientation_visualizer").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("wind_rose_view_canvas").performScrollTo().assertIsDisplayed()
+  }
+
+  @Test
+  fun seenAirportsToolbarMenuTracksVisitedAirportsAndSwitchesStation() {
+    val vm = MeteoViewModel(
+      unitPreferencesStorage = InMemoryUnitPreferencesStorage(),
+      autoFetch = false,
+    )
+    vm.selectStation("UTAA")
+    vm.selectStation("UTAK")
+    vm.selectStation("UTAM")
+
+    composeTestRule.setContent {
+      MeteoTabloTheme(isNightMode = false) {
+        androidx.compose.foundation.layout.Box(modifier = Modifier.size(1000.dp, 720.dp)) {
+          MeteoTabloScreen(viewModel = vm, onFullscreenChanged = {})
+        }
+      }
+    }
+    composeTestRule.waitForIdle()
+
+    composeTestRule.onNodeWithTag("toolbar_seen_airports_button").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+
+    composeTestRule.onNodeWithTag("seen_airports_dropdown_menu").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("seen_airport_item_UTAA").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("seen_airport_item_UTAK").performClick()
+    composeTestRule.waitForIdle()
+
+    assertEquals("UTAK", vm.uiState.value.station.icao)
+  }
 }
+
 
 
 

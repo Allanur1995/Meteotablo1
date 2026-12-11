@@ -29,15 +29,22 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Air
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.filled.Warning
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -683,6 +690,7 @@ fun InteractiveRunwayHeadingWindCard(
   onToggleUnit: () -> Unit,
   maxCrosswindKt: Int? = null,
   aircraftLabel: String? = null,
+  runwayDesignator: String? = null,
   modifier: Modifier = Modifier,
 ) {
   val palette = LocalMeteoPalette.current
@@ -854,6 +862,9 @@ fun InteractiveRunwayHeadingWindCard(
       runwayHeadingDeg = activeHeading,
       wind = effectiveWind,
       windUnit = windUnit,
+      runwayLabel = runwayDesignator?.let {
+        String.format(Locale.US, tr("ВПП %s · %03d°", "RWY %s · %03d°", "UGZ %s · %03d°"), it, activeHeading)
+      },
       maxCrosswindKt = maxCrosswindKt,
       onToggleUnit = onToggleUnit,
     )
@@ -930,50 +941,267 @@ fun CrosswindCalculatorDialog(
   onDismiss: () -> Unit,
 ) {
   val palette = LocalMeteoPalette.current
-  AlertDialog(
+  val runwayEnds = remember(station) { station.allRunwayEnds() }
+  val initialSelection = remember(station, defaultHeadingDeg) {
+    runwayEnds.firstOrNull { normalizeRunwayHeading(it.headingDeg) == normalizeRunwayHeading(defaultHeadingDeg) }
+      ?: runwayEnds.firstOrNull()
+  }
+  var selectedDesignator by remember(station, defaultHeadingDeg) {
+    mutableStateOf(initialSelection?.designator)
+  }
+  var selectedHeadingDeg by remember(station, defaultHeadingDeg) {
+    mutableStateOf(normalizeRunwayHeading(initialSelection?.headingDeg ?: defaultHeadingDeg))
+  }
+
+  val breakdownRows = remember(runwayEnds, wind) {
+    runwayEnds.map { endOpt ->
+      endOpt to calculateRunwayWindComponents(endOpt.headingDeg, wind)
+    }
+  }
+  val optimalEndDesignator = remember(breakdownRows) {
+    breakdownRows.maxWithOrNull(
+      compareBy<Pair<com.example.model.RunwayEndOption, RunwayWindComponents>> { it.second.headwindKt }
+        .thenBy { -it.second.crosswindKt },
+    )?.first?.designator
+  }
+  val effectiveLimitKt = (maxCrosswindKt ?: 35).coerceAtLeast(1)
+
+  Dialog(
     onDismissRequest = onDismiss,
-    title = {
-      Column {
-        Text(
-          text = "${tr("Калькулятор бокового ветра", "Crosswind Calculator")} · ${station.icao}",
-          fontSize = 17.sp,
-          fontWeight = FontWeight.Bold,
-        )
-        Text(
-          text = tr(
-            "Расчёт встречного/попутного и бокового ветра для любого курса ВПП",
-            "Headwind/tailwind and crosswind calculation for any runway heading",
-          ),
-          color = palette.textSecondary,
-          fontSize = 11.5.sp,
-        )
+    properties = DialogProperties(usePlatformDefaultWidth = false),
+  ) {
+    Surface(
+      shape = RoundedCornerShape(10.dp),
+      color = palette.panelSurface,
+      modifier = Modifier
+        .fillMaxWidth(0.95f)
+        .widthIn(max = 860.dp)
+        .heightIn(max = 680.dp)
+        .border(1.5.dp, palette.borderStrong, RoundedCornerShape(10.dp))
+        .testTag("crosswind_calculator_dialog"),
+    ) {
+      Column(modifier = Modifier.fillMaxWidth()) {
+        // Header bar
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.SpaceBetween,
+          modifier = Modifier
+            .fillMaxWidth()
+            .background(palette.fieldBackground)
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        ) {
+          Column(modifier = Modifier.weight(1f)) {
+            Text(
+              text = "${tr("Разбор бокового и встречного ветра", "Runway Crosswind & Headwind Breakdown", "Gapdal we garşy şemal seljermesi")} · ${station.icao}",
+              color = palette.textPrimary,
+              fontSize = 15.sp,
+              fontWeight = FontWeight.Bold,
+            )
+            Text(
+              text = tr(
+                "Все настроенные ВПП аэродрома · нажмите на ВПП для графического вектора ветра",
+                "All configured runways · tap any runway to inspect its graphical wind vector",
+                "Aerodromyň ähli UGZ-lary · grafiki şemal wektoryny görmek üçin saýlaň",
+              ),
+              color = palette.textSecondary,
+              fontSize = 11.sp,
+            )
+          }
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+          ) {
+            OutlinedButton(
+              onClick = onToggleUnit,
+              modifier = Modifier
+                .heightIn(min = 40.dp)
+                .testTag("crosswind_dialog_unit_toggle"),
+            ) {
+              Text(windUnit.label, fontWeight = FontWeight.Bold, color = palette.metarAmber)
+            }
+            IconButton(
+              onClick = onDismiss,
+              modifier = Modifier.testTag("crosswind_dialog_close_button"),
+            ) {
+              Icon(
+                imageVector = Icons.Filled.Close,
+                contentDescription = tr("Закрыть", "Close", "Ýap"),
+                tint = palette.textPrimary,
+              )
+            }
+          }
+        }
+        HorizontalDivider(color = palette.border)
+
+        Column(
+          verticalArrangement = Arrangement.spacedBy(10.dp),
+          modifier = Modifier
+            .weight(1f, fill = false)
+            .verticalScroll(rememberScrollState())
+            .padding(12.dp),
+        ) {
+          // Section 1: Configured Runways Component Breakdown
+          Column(
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier
+              .fillMaxWidth()
+              .testTag("crosswind_configured_runways_section")
+              .background(palette.secondaryFieldBackground, RoundedCornerShape(6.dp))
+              .border(1.dp, palette.border, RoundedCornerShape(6.dp))
+              .padding(8.dp),
+          ) {
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.SpaceBetween,
+              modifier = Modifier.fillMaxWidth(),
+            ) {
+              Text(
+                text = tr(
+                  "Настроенные ВПП (${breakdownRows.size}) · Лимит: ${UnitConverter.formatWindSpeedValue(effectiveLimitKt, windUnit)} ${windUnit.label}",
+                  "Configured Runways (${breakdownRows.size}) · Limit: ${UnitConverter.formatWindSpeedValue(effectiveLimitKt, windUnit)} ${windUnit.label}",
+                  "Sazlanan UGZ-lar (${breakdownRows.size}) · Çäk: ${UnitConverter.formatWindSpeedValue(effectiveLimitKt, windUnit)} ${windUnit.label}",
+                ),
+                color = palette.metarAmber,
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.Bold,
+              )
+              if (aircraftLabel != null) {
+                Text(
+                  text = aircraftLabel,
+                  color = palette.textSecondary,
+                  fontSize = 10.5.sp,
+                  fontFamily = FontFamily.Monospace,
+                  fontWeight = FontWeight.SemiBold,
+                )
+              }
+            }
+
+            breakdownRows.forEach { (endOpt, comp) ->
+              val isSelected = selectedDesignator == endOpt.designator &&
+                normalizeRunwayHeading(selectedHeadingDeg) == normalizeRunwayHeading(endOpt.headingDeg)
+              val isOptimal = endOpt.designator == optimalEndDesignator && !comp.isCalm
+              val xwRatio = (comp.crosswindKt / effectiveLimitKt.toDouble()).toFloat().coerceIn(0f, 1.35f)
+              val pct = (comp.crosswindKt * 100.0 / effectiveLimitKt.toDouble()).roundToInt()
+              val statusColor = when {
+                comp.crosswindKt > effectiveLimitKt + 0.05 -> palette.tailwindNegative
+                comp.crosswindKt >= effectiveLimitKt * 0.75 -> palette.metarAmber
+                else -> palette.headwindPositive
+              }
+              val statusLabel = when {
+                comp.crosswindKt > effectiveLimitKt + 0.05 -> tr("ЛИМИТ", "LIMIT", "ÇÄK")
+                comp.crosswindKt >= effectiveLimitKt * 0.75 -> tr("ВНИМ", "WARN", "ÜNS")
+                else -> tr("НОРМА", "SAFE", "GOWY")
+              }
+              val hwVal = UnitConverter.convertWindFromKnots(abs(comp.headwindKt), windUnit)
+              val xwVal = UnitConverter.convertWindFromKnots(comp.crosswindKt, windUnit)
+              val hwPrefix = if (comp.isTailwind) "↓ TW -" else "↑ HW +"
+              val xwDirArrow = when {
+                comp.signedCrosswindKt > 0.35 -> "←R "
+                comp.signedCrosswindKt < -0.35 -> "→L "
+                else -> ""
+              }
+
+              Column(
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .clip(RoundedCornerShape(5.dp))
+                  .background(if (isSelected) palette.buttonActiveBackground else palette.fieldBackground)
+                  .border(
+                    width = if (isSelected) 1.5.dp else 1.dp,
+                    color = if (isSelected) palette.accentCyan else palette.border,
+                    shape = RoundedCornerShape(5.dp),
+                  )
+                  .clickable {
+                    selectedDesignator = endOpt.designator
+                    selectedHeadingDeg = normalizeRunwayHeading(endOpt.headingDeg)
+                  }
+                  .padding(horizontal = 10.dp, vertical = 7.dp)
+                  .testTag("crosswind_breakdown_row_${endOpt.designator}"),
+              ) {
+                Row(
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(8.dp),
+                  modifier = Modifier.fillMaxWidth(),
+                ) {
+                  Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier.widthIn(min = 108.dp),
+                  ) {
+                    Text(
+                      text = String.format(Locale.US, "%s · %03d°", endOpt.designator, endOpt.headingDeg),
+                      color = if (isSelected) palette.accentCyan else palette.textPrimary,
+                      fontSize = 12.5.sp,
+                      fontFamily = FontFamily.Monospace,
+                      fontWeight = FontWeight.ExtraBold,
+                    )
+                    if (isOptimal) {
+                      Icon(
+                        imageVector = Icons.Filled.Star,
+                        contentDescription = tr("Оптимальная ВПП", "Optimal runway"),
+                        tint = palette.headwindPositive,
+                        modifier = Modifier.size(14.dp),
+                      )
+                    }
+                  }
+
+                  Text(
+                    text = String.format(Locale.US, "%s%.1f %s", hwPrefix, hwVal, windUnit.label),
+                    color = if (comp.isTailwind) palette.tailwindNegative else palette.headwindPositive,
+                    fontSize = 11.5.sp,
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.weight(1f),
+                  )
+
+                  Text(
+                    text = String.format(Locale.US, "XW %s%.1f %s", xwDirArrow, xwVal, windUnit.label),
+                    color = statusColor,
+                    fontSize = 11.5.sp,
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.weight(1f),
+                  )
+
+                  Text(
+                    text = "$statusLabel $pct%",
+                    color = statusColor,
+                    fontSize = 10.5.sp,
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.ExtraBold,
+                    modifier = Modifier
+                      .background(statusColor.copy(alpha = 0.14f), RoundedCornerShape(3.dp))
+                      .border(0.8.dp, statusColor.copy(alpha = 0.6f), RoundedCornerShape(3.dp))
+                      .padding(horizontal = 6.dp, vertical = 2.dp),
+                  )
+                }
+
+                LinearProgressIndicator(
+                  progress = { xwRatio.coerceIn(0f, 1f) },
+                  color = statusColor,
+                  trackColor = palette.secondaryFieldBackground,
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .height(4.dp)
+                    .clip(RoundedCornerShape(2.dp)),
+                )
+              }
+            }
+          }
+
+          // Section 2: Interactive Graphical Wind Vector & Compass Rose Visualizer
+          InteractiveRunwayHeadingWindCard(
+            wind = wind,
+            defaultHeadingDeg = selectedHeadingDeg,
+            windUnit = windUnit,
+            onToggleUnit = onToggleUnit,
+            maxCrosswindKt = maxCrosswindKt,
+            aircraftLabel = aircraftLabel,
+            runwayDesignator = selectedDesignator,
+          )
+        }
       }
-    },
-    text = {
-      Column(
-        modifier = Modifier
-          .fillMaxWidth()
-          .heightIn(max = 480.dp)
-          .verticalScroll(rememberScrollState())
-          .testTag("crosswind_calculator_dialog"),
-      ) {
-        InteractiveRunwayHeadingWindCard(
-          wind = wind,
-          defaultHeadingDeg = defaultHeadingDeg,
-          windUnit = windUnit,
-          onToggleUnit = onToggleUnit,
-          maxCrosswindKt = maxCrosswindKt,
-          aircraftLabel = aircraftLabel,
-        )
-      }
-    },
-    confirmButton = {
-      TextButton(
-        onClick = onDismiss,
-        modifier = Modifier.testTag("crosswind_dialog_close_button"),
-      ) {
-        Text(tr("Закрыть", "Close"))
-      }
-    },
-  )
+    }
+  }
 }

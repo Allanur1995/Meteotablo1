@@ -28,6 +28,13 @@ from meteo_domain import (
     parse_metar_and_taf,
     parse_taf_timeline,
 )
+from meteo_glossary import (
+    AVIATION_GLOSSARY,
+    DecodedTokenSeverity,
+    GlossaryCategory,
+    MetarTafPlainDecoder,
+    filter_glossary,
+)
 from meteo_models import (
     AUTHOR_EMAIL,
     AUTHOR_HANDLE,
@@ -36,17 +43,20 @@ from meteo_models import (
     AlertConfig,
     AlertSeverity,
     AppLanguage,
+    CORE_TURKMEN_ICAOS,
     COPYRIGHT_LINE,
     FlightCategory,
     NotamSeverity,
     ProxyMode,
     ServerConfig,
     WeatherNotification,
+    WindData,
     WindSpeedUnit,
     author_ownership_notice,
 )
 from meteo_network import (
     HttpRouteExecutor,
+    MeteoRepository,
     StateStorage,
     UmasWdrClient,
     WindowsProxyDetector,
@@ -64,6 +74,19 @@ class TestMeteoDomainAndModels(unittest.TestCase):
         self.assertEqual(utam.runways[0].primary_designator, "35L")
         self.assertEqual(utam.runways[0].primary_heading_deg, 354)
         self.assertEqual(utam.runways[1].primary_designator, "35R")
+
+        utaa = AirportCatalog.find_known("UTAA")
+        self.assertIsNotNone(utaa)
+        assert utaa is not None
+        self.assertEqual(utaa.runways[0].primary_designator, "11R")
+        self.assertEqual(utaa.runways[0].primary_heading_deg, 118)
+        self.assertEqual(utaa.runways[0].reciprocal_designator, "29L")
+        self.assertEqual(utaa.runways[0].reciprocal_heading_deg, 298)
+        self.assertEqual(utaa.runways[1].primary_designator, "11L")
+        self.assertEqual(utaa.runways[1].primary_heading_deg, 118)
+        self.assertEqual(utaa.runways[1].reciprocal_designator, "29R")
+        self.assertEqual(utaa.runways[1].reciprocal_heading_deg, 298)
+        self.assertEqual(set(CORE_TURKMEN_ICAOS), {"UTAA", "UTAK", "UTAT", "UTAN", "UTAV", "UTAE", "UTAM"})
 
     def test_metar_taf_snowtam_and_runway_math(self) -> None:
         utam = AirportCatalog.find_or_default("UTAM")
@@ -181,10 +204,74 @@ class TestMeteoDomainAndModels(unittest.TestCase):
         self.assertEqual(notif2, notif)
         self.assertEqual(AlertSeverity.CRITICAL.label(AppLanguage.TK), "Howply")
 
+        from meteo_models import APP_VERSION
+        self.assertEqual(APP_VERSION, "2.5.0")
+
         main_src = (Path(__file__).resolve().parent / "meteotablo.py").read_text(encoding="utf-8")
+        dialogs_src = (Path(__file__).resolve().parent / "meteo_dialogs.py").read_text(encoding="utf-8")
         self.assertNotIn("VoiceInputDialog", main_src)
         self.assertNotIn("_open_voice", main_src)
         self.assertNotIn("src_footer_lbl", main_src)
+        self.assertNotIn("status_lbl", main_src)
+        self.assertNotIn("+ 7 АП", main_src)
+        self.assertIn("MetarTableDialog", main_src)
+        self.assertIn("CrosswindBreakdownDialog", main_src)
+        self.assertIn("seen_airports_btn", main_src)
+        self.assertIn("_select_runway_slot", main_src)
+        self.assertIn("class CrosswindBreakdownDialog", dialogs_src)
+        self.assertIn("draw_wind_rose_dial", dialogs_src.split("def _build_crosswind_tab")[1].split("def _build_sun_tab")[0])
+
+        calm = WindData(direction_deg=0, speed_kt=0)
+        breeze = WindData(direction_deg=120, speed_kt=10)
+        self.assertTrue(calm.is_calm)
+        self.assertFalse(breeze.is_calm)
+
+    def test_aviation_glossary_and_filters(self) -> None:
+        self.assertGreaterEqual(len(AVIATION_GLOSSARY), 44)
+        for entry in AVIATION_GLOSSARY:
+            for lang in (AppLanguage.RU, AppLanguage.EN, AppLanguage.TK):
+                self.assertTrue(entry.localized_title(lang))
+                self.assertTrue(entry.localized_description(lang))
+
+        ts_res = filter_glossary("TS", GlossaryCategory.DESCRIPTORS)
+        self.assertTrue(any(e.code == "TS" and e.is_hazardous for e in ts_res))
+
+        tk_res = filter_glossary("tupan", GlossaryCategory.ALL)
+        self.assertGreaterEqual(len(tk_res), 1)
+
+        cld_res = filter_glossary("CB", GlossaryCategory.CLOUDS)
+        self.assertTrue(any("CB" in e.code and e.is_hazardous for e in cld_res))
+
+    def test_metar_taf_plain_decoder_and_icons(self) -> None:
+        utam = AirportCatalog.find_or_default("UTAM")
+        raw_metar = "METAR UTAM 041800Z 25018G28KT 2500 +TSRA BKN005CB 04/02 Q1015 R35L/290145 WS ALL RWY="
+        raw_taf = "TAF UTAM 041635Z 0418/0518 24014KT 6000 BKN012 TEMPO 0420/0502 0800 TSRA BKN004CB PROB30 TEMPO 0502/0506 FC="
+
+        res_m = MetarTafPlainDecoder.decode_metar(raw_metar, utam, AppLanguage.RU)
+        self.assertEqual(res_m.message_type, "METAR")
+        self.assertGreaterEqual(len(res_m.items), 7)
+        self.assertTrue(res_m.plain_summary_paragraph)
+        by_code = {it.raw_code: it.severity for it in res_m.items}
+        self.assertEqual(by_code["25018G28KT"], DecodedTokenSeverity.HAZARD)
+        self.assertEqual(by_code["2500"], DecodedTokenSeverity.CAUTION)
+        self.assertEqual(by_code["+TSRA"], DecodedTokenSeverity.HAZARD)
+        self.assertEqual(by_code["BKN005CB"], DecodedTokenSeverity.HAZARD)
+        self.assertEqual(by_code["WS ALL RWY"], DecodedTokenSeverity.HAZARD)
+
+        res_t = MetarTafPlainDecoder.decode_taf(raw_taf, utam, AppLanguage.TK)
+        self.assertEqual(res_t.message_type, "TAF")
+        self.assertGreaterEqual(len(res_t.items), 7)
+        self.assertTrue(any(it.severity == DecodedTokenSeverity.HAZARD for it in res_t.items))
+
+        rep = MetarTafPlainDecoder.format_plain_text_report(raw_metar, raw_taf, utam, AppLanguage.EN)
+        self.assertIn("METAR UTAM", rep)
+        self.assertIn("TAF UTAM", rep)
+
+        pkg_dir = Path(__file__).resolve().parent
+        for asset in ("meteotablo_icon.png", "meteotablo_badge.png", "meteotablo_icon.ico"):
+            p = pkg_dir / asset
+            self.assertTrue(p.is_file(), f"Missing icon asset: {asset}")
+            self.assertGreater(p.stat().st_size, 100)
 
 
 class TestStaticUiConsistency(unittest.TestCase):
@@ -374,15 +461,87 @@ class TestWdrNetworkAndProxyFallback(unittest.TestCase):
             target_srv.server_close()
             proxy_srv.server_close()
 
+    def test_wdr_batch_fetches_all_seven_turkmen_airports_simultaneously(self) -> None:
+        from meteo_models import DataSourceMode
+
+        satr_body = "\n".join([
+            f"METAR {code} 101200Z 11012KT CAVOK 24/06 Q1016="
+            for code in CORE_TURKMEN_ICAOS
+        ]).encode("utf-8")
+        fttr_body = "\n".join([
+            f"TAF {code} 101100Z 1012/1112 11010KT CAVOK="
+            for code in CORE_TURKMEN_ICAOS
+        ]).encode("utf-8")
+
+        class BatchWdrHandler(BaseHTTPRequestHandler):
+            def do_POST(self) -> None:
+                length = int(self.headers.get("Content-Length", "0") or 0)
+                _ = self.rfile.read(length)
+                body = (
+                    b"<a href='/DATA/METEO/SATR10_101200'>SATR10_101200</a>"
+                    b"<a href='/DATA/METEO/FTTR10_101100'>FTTR10_1100</a>"
+                )
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def do_GET(self) -> None:
+                body = satr_body if "SATR" in self.path else fttr_body
+                self.send_response(200)
+                self.send_header("Content-Type", "text/plain; charset=utf-8")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, format, *args) -> None:
+                pass
+
+        srv = HTTPServer(("127.0.0.1", 0), BatchWdrHandler)
+        t = threading.Thread(target=srv.serve_forever, daemon=True)
+        t.start()
+        try:
+            port = srv.server_address[1]
+            cfg = ServerConfig(
+                url=f"http://127.0.0.1:{port}/cgi-bin/wdr",
+                proxy_mode=ProxyMode.DIRECT,
+                source_mode=DataSourceMode.IP_ONLY,
+            )
+            repo = MeteoRepository()
+            stations = [AirportCatalog.find_or_default(c) for c in CORE_TURKMEN_ICAOS]
+            outcomes, _logs = repo.fetch_stations_batch(stations, cfg, AppLanguage.TK)
+            for code in CORE_TURKMEN_ICAOS:
+                self.assertIn(code, outcomes)
+                oc = outcomes[code]
+                self.assertIsNone(oc.error)
+                self.assertIsNotNone(oc.weather)
+                assert oc.weather is not None
+                self.assertIn(code, oc.weather.raw_metar)
+                self.assertIn(code, oc.weather.raw_taf)
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
     def test_state_storage_roundtrip(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             st = StateStorage(Path(tmp))
-            payload = {"current_icao": "UTAM", "auto_refresh_sec": 20, "favorites": ["UTAM", "UTAA"]}
+            payload = {
+                "current_icao": "UTAM",
+                "auto_refresh_sec": 20,
+                "favorites": ["UTAM", "UTAA"],
+                "seen_airports": ["UTAM", "UTAA", "UTAK"],
+                "left_rwy_idx": 1,
+                "right_rwy_idx": 0,
+            }
             st.save(payload)
             loaded = st.load()
             self.assertEqual(loaded["current_icao"], "UTAM")
             self.assertEqual(loaded["auto_refresh_sec"], 20)
             self.assertEqual(loaded["favorites"], ["UTAM", "UTAA"])
+            self.assertEqual(loaded["seen_airports"], ["UTAM", "UTAA", "UTAK"])
+            self.assertEqual(loaded["left_rwy_idx"], 1)
+            self.assertEqual(loaded["right_rwy_idx"], 0)
 
 
 if __name__ == "__main__":

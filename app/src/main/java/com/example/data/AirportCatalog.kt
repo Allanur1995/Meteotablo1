@@ -5,6 +5,16 @@ import com.example.model.RunwayPair
 
 object AirportCatalog {
 
+  val coreTurkmenIcaos: List<String> = listOf(
+    "UTAA",
+    "UTAK",
+    "UTAT",
+    "UTAN",
+    "UTAV",
+    "UTAE",
+    "UTAM",
+  )
+
   val presets: List<AirportStation> = listOf(
     AirportStation(
       icao = "UTAM",
@@ -30,8 +40,8 @@ object AirportCatalog {
       utcOffsetHours = 5,
       timezoneLabel = "Ашхабад",
       runways = listOf(
-        RunwayPair("12L", 118, "30R", 298),
-        RunwayPair("12R", 118, "30L", 298),
+        RunwayPair("11R", 118, "29L", 298),
+        RunwayPair("11L", 118, "29R", 298),
       ),
     ),
     AirportStation(

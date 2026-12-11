@@ -3,7 +3,7 @@ package com.example.model
 object AuthorBrand {
   const val APP_TITLE = "Meteotablo"
   const val SUBTITLE = "Aviation Weather Display"
-  const val APP_VERSION = "2.0.0"
+  const val APP_VERSION = "2.5.0"
   const val SCHEMA_VERSION = 2
   const val AUTHOR_NAME = "Allanur Saparow"
   const val AUTHOR_HANDLE = "@Allanur1995"

@@ -93,6 +93,8 @@ data class MeteoUiState(
   val weather: DecodedWeather,
   val primaryRunwayCalc: RunwayCalculation,
   val reciprocalRunwayCalc: RunwayCalculation,
+  val leftRunwayEndIndex: Int = 0,
+  val rightRunwayEndIndex: Int = 1,
   val isNightMode: Boolean = false,
   val themeMode: CockpitThemeMode = if (isNightMode) CockpitThemeMode.NIGHT_RED else CockpitThemeMode.DAY,
   val preferredNightTheme: CockpitThemeMode = CockpitThemeMode.NIGHT_RED,
@@ -197,6 +199,7 @@ class MeteoViewModel(
   private var activeFetchJob: Job? = null
   private var historyFetchJob: Job? = null
   private var autoRefreshJob: Job? = null
+  private var multiAirportRefreshJob: Job? = null
   private var sigmetFetchJob: Job? = null
   private var notamFetchJob: Job? = null
 
@@ -291,6 +294,7 @@ class MeteoViewModel(
     scheduleAutoRefreshLoop()
     if (autoFetch) {
       fetchLiveForStation(defaultStation)
+      refreshCoreAndFavoriteAirportsNow(skipActiveStation = true)
       startFavoriteMonitorLoop()
     }
   }
@@ -321,7 +325,13 @@ class MeteoViewModel(
           val pair = resolvedActiveStation.runways.getOrElse(state.selectedRunwayPairIndex) {
             resolvedActiveStation.runways.first()
           }
-          val (pCalc, rCalc) = computeRunwayCalcs(pair, activeDecoded)
+          val (pCalc, rCalc) = computeBoardRunwayCalcs(
+            station = resolvedActiveStation,
+            weather = activeDecoded,
+            leftEndIdx = state.leftRunwayEndIndex,
+            rightEndIdx = state.rightRunwayEndIndex,
+            fallbackPair = pair,
+          )
           state.copy(
             station = resolvedActiveStation,
             weather = activeDecoded,
@@ -371,11 +381,7 @@ class MeteoViewModel(
         delay(delayMs)
         if (_uiState.value.autoRefreshEnabled) {
           fetchLiveForStation(_uiState.value.station)
-          if (_uiState.value.favoriteIcaos.isNotEmpty() ||
-            _uiState.value.alertConfig.resolvedVfrMonitoredIcaos(_uiState.value.favoriteIcaos).isNotEmpty()
-          ) {
-            checkFavoritesWeatherNow()
-          }
+          refreshCoreAndFavoriteAirportsNow(skipActiveStation = true)
         }
       }
     }
@@ -386,8 +392,8 @@ class MeteoViewModel(
       while (true) {
         val intervalMin = _uiState.value.alertConfig.checkIntervalMinutes.coerceIn(5, 120)
         delay(intervalMin * 60_000L)
-        if (_uiState.value.alertConfig.enabled && _uiState.value.favoriteIcaos.isNotEmpty()) {
-          checkFavoritesWeatherNow()
+        if (_uiState.value.alertConfig.enabled) {
+          refreshCoreAndFavoriteAirportsNow(skipActiveStation = false)
         }
       }
     }
@@ -512,7 +518,13 @@ class MeteoViewModel(
           )
         }
       }
-      val (pCalc, rCalc) = computeRunwayCalcs(state.activeRunwayPair, reparsedWx)
+      val (pCalc, rCalc) = computeBoardRunwayCalcs(
+        station = state.station,
+        weather = reparsedWx,
+        leftEndIdx = state.leftRunwayEndIndex,
+        rightEndIdx = state.rightRunwayEndIndex,
+        fallbackPair = state.activeRunwayPair,
+      )
       state.copy(
         appLanguage = language,
         weather = reparsedWx,
@@ -979,6 +991,8 @@ class MeteoViewModel(
         state.copy(
           station = targetStation,
           selectedRunwayPairIndex = safeIdx,
+          leftRunwayEndIndex = safeIdx * 2,
+          rightRunwayEndIndex = safeIdx * 2 + 1,
           primaryRunwayCalc = pCalc,
           reciprocalRunwayCalc = rCalc,
           mapStations = buildMapStationList(targetStation, state.favoriteIcaos),
@@ -1012,6 +1026,8 @@ class MeteoViewModel(
       state.copy(
         station = targetStation,
         selectedRunwayPairIndex = safeIdx,
+        leftRunwayEndIndex = safeIdx * 2,
+        rightRunwayEndIndex = safeIdx * 2 + 1,
         weather = baseWeather,
         primaryRunwayCalc = pCalc,
         reciprocalRunwayCalc = rCalc,
@@ -1047,7 +1063,7 @@ class MeteoViewModel(
               val pair = resolvedStation.runways.getOrElse(cur.selectedRunwayPairIndex) {
                 resolvedStation.runways.first()
               }
-              val (pC, rC) = computeRunwayCalcs(pair, decoded)
+              val (pC, rC) = computeBoardRunwayCalcs(resolvedStation, decoded, cur.leftRunwayEndIndex, cur.rightRunwayEndIndex, pair)
               cur.copy(
                 station = resolvedStation,
                 weather = decoded,
@@ -1140,6 +1156,8 @@ class MeteoViewModel(
       state.copy(
         station = station,
         selectedRunwayPairIndex = safeRunwayIdx,
+        leftRunwayEndIndex = safeRunwayIdx * 2,
+        rightRunwayEndIndex = safeRunwayIdx * 2 + 1,
         windUnit = target.windUnit,
         pressureUnit = target.pressureUnit,
         serverConfig = nextServerConfig,
@@ -1238,9 +1256,50 @@ class MeteoViewModel(
       val (pCalc, rCalc) = computeRunwayCalcs(pair, state.weather)
       state.copy(
         selectedRunwayPairIndex = safeIdx,
+        leftRunwayEndIndex = safeIdx * 2,
+        rightRunwayEndIndex = safeIdx * 2 + 1,
         primaryRunwayCalc = pCalc,
         reciprocalRunwayCalc = rCalc,
         logs = appendLog(state.logs, "INFO", "Выбрана ВПП ${pair.primaryDesignator} / ${pair.reciprocalDesignator}"),
+      )
+    }
+  }
+
+  fun selectLeftRunwayEnd(endIndex: Int) {
+    _uiState.update { state ->
+      val ends = state.station.allRunwayEnds()
+      if (ends.isEmpty()) return@update state
+      val safeEndIdx = endIndex.coerceIn(0, ends.lastIndex)
+      val chosen = ends[safeEndIdx]
+      val pCalc = computeRunwayEndCalc(chosen, state.weather)
+      state.copy(
+        selectedRunwayPairIndex = chosen.pairIndex,
+        leftRunwayEndIndex = safeEndIdx,
+        primaryRunwayCalc = pCalc,
+        logs = appendLog(
+          state.logs,
+          "INFO",
+          "Левая ВПП: ${chosen.designator} (${String.format(java.util.Locale.US, "%03d°", chosen.headingDeg)})",
+        ),
+      )
+    }
+  }
+
+  fun selectRightRunwayEnd(endIndex: Int) {
+    _uiState.update { state ->
+      val ends = state.station.allRunwayEnds()
+      if (ends.isEmpty()) return@update state
+      val safeEndIdx = endIndex.coerceIn(0, ends.lastIndex)
+      val chosen = ends[safeEndIdx]
+      val rCalc = computeRunwayEndCalc(chosen, state.weather)
+      state.copy(
+        rightRunwayEndIndex = safeEndIdx,
+        reciprocalRunwayCalc = rCalc,
+        logs = appendLog(
+          state.logs,
+          "INFO",
+          "Правая ВПП: ${chosen.designator} (${String.format(java.util.Locale.US, "%03d°", chosen.headingDeg)})",
+        ),
       )
     }
   }
@@ -1273,6 +1332,8 @@ class MeteoViewModel(
       state.copy(
         station = updatedStation,
         selectedRunwayPairIndex = newIdx,
+        leftRunwayEndIndex = newIdx * 2,
+        rightRunwayEndIndex = newIdx * 2 + 1,
         primaryRunwayCalc = pCalc,
         reciprocalRunwayCalc = rCalc,
         mapStations = buildMapStationList(updatedStation, state.favoriteIcaos),
@@ -1302,6 +1363,8 @@ class MeteoViewModel(
       state.copy(
         station = updatedStation,
         selectedRunwayPairIndex = nextIdx,
+        leftRunwayEndIndex = nextIdx * 2,
+        rightRunwayEndIndex = nextIdx * 2 + 1,
         primaryRunwayCalc = pCalc,
         reciprocalRunwayCalc = rCalc,
         mapStations = buildMapStationList(updatedStation, state.favoriteIcaos),
@@ -1328,6 +1391,8 @@ class MeteoViewModel(
       state.copy(
         station = updatedStation,
         selectedRunwayPairIndex = 0,
+        leftRunwayEndIndex = 0,
+        rightRunwayEndIndex = 1,
         primaryRunwayCalc = pCalc,
         reciprocalRunwayCalc = rCalc,
         mapStations = buildMapStationList(updatedStation, state.favoriteIcaos),
@@ -1365,6 +1430,8 @@ class MeteoViewModel(
       state.copy(
         station = station,
         selectedRunwayPairIndex = 0,
+        leftRunwayEndIndex = 0,
+        rightRunwayEndIndex = 1,
         weather = initialStationWeather,
         primaryRunwayCalc = pCalc,
         reciprocalRunwayCalc = rCalc,
@@ -1400,7 +1467,7 @@ class MeteoViewModel(
               val pair = resolvedStation.runways.getOrElse(cur.selectedRunwayPairIndex) {
                 resolvedStation.runways.first()
               }
-              val (pCalc, rCalc) = computeRunwayCalcs(pair, decoded)
+              val (pCalc, rCalc) = computeBoardRunwayCalcs(resolvedStation, decoded, cur.leftRunwayEndIndex, cur.rightRunwayEndIndex, pair)
               cur.copy(
                 station = resolvedStation,
                 weather = decoded,
@@ -1592,6 +1659,7 @@ class MeteoViewModel(
 
   fun refresh() {
     fetchLiveForStation(_uiState.value.station)
+    refreshCoreAndFavoriteAirportsNow(skipActiveStation = true)
     scheduleAutoRefreshLoop()
   }
 
@@ -1656,6 +1724,8 @@ class MeteoViewModel(
           state.copy(
             station = resolved,
             selectedRunwayPairIndex = 0,
+            leftRunwayEndIndex = 0,
+            rightRunwayEndIndex = 1,
             weather = fetched.weather,
             primaryRunwayCalc = pCalc,
             reciprocalRunwayCalc = rCalc,
@@ -1697,7 +1767,7 @@ class MeteoViewModel(
             val pair = resolvedFallback.runways.getOrElse(state.selectedRunwayPairIndex) {
               resolvedFallback.runways.first()
             }
-            val (pCalc, rCalc) = computeRunwayCalcs(pair, cachedDecoded)
+            val (pCalc, rCalc) = computeBoardRunwayCalcs(resolvedFallback, cachedDecoded, state.leftRunwayEndIndex, state.rightRunwayEndIndex, pair)
             state.copy(
               station = resolvedFallback,
               weather = cachedDecoded,
@@ -1790,15 +1860,16 @@ class MeteoViewModel(
       language = current.appLanguage,
     )
     val pair = current.activeRunwayPair
-    val (pCalc, rCalc) = computeRunwayCalcs(pair, parsed)
+    val (pCalc, rCalc) = computeBoardRunwayCalcs(current.station, parsed, current.leftRunwayEndIndex, current.rightRunwayEndIndex, pair)
     val nowUtc = AviationWeatherParser.currentUtcTimeString()
     val nextTrend = recordWindObservation(current.station.icao, parsed)
     val nextHistory = recordWeatherHistory(current.station.icao, parsed)
     _uiState.update { state ->
+      val refreshedCalcs = computeBoardRunwayCalcs(state.station, parsed, state.leftRunwayEndIndex, state.rightRunwayEndIndex, pair)
       state.copy(
         weather = parsed,
-        primaryRunwayCalc = pCalc,
-        reciprocalRunwayCalc = rCalc,
+        primaryRunwayCalc = refreshedCalcs.first,
+        reciprocalRunwayCalc = refreshedCalcs.second,
         windTrend = nextTrend,
         weatherHistory24h = nextHistory,
         weatherHistoryByIcaoMap = snapshotAllHistory24h(),
@@ -1916,44 +1987,59 @@ class MeteoViewModel(
   }
 
   fun checkFavoritesWeatherNow() {
+    refreshCoreAndFavoriteAirportsNow(skipActiveStation = false)
+  }
+
+  private fun refreshCoreAndFavoriteAirportsNow(skipActiveStation: Boolean = false) {
     val stateSnapshot = _uiState.value
     val vfrSelected = stateSnapshot.alertConfig.resolvedVfrMonitoredIcaos(stateSnapshot.favoriteIcaos)
-    val targets = (stateSnapshot.favoriteIcaos + vfrSelected).distinct()
+    val allTargets = (AirportCatalog.coreTurkmenIcaos + stateSnapshot.favoriteIcaos + vfrSelected).distinct()
+    val activeIcao = stateSnapshot.station.icao.trim().uppercase()
+    val targets = if (skipActiveStation) {
+      allTargets.filterNot { it.equals(activeIcao, ignoreCase = true) }
+    } else {
+      allTargets
+    }
     if (targets.isEmpty()) return
     evaluateCachedAirportsAgainstVfr(stateSnapshot.alertConfig)
     if (!autoFetch) return
-    viewModelScope.launch {
+
+    multiAirportRefreshJob?.cancel()
+    multiAirportRefreshJob = viewModelScope.launch {
       _uiState.update { it.copy(isCheckingFavorites = true) }
-      var alertsTriggered = 0
-      targets.forEach { icao ->
-        val station = AirportCatalog.findOrDefault(icao)
-        repository.fetchLiveWeather(station, _uiState.value.serverConfig, _uiState.value.appLanguage).onSuccess { fetched ->
-          resolvedStationsByIcao[fetched.resolvedStation.icao] = fetched.resolvedStation
-          runCatching { weatherCacheRepository.saveWeather(fetched.resolvedStation, fetched.weather) }
-          val favTrend = recordWindObservation(fetched.resolvedStation.icao, fetched.weather)
-          val favHist = recordWeatherHistory(fetched.resolvedStation.icao, fetched.weather)
-          val allHistSnapshot = snapshotAllHistory24h()
-          _uiState.update { state ->
-            val updatedCache = state.mapWeatherByIcao + (fetched.resolvedStation.icao to fetched.weather)
-            val updatedStations = buildMapStationList(state.station, state.favoriteIcaos)
-            if (state.station.icao.equals(fetched.resolvedStation.icao, ignoreCase = true)) {
-              state.copy(
-                windTrend = favTrend,
-                weatherHistory24h = favHist,
-                weatherHistoryByIcaoMap = allHistSnapshot,
-                qnhTrend24h = WeatherHistoryAnalyzer.buildQnhTrend(fetched.resolvedStation.icao, favHist),
-                mapWeatherByIcao = updatedCache,
-                mapStations = updatedStations,
-              )
-            } else {
-              state.copy(
-                weatherHistoryByIcaoMap = allHistSnapshot,
-                mapWeatherByIcao = updatedCache,
-                mapStations = updatedStations,
-              )
-            }
+      val serverCfg = _uiState.value.serverConfig
+      val lang = _uiState.value.appLanguage
+      val batchResults = coroutineScope {
+        targets.map { icao ->
+          async {
+            val station = canonicalizeStation(resolvedStationsByIcao[icao] ?: AirportCatalog.findOrDefault(icao))
+            icao to repository.fetchLiveWeather(station, serverCfg, lang)
           }
-          val fired = evaluateFavoriteObservation(fetched.resolvedStation, fetched.weather)
+        }.awaitAll()
+      }
+
+      var alertsTriggered = 0
+      var loadedCount = 0
+      val freshWeatherMap = LinkedHashMap<String, DecodedWeather>()
+      var activeFavTrend: WindTrendSummary? = null
+      var activeFavHist: List<WeatherHistoryEntry>? = null
+      var activeResolvedStation: AirportStation? = null
+
+      batchResults.forEach { (icao, result) ->
+        result.onSuccess { fetched ->
+          loadedCount++
+          val canonical = canonicalizeStation(fetched.resolvedStation)
+          resolvedStationsByIcao[canonical.icao] = canonical
+          runCatching { weatherCacheRepository.saveWeather(canonical, fetched.weather) }
+          val favTrend = recordWindObservation(canonical.icao, fetched.weather)
+          val favHist = recordWeatherHistory(canonical.icao, fetched.weather)
+          freshWeatherMap[canonical.icao] = fetched.weather
+          if (canonical.icao.equals(_uiState.value.station.icao, ignoreCase = true)) {
+            activeFavTrend = favTrend
+            activeFavHist = favHist
+            activeResolvedStation = canonical
+          }
+          val fired = evaluateFavoriteObservation(canonical, fetched.weather)
           if (fired) alertsTriggered++
         }.onFailure { err ->
           CrashReporter.recordNonFatal(
@@ -1963,16 +2049,45 @@ class MeteoViewModel(
           )
         }
       }
+
+      val allHistSnapshot = snapshotAllHistory24h()
       _uiState.update { state ->
+        val updatedCache = state.mapWeatherByIcao + freshWeatherMap
+        val updatedStations = buildMapStationList(state.station, state.favoriteIcaos)
         val summaryMsg = if (alertsTriggered > 0) {
-          "Проверка станций (${targets.size}): обнаружено предупреждений — $alertsTriggered"
+          "Автообновление станций ($loadedCount/${targets.size}): предупреждений — $alertsTriggered"
         } else {
-          "Проверка станций (${targets.size}): условия в норме"
+          "Автообновление станций ($loadedCount/${targets.size}): данные актуальны"
         }
-        state.copy(
-          isCheckingFavorites = false,
-          logs = appendLog(state.logs, "INFO", summaryMsg),
-        )
+        val activeWx = freshWeatherMap[state.station.icao]
+        if (activeWx != null && activeFavTrend != null && activeFavHist != null && activeResolvedStation != null) {
+          val pair = activeResolvedStation!!.runways.getOrElse(state.selectedRunwayPairIndex) {
+            activeResolvedStation!!.runways.first()
+          }
+          val (pCalc, rCalc) = computeBoardRunwayCalcs(activeResolvedStation!!, activeWx, state.leftRunwayEndIndex, state.rightRunwayEndIndex, pair)
+          state.copy(
+            station = activeResolvedStation!!,
+            weather = activeWx,
+            primaryRunwayCalc = pCalc,
+            reciprocalRunwayCalc = rCalc,
+            windTrend = activeFavTrend!!,
+            weatherHistory24h = activeFavHist!!,
+            weatherHistoryByIcaoMap = allHistSnapshot,
+            qnhTrend24h = WeatherHistoryAnalyzer.buildQnhTrend(state.station.icao, activeFavHist!!),
+            mapWeatherByIcao = updatedCache,
+            mapStations = updatedStations,
+            isCheckingFavorites = false,
+            logs = appendLog(state.logs, "INFO", summaryMsg),
+          )
+        } else {
+          state.copy(
+            weatherHistoryByIcaoMap = allHistSnapshot,
+            mapWeatherByIcao = updatedCache,
+            mapStations = updatedStations,
+            isCheckingFavorites = false,
+            logs = appendLog(state.logs, "INFO", summaryMsg),
+          )
+        }
       }
     }
   }
@@ -2092,7 +2207,7 @@ class MeteoViewModel(
             )
           }
           val pair = resolved.runways.getOrElse(state.selectedRunwayPairIndex) { resolved.runways.first() }
-          val (pCalc, rCalc) = computeRunwayCalcs(pair, fetched.weather)
+          val (pCalc, rCalc) = computeBoardRunwayCalcs(resolved, fetched.weather, state.leftRunwayEndIndex, state.rightRunwayEndIndex, pair)
           val nowUtc = AviationWeatherParser.currentUtcTimeString()
           var updatedLogs = state.logs
           fetched.logMessages.forEach { msg ->
@@ -2158,7 +2273,7 @@ class MeteoViewModel(
             val pair = resolvedFallback.runways.getOrElse(state.selectedRunwayPairIndex) {
               resolvedFallback.runways.first()
             }
-            val (pCalc, rCalc) = computeRunwayCalcs(pair, cachedDecoded)
+            val (pCalc, rCalc) = computeBoardRunwayCalcs(resolvedFallback, cachedDecoded, state.leftRunwayEndIndex, state.rightRunwayEndIndex, pair)
             state.copy(
               station = resolvedFallback,
               weather = cachedDecoded,
@@ -2333,11 +2448,7 @@ class MeteoViewModel(
   private fun canonicalizeStation(station: AirportStation): AirportStation {
     val clean = station.icao.trim().uppercase()
     val known = AirportCatalog.findKnown(clean)
-    val base = if (known != null) {
-      known.copy(runways = station.runways.ifEmpty { known.runways })
-    } else {
-      station.copy(icao = clean)
-    }
+    val base = known ?: station.copy(icao = clean)
     return withCustomRunways(base)
   }
 
@@ -2357,6 +2468,31 @@ class MeteoViewModel(
       sourceMode = state.serverConfig.resolvedMode().name,
       favoriteCount = state.favoriteIcaos.size,
     )
+  }
+
+  private fun computeRunwayEndCalc(
+    endOption: com.example.model.RunwayEndOption,
+    weather: DecodedWeather,
+  ): RunwayCalculation = AviationWeatherParser.calculateRunwayComponents(
+    designator = endOption.designator,
+    runwayHeadingDeg = endOption.headingDeg,
+    wind = weather.wind,
+    frictionCoeff = weather.frictionCoeff,
+    rvrMeters = if (endOption.isPrimary) weather.rvrPrimaryMeters else weather.rvrReciprocalMeters,
+  )
+
+  private fun computeBoardRunwayCalcs(
+    station: AirportStation,
+    weather: DecodedWeather,
+    leftEndIdx: Int,
+    rightEndIdx: Int,
+    fallbackPair: RunwayPair,
+  ): Pair<RunwayCalculation, RunwayCalculation> {
+    val ends = station.allRunwayEnds()
+    if (ends.isEmpty()) return computeRunwayCalcs(fallbackPair, weather)
+    val leftOpt = ends[leftEndIdx.coerceIn(0, ends.lastIndex)]
+    val rightOpt = ends[rightEndIdx.coerceIn(0, ends.lastIndex)]
+    return computeRunwayEndCalc(leftOpt, weather) to computeRunwayEndCalc(rightOpt, weather)
   }
 
   private fun computeRunwayCalcs(
@@ -2698,7 +2834,7 @@ class MeteoViewModel(
         val nextStation = activeResolvedStation ?: state.station
         val nextWeather = activeFetchedWeather ?: state.weather
         val pair = nextStation.runways.getOrElse(state.selectedRunwayPairIndex) { nextStation.runways.first() }
-        val (pCalc, rCalc) = computeRunwayCalcs(pair, nextWeather)
+        val (pCalc, rCalc) = computeBoardRunwayCalcs(nextStation, nextWeather, state.leftRunwayEndIndex, state.rightRunwayEndIndex, pair)
         state.copy(
           station = nextStation,
           weather = nextWeather,
