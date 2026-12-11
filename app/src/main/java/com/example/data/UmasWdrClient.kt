@@ -401,16 +401,19 @@ class UmasWdrClient(
     val primaryUsedDirect = primaryClient.proxy == java.net.Proxy.NO_PROXY ||
       NetworkProxyHelper.resolveProxies(wdrUrl.toUri(), config).all { it == java.net.Proxy.NO_PROXY }
 
+    var primaryResponse: Triple<HttpUrl, Int, String>? = null
     var primaryError: Throwable? = null
     val primaryAttempt = runCatching {
       primaryClient.newCall(request).execute().use { resp ->
         val bodyText = decodeResponseBody(resp)
         val finalUrl = resp.request.url
         logs.add("WDR HTTP ${resp.code} (${bodyText.length} символов)")
-        if (resp.code == 407) {
-          throw java.io.IOException("Proxy Authentication Required (407)")
+        val resTriple = Triple(finalUrl, resp.code, bodyText)
+        if (resp.code == 407 || (!primaryUsedDirect && resp.code in listOf(403, 502, 503, 504))) {
+          primaryResponse = resTriple
+          throw java.io.IOException("Proxy rejected WDR request (HTTP ${resp.code})")
         }
-        Triple(finalUrl, resp.code, bodyText)
+        resTriple
       }
     }
     primaryAttempt.getOrNull()?.let { return it }
@@ -419,7 +422,7 @@ class UmasWdrClient(
     // 1. Symmetric route fallback: Proxy -> Direct OR Direct -> Forced Proxy
     if (primaryError != null && NetworkProxyHelper.isProxyOrConnectFailure(primaryError)) {
       if (!primaryUsedDirect) {
-        logs.add("Прокси недоступен для WDR -> повтор напрямую (без прокси)…")
+        logs.add("Прокси недоступен/заблокировал WDR -> повтор напрямую (без прокси)…")
         sessionRoute = SessionRoute.DIRECT
         val directTry = runCatching {
           directFallbackClient.newCall(request).execute().use { resp ->
@@ -429,7 +432,7 @@ class UmasWdrClient(
             Triple(finalUrl, resp.code, bodyText)
           }
         }
-        directTry.getOrNull()?.let { return it }
+        directTry.getOrNull()?.let { if (it.second in 200..299) return it }
       } else if (NetworkProxyHelper.hasAnyConfiguredOrSystemProxy(wdrUrl.toUri(), config)) {
         logs.add("Прямое соединение WDR не удалось -> повтор через прокси…")
         sessionRoute = SessionRoute.FORCED_PROXY
@@ -443,7 +446,7 @@ class UmasWdrClient(
             Triple(finalUrl, resp.code, bodyText)
           }
         }
-        proxyTry.getOrNull()?.let { return it }
+        proxyTry.getOrNull()?.let { if (it.second in 200..299) return it }
       }
 
       // 2. Final fallback: HttpURLConnection (supports Windows SSPI NTLM/Negotiate corporate proxies)
@@ -467,6 +470,7 @@ class UmasWdrClient(
         return Triple(wdrUrl, urlConnRes.first, urlConnRes.second)
       }
     }
+    primaryResponse?.let { return it }
     throw (primaryError ?: java.io.IOException("WDR connection failed"))
   }
 
