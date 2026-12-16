@@ -5,6 +5,9 @@ on:
     branches: [ main, master ]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build-apk:
     runs-on: ubuntu-latest
@@ -111,18 +114,101 @@ jobs:
         with:
           gradle-version: '9.3.1'
 
-      - name: Build Debug APK
+      - name: Build, Verify, and Package Android APK
         shell: bash
         run: |
           set -euo pipefail
           gradle :app:assembleDebug --no-daemon --stacktrace
-          mkdir -p "$RUNNER_TEMP/apk-out"
-          cp app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/apk-out/Meteotablo.apk"
-          ls -lh "$RUNNER_TEMP/apk-out/Meteotablo.apk"
 
-      - name: Upload APK Artifact
+          RAW_APK="app/build/outputs/apk/debug/app-debug.apk"
+          if [ ! -f "$RAW_APK" ]; then
+            echo "Built APK not found at $RAW_APK"
+            exit 1
+          fi
+
+          OUT_DIR="$RUNNER_TEMP/apk-out"
+          mkdir -p "$OUT_DIR"
+          cp "$RAW_APK" "$OUT_DIR/Meteotablo.apk"
+
+          APK_SIZE=$(stat -c%s "$OUT_DIR/Meteotablo.apk")
+          if [ "$APK_SIZE" -lt 5242880 ]; then
+            echo "APK size is unexpectedly small ($APK_SIZE bytes)"
+            exit 1
+          fi
+
+          BUILD_TOOLS_DIR="$ANDROID_SDK_ROOT/build-tools/36.0.0"
+          if [ -x "$BUILD_TOOLS_DIR/zipalign" ]; then
+            "$BUILD_TOOLS_DIR/zipalign" -c 4 "$OUT_DIR/Meteotablo.apk"
+          fi
+          if [ -x "$BUILD_TOOLS_DIR/apksigner" ]; then
+            "$BUILD_TOOLS_DIR/apksigner" verify --print-certs "$OUT_DIR/Meteotablo.apk"
+          fi
+
+          (
+            cd "$OUT_DIR"
+            sha256sum "Meteotablo.apk" > "Meteotablo.apk.sha256"
+          )
+
+          python3 - "$OUT_DIR/Meteotablo.apk" "$OUT_DIR/Meteotablo-Android-APK.zip" << 'EOF'
+          import sys
+          import zipfile
+
+          apk_path, zip_path = sys.argv[1], sys.argv[2]
+          # Use ZIP_STORED + allowZip64=False (PKZIP 2.0, flag 0x0, no data descriptors)
+          # so Android phone file managers (MIUI, Samsung, Chrome) and Windows Explorer
+          # extract the archive cleanly without Zip64/double-compression errors.
+          with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_STORED, allowZip64=False) as zf:
+              zf.write(apk_path, arcname="Meteotablo.apk")
+
+          with zipfile.ZipFile(zip_path, "r") as zf:
+              bad = zf.testzip()
+              if bad is not None:
+                  raise RuntimeError(f"Corrupt ZIP entry: {bad}")
+              infos = zf.infolist()
+              if len(infos) != 1 or (infos[0].flag_bits & 0x0008) != 0:
+                  raise RuntimeError(f"Unexpected ZIP header flags: {infos[0].flag_bits:#x}")
+
+          with zipfile.ZipFile(apk_path, "r") as apk_zf:
+              bad_apk = apk_zf.testzip()
+              if bad_apk is not None:
+                  raise RuntimeError(f"Corrupt APK entry: {bad_apk}")
+          EOF
+
+          unzip -t "$OUT_DIR/Meteotablo-Android-APK.zip"
+          ls -lh "$OUT_DIR"
+
+      - name: Upload APK Artifact (No Recompression)
         uses: actions/upload-artifact@v4
         with:
           name: Meteotablo-Android-APK
-          path: ${{ runner.temp }}/apk-out/Meteotablo.apk
+          path: |
+            ${{ runner.temp }}/apk-out/Meteotablo.apk
+            ${{ runner.temp }}/apk-out/Meteotablo.apk.sha256
+          compression-level: 0
           if-no-files-found: error
+
+      - name: Publish Direct APK & Standard ZIP to GitHub Release
+        if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || github.event_name == 'workflow_dispatch'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAG="apk-latest"
+          NOTES="Direct Android APK download (no ZIP wrapper needed) + Android/Windows-compatible standard Meteotablo-Android-APK.zip."
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --title "Meteotablo Android APK" --notes "$NOTES" --target "$GITHUB_SHA"
+          fi
+          gh release upload "$TAG" \
+            "$RUNNER_TEMP/apk-out/Meteotablo.apk" \
+            "$RUNNER_TEMP/apk-out/Meteotablo-Android-APK.zip" \
+            "$RUNNER_TEMP/apk-out/Meteotablo.apk.sha256" \
+            --clobber
+
+          RELEASE_URL="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases/tag/${TAG}"
+          {
+            echo "### Meteotablo Android APK"
+            echo "- Direct APK (no ZIP): ${RELEASE_URL}"
+            echo "- Standard ZIP (Meteotablo-Android-APK.zip, verified non-Zip64): ${RELEASE_URL}"
+          } >> "$GITHUB_STEP_SUMMARY"
