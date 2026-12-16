@@ -178,6 +178,8 @@ class ExampleRobolectricTest {
     }
 
     composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("toolbar_sections_button").performClick()
+    composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("metar_table_button").performScrollTo().performClick()
     composeTestRule.waitForIdle()
 
@@ -220,8 +222,12 @@ class ExampleRobolectricTest {
 
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("demo_button").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("toolbar_sections_button").performClick()
+    composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("toolbar_decoder_button").performScrollTo().assertIsDisplayed()
-    composeTestRule.onNodeWithTag("toolbar_source_selector").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("sections_hub_close_button").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("toolbar_source_selector").assertIsDisplayed()
     composeTestRule.onNodeWithTag("toolbar_source_selector").performClick()
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("source_mode_item_INTERNET_ONLY").performClick()
@@ -236,14 +242,16 @@ class ExampleRobolectricTest {
     composeTestRule.onNodeWithTag("taf_footer_row").assertExists()
     composeTestRule.onNodeWithTag("metar_footer_row").assertExists()
 
-    composeTestRule.onNodeWithTag("toolbar_wind_unit_toggle").performScrollTo().assertTextContains("kt", substring = true)
-    composeTestRule.onNodeWithTag("toolbar_pressure_unit_toggle").performScrollTo().assertTextContains("гПа", substring = true)
+    composeTestRule.onNodeWithTag("toolbar_wind_unit_toggle").assertTextContains("kt", substring = true)
+    composeTestRule.onNodeWithTag("toolbar_pressure_unit_toggle").assertTextContains("гПа", substring = true)
     composeTestRule.onNodeWithTag("toolbar_pressure_unit_toggle").performClick()
     composeTestRule.onNodeWithTag("toolbar_pressure_unit_toggle").assertTextContains("дм", substring = true)
     composeTestRule.onNodeWithTag("toolbar_pressure_unit_toggle").performClick()
     composeTestRule.onNodeWithTag("toolbar_pressure_unit_toggle").assertTextContains("гПа", substring = true)
     composeTestRule.waitForIdle()
 
+    composeTestRule.onNodeWithTag("toolbar_sections_button").performClick()
+    composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("metar_table_button").performScrollTo().performClick()
     composeTestRule.waitForIdle()
 
@@ -355,7 +363,9 @@ class ExampleRobolectricTest {
     }
 
     composeTestRule.waitForIdle()
-    composeTestRule.onNodeWithTag("toolbar_presets_button").performScrollTo().performClick()
+    composeTestRule.onNodeWithTag("toolbar_sections_button").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("toolbar_presets_button").performClick()
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("preset_menu_save_current").performClick()
     composeTestRule.waitForIdle()
@@ -376,8 +386,10 @@ class ExampleRobolectricTest {
     composeTestRule.waitForIdle()
     assertEquals("UTAN", vm.uiState.value.station.icao)
 
-    // Recall saved UTAA 11L/29R setup via toolbar presets menu
-    composeTestRule.onNodeWithTag("toolbar_presets_button").performScrollTo().performClick()
+    // Recall saved UTAA 11L/29R setup via toolbar presets menu inside Sections Hub
+    composeTestRule.onNodeWithTag("toolbar_sections_button").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("toolbar_presets_button").performClick()
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("preset_menu_item_$savedId").performClick()
     composeTestRule.waitForIdle()
@@ -390,7 +402,9 @@ class ExampleRobolectricTest {
     composeTestRule.onNodeWithTag("wind_center_box_11L").assertExists()
 
     // Delete via dialog management
-    composeTestRule.onNodeWithTag("toolbar_presets_button").performScrollTo().performClick()
+    composeTestRule.onNodeWithTag("toolbar_sections_button").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("toolbar_presets_button").performClick()
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("preset_menu_manage").performClick()
     composeTestRule.waitForIdle()
@@ -845,6 +859,8 @@ class ExampleRobolectricTest {
     }
 
     composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("toolbar_sections_button").performClick()
+    composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("toolbar_map_button").performScrollTo().performClick()
     composeTestRule.waitForIdle()
 
@@ -951,6 +967,8 @@ class ExampleRobolectricTest {
     composeTestRule.waitForIdle()
 
     // Open Map screen and switch raster tile styles (OSM -> Satellite -> Carto Dark)
+    composeTestRule.onNodeWithTag("toolbar_sections_button").performClick()
+    composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("toolbar_map_button").performScrollTo().performClick()
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("map_layer_ESRI_SATELLITE").performScrollTo().performClick()
@@ -1043,6 +1061,8 @@ class ExampleRobolectricTest {
     composeTestRule.waitForIdle()
 
     // Open METAR Table -> open Thresholds configuration screen
+    composeTestRule.onNodeWithTag("toolbar_sections_button").performClick()
+    composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("metar_table_button").performScrollTo().performClick()
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("metar_table_thresholds_button").performScrollTo().performClick()
@@ -1124,7 +1144,9 @@ class ExampleRobolectricTest {
     }
     composeTestRule.waitForIdle()
 
-    // Open 24h History Screen from top toolbar
+    // Open 24h History Screen from Sections Hub
+    composeTestRule.onNodeWithTag("toolbar_sections_button").performClick()
+    composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("toolbar_history_24h_button").performScrollTo().performClick()
     composeTestRule.waitForIdle()
 
@@ -1265,6 +1287,8 @@ class ExampleRobolectricTest {
 
     // My Airports is separated from the main board into a dedicated screen
     composeTestRule.onNodeWithTag("my_airports_bar").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("toolbar_sections_button").performClick()
+    composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("toolbar_my_airports_button").performScrollTo().performClick()
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("my_airports_screen").assertIsDisplayed()
@@ -1314,6 +1338,8 @@ class ExampleRobolectricTest {
     }
     composeTestRule.waitForIdle()
 
+    composeTestRule.onNodeWithTag("toolbar_sections_button").performClick()
+    composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("toolbar_my_airports_button").performScrollTo().performClick()
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("my_airports_screen").assertIsDisplayed()
@@ -1461,6 +1487,8 @@ class ExampleRobolectricTest {
     }
     composeTestRule.waitForIdle()
 
+    composeTestRule.onNodeWithTag("toolbar_sections_button").performClick()
+    composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("toolbar_export_button").performScrollTo().performClick()
     composeTestRule.waitForIdle()
 
@@ -1498,6 +1526,8 @@ class ExampleRobolectricTest {
     }
     composeTestRule.waitForIdle()
 
+    composeTestRule.onNodeWithTag("toolbar_sections_button").performClick()
+    composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("toolbar_my_airports_button").performScrollTo().performClick()
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("my_airports_screen").assertIsDisplayed()
@@ -1541,7 +1571,9 @@ class ExampleRobolectricTest {
     }
     composeTestRule.waitForIdle()
 
-    // Open QNH/QFE conversion utility directly from toolbar
+    // Open QNH/QFE conversion utility from Sections Hub
+    composeTestRule.onNodeWithTag("toolbar_sections_button").performClick()
+    composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("toolbar_pressure_utility_button").performScrollTo().performClick()
     composeTestRule.waitForIdle()
 
@@ -1586,6 +1618,8 @@ class ExampleRobolectricTest {
     composeTestRule.waitForIdle()
 
     // Toggle dual runway wind rose on main board
+    composeTestRule.onNodeWithTag("toolbar_sections_button").performClick()
+    composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("toolbar_dual_wind_rose_button").performScrollTo().performClick()
     composeTestRule.waitForIdle()
 
@@ -1637,7 +1671,9 @@ class ExampleRobolectricTest {
     }
     composeTestRule.waitForIdle()
 
-    // Open full METAR/TAF Decoder screen from toolbar
+    // Open full METAR/TAF Decoder screen from Sections Hub
+    composeTestRule.onNodeWithTag("toolbar_sections_button").performClick()
+    composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("toolbar_decoder_button").performScrollTo().performClick()
     composeTestRule.waitForIdle()
 
@@ -1718,6 +1754,8 @@ class ExampleRobolectricTest {
 
     // D3.js trends dashboard is on its own dedicated screen, not on the main board
     composeTestRule.onNodeWithTag("d3_trends_dashboard").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("toolbar_sections_button").performClick()
+    composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("toolbar_d3_trends_button").performScrollTo().performClick()
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("d3_trends_screen").assertIsDisplayed()
@@ -1891,6 +1929,8 @@ class ExampleRobolectricTest {
     }
     composeTestRule.waitForIdle()
 
+    composeTestRule.onNodeWithTag("toolbar_sections_button").performClick()
+    composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("toolbar_pressure_utility_button").performScrollTo().performClick()
     composeTestRule.waitForIdle()
 
@@ -2212,6 +2252,8 @@ class ExampleRobolectricTest {
     }
     composeTestRule.waitForIdle()
 
+    composeTestRule.onNodeWithTag("toolbar_sections_button").performClick()
+    composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("toolbar_crosswind_button").performScrollTo().performClick()
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("crosswind_calculator_dialog").assertIsDisplayed()
@@ -2254,6 +2296,8 @@ class ExampleRobolectricTest {
     }
     composeTestRule.waitForIdle()
 
+    composeTestRule.onNodeWithTag("toolbar_sections_button").performClick()
+    composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("toolbar_share_button").performScrollTo().performClick()
     composeTestRule.waitForIdle()
 

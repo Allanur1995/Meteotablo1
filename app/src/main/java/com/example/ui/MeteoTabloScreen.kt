@@ -71,7 +71,6 @@ import com.example.ui.components.FlightOpsHubScreen
 import com.example.ui.components.LogViewerDialog
 import com.example.ui.components.MetarTafFooter
 import com.example.ui.components.MeteoTopToolbar
-import com.example.ui.components.NotamDashboardSection
 import com.example.ui.components.PressureConversionUtilityDialog
 import com.example.ui.components.RunwayColumnPanel
 import com.example.ui.components.RunwayManagerDialog
@@ -85,7 +84,6 @@ import com.example.ui.theme.tr
 import com.example.viewmodel.MeteoUiState
 import com.example.viewmodel.MeteoViewModel
 import java.util.Locale
-import kotlinx.coroutines.launch
 
 @Composable
 fun MeteoTabloScreen(
@@ -235,7 +233,6 @@ fun MeteoTabloContent(
   val palette = LocalMeteoPalette.current
   val context = LocalContext.current
   val boardScrollState = rememberScrollState()
-  val boardScrollScope = androidx.compose.runtime.rememberCoroutineScope()
   var showStationDialog by remember { mutableStateOf(false) }
   var stationDialogInitialTab by remember { mutableIntStateOf(0) }
   var showLogDialog by remember { mutableStateOf(false) }
@@ -258,6 +255,8 @@ fun MeteoTabloContent(
   var showAbbreviationsScreen by remember { mutableStateOf(false) }
   var showFlightOpsHub by remember { mutableStateOf(false) }
   var showComparisonScreen by remember { mutableStateOf(false) }
+  var showNotamScreen by remember { mutableStateOf(false) }
+  var showSectionsHub by remember { mutableStateOf(false) }
 
   fun launchWeatherShareSheet() {
     val payload = WeatherExportPayload(
@@ -290,7 +289,19 @@ fun MeteoTabloContent(
     }
   }
 
-  if (showAbbreviationsScreen) {
+  if (showNotamScreen) {
+    NotamScreen(
+      station = uiState.station,
+      notices = uiState.notamNotices,
+      isLoading = uiState.isLoadingNotams,
+      statusMessage = uiState.notamStatusMessage,
+      isFullscreen = uiState.isFullscreen,
+      onRefresh = onRefreshNotams,
+      onApplyRawNotamFeed = onApplyCustomNotamFeed,
+      onBack = { showNotamScreen = false },
+      modifier = modifier,
+    )
+  } else if (showAbbreviationsScreen) {
     WeatherAbbreviationsScreen(
       isFullscreen = uiState.isFullscreen,
       onBack = { showAbbreviationsScreen = false },
@@ -385,6 +396,11 @@ fun MeteoTabloContent(
       onOpenAbbreviations = { showAbbreviationsScreen = true },
       onOpenPressureUtility = { showPressureUtility = true },
       onOpenManageRunways = { showRunwayManagerDialog = true },
+      selectedRunwayIndex = uiState.selectedRunwayPairIndex,
+      onSelectRunwayPair = onSelectRunwayPair,
+      onAddRunwayPair = onAddRunwayPair,
+      onRemoveRunwayPair = onRemoveRunwayPair,
+      onResetRunwaysToDefault = onResetRunwaysToDefault,
       modifier = modifier,
     )
     if (showStationDialog) {
@@ -696,6 +712,9 @@ fun MeteoTabloContent(
           unreadAlertCount = uiState.unreadAlertCount,
           alertsEnabled = uiState.alertConfig.enabled,
           activeSigmetCount = uiState.activeSigmets.size,
+          notamCount = uiState.notamNotices.size,
+          criticalNotamCount = uiState.notamNotices.count { it.severity == com.example.model.NotamSeverity.CRITICAL },
+          onOpenSectionsHub = { showSectionsHub = true },
           onSaveCurrentSetup = { onSaveCurrentSetup(null) },
           onApplySavedPreset = onApplySavedPreset,
           onOpenAlertsDialog = { showAlertsDialog = true },
@@ -828,10 +847,8 @@ fun MeteoTabloContent(
             }
             when (cmd.action) {
               VoiceAerodromeAction.OPEN_NOTAMS -> {
+                showNotamScreen = true
                 onRefreshNotams()
-                boardScrollScope.launch {
-                  boardScrollState.animateScrollTo(boardScrollState.maxValue)
-                }
               }
               VoiceAerodromeAction.OPEN_COMPARISON -> showComparisonScreen = true
               VoiceAerodromeAction.OPEN_TAF_FORECAST -> showDecoderScreen = true
@@ -1276,16 +1293,6 @@ fun MeteoTabloContent(
             compactMode = isCompactHeight,
           )
         }
-
-        // Real-Time NOTAM Dashboard Feed (Clickable Severity-Highlighted Cards)
-        NotamDashboardSection(
-          station = uiState.station,
-          notices = uiState.notamNotices,
-          isLoading = uiState.isLoadingNotams,
-          statusMessage = uiState.notamStatusMessage,
-          onRefresh = onRefreshNotams,
-          onApplyRawNotamFeed = onApplyCustomNotamFeed,
-        )
       }
     }
   }
@@ -1422,6 +1429,67 @@ fun MeteoTabloContent(
       isLoading = uiState.isLoadingSigmets,
       onRefresh = onRefreshSigmets,
       onDismiss = { showSigmetDialog = false },
+    )
+  }
+
+  if (showSectionsHub) {
+    SectionsHubDialog(
+      station = uiState.station,
+      notamCount = uiState.notamNotices.size,
+      criticalNotamCount = uiState.notamNotices.count { it.severity == com.example.model.NotamSeverity.CRITICAL },
+      activeSigmetCount = uiState.activeSigmets.size,
+      unreadAlertCount = uiState.unreadAlertCount,
+      favoriteCount = uiState.favoriteIcaos.size,
+      savedPresets = uiState.savedPresets,
+      showDualWindRose = showDualWindRose,
+      isFullscreen = uiState.isFullscreen,
+      onDismiss = { showSectionsHub = false },
+      onOpenNotams = {
+        showNotamScreen = true
+        onRefreshNotams()
+      },
+      onOpenMetarTable = { showMetarTable = true },
+      onOpenDecoder = { showDecoderScreen = true },
+      onOpenAbbreviations = { showAbbreviationsScreen = true },
+      onOpenCrosswindCalculator = { showCrosswindCalculator = true },
+      onToggleDualWindRose = { showDualWindRose = !showDualWindRose },
+      onOpenSigmetDialog = {
+        showSigmetDialog = true
+        onRefreshSigmets()
+      },
+      onOpenAlertsDialog = { showAlertsDialog = true },
+      onOpenMap = {
+        showMapScreen = true
+        onRefreshMapWeather()
+      },
+      onOpenRadar = { showRadarScreen = true },
+      onOpenComparison = { showComparisonScreen = true },
+      onOpenMyAirports = { showMyAirportsScreen = true },
+      onOpenD3Trends = {
+        showD3TrendsScreen = true
+        val trendIcao = uiState.selectedD3TrendIcao.ifBlank { uiState.station.icao }
+        onLoad24hHistoryForIcao(trendIcao)
+      },
+      onOpenHistory24h = {
+        showHistory24h = true
+        onLoad24hHistory(false)
+      },
+      onSaveCurrentSetup = { onSaveCurrentSetup(null) },
+      onApplySavedPreset = onApplySavedPreset,
+      onOpenManagePresets = {
+        stationDialogInitialTab = 0
+        showStationDialog = true
+      },
+      onOpenPressureUtility = { showPressureUtility = true },
+      onOpenManageRunways = { showRunwayManagerDialog = true },
+      onOpenExportDialog = { showExportDialog = true },
+      onShareWeather = { launchWeatherShareSheet() },
+      onOpenLog = { showLogDialog = true },
+      onToggleFullscreen = onToggleFullscreen,
+      onOpenAboutDialog = {
+        stationDialogInitialTab = 3
+        showStationDialog = true
+      },
     )
   }
 }

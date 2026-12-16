@@ -1204,6 +1204,8 @@ class NewFeaturesTest {
     }
     composeTestRule.waitForIdle()
 
+    composeTestRule.onNodeWithTag("toolbar_sections_button").performClick()
+    composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("toolbar_pressure_utility_button").performScrollTo().performClick()
     composeTestRule.waitForIdle()
 
@@ -1336,7 +1338,8 @@ class NewFeaturesTest {
     composeTestRule.onNodeWithTag("metar_footer_row").performScrollTo().assertIsDisplayed()
 
     // Open converter dialog and verify all 5 categories exist & work
-    composeTestRule.onNodeWithTag("toolbar_brand_title").performScrollTo()
+    composeTestRule.onNodeWithTag("toolbar_sections_button").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("toolbar_pressure_utility_button").performScrollTo().performClick()
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("pressure_utility_calc_mode_DISTANCE").performScrollTo().performClick()
@@ -1840,6 +1843,8 @@ class NewFeaturesTest {
     composeTestRule.onNodeWithTag("board_station_header_strip").performScrollTo().assertIsDisplayed()
     composeTestRule.onNodeWithTag("board_utc_clock_card").performScrollTo().assertIsDisplayed()
     composeTestRule.onNodeWithTag("snowtam_rvr_alert_banner").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("toolbar_sections_button").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("toolbar_compare_button").assertExists()
   }
 
@@ -1900,6 +1905,8 @@ class NewFeaturesTest {
     }
     composeTestRule.waitForIdle()
 
+    composeTestRule.onNodeWithTag("toolbar_sections_button").performClick()
+    composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("toolbar_crosswind_button").performScrollTo().performClick()
     composeTestRule.waitForIdle()
 
@@ -2096,6 +2103,77 @@ class NewFeaturesTest {
     composeTestRule.onNodeWithTag("crosswind_limit_warning_banner").performScrollTo().assertIsDisplayed()
     composeTestRule.onNodeWithTag("runway_crosswind_warning_left").performScrollTo().assertIsDisplayed()
     composeTestRule.onNodeWithTag("runway_crosswind_warning_right").performScrollTo().assertIsDisplayed()
+  }
+
+  @Test
+  fun settingsCustomRunwayHeadingPanelCalculatesCrosswindAndPersists() {
+    val vm = MeteoViewModel(
+      unitPreferencesStorage = InMemoryUnitPreferencesStorage(),
+      autoFetch = false,
+    )
+    vm.selectStation("UTAM")
+    // Wind from 270° at 20 kt
+    vm.applyCustomMetar(
+      rawMetar = "METAR UTAM 151000Z 27020KT CAVOK 20/05 Q1018",
+      rawTaf = "TAF UTAM 150900Z 1512/1612 27018KT CAVOK",
+    )
+
+    composeTestRule.setContent {
+      MeteoTabloTheme(isNightMode = false) {
+        MeteoTabloScreen(viewModel = vm, onFullscreenChanged = {})
+      }
+    }
+    composeTestRule.waitForIdle()
+
+    composeTestRule.onNodeWithTag("toolbar_settings_button").performClick()
+    composeTestRule.waitForIdle()
+
+    composeTestRule.onNodeWithTag("settings_custom_runways_card").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("settings_custom_runway_heading_input").performScrollTo().performTextReplacement("360")
+    composeTestRule.waitForIdle()
+
+    // Wind 270° vs heading 360° => 20.0 kt pure crosswind
+    composeTestRule.onNodeWithTag("settings_custom_runway_preview").performScrollTo().assertTextContains("20.0", substring = true)
+
+    composeTestRule.onNodeWithTag("settings_apply_custom_runway_button").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+
+    assertTrue(vm.uiState.value.station.runways.any { it.primaryHeadingDeg == 360 })
+    assertEquals(360, vm.uiState.value.primaryRunwayCalc.headingDeg)
+    assertEquals(20.0, vm.uiState.value.primaryRunwayCalc.crosswindKt, 0.2)
+  }
+
+  @Test
+  fun notamMovedOffMainBoardToSeparateSectionInsideSectionsHub() {
+    val vm = MeteoViewModel(
+      unitPreferencesStorage = InMemoryUnitPreferencesStorage(),
+      autoFetch = false,
+    )
+    vm.selectStation("UTAM")
+
+    composeTestRule.setContent {
+      MeteoTabloTheme(isNightMode = false) {
+        MeteoTabloScreen(viewModel = vm, onFullscreenChanged = {})
+      }
+    }
+    composeTestRule.waitForIdle()
+
+    // NOTAM section is no longer docked at bottom of main board
+    assertEquals(0, composeTestRule.onAllNodesWithTag("notam_dashboard_section").fetchSemanticsNodes().size)
+
+    // Open consolidated Sections Hub -> verify NOTAM tile is inside and opens dedicated NOTAM screen
+    composeTestRule.onNodeWithTag("toolbar_sections_button").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("sections_hub_dialog").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("sections_hub_notam_button").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+
+    composeTestRule.onNodeWithTag("notam_screen").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("notam_dashboard_section").performScrollTo().assertIsDisplayed()
+
+    composeTestRule.onNodeWithTag("notam_back_button").performClick()
+    composeTestRule.waitForIdle()
+    assertEquals(0, composeTestRule.onAllNodesWithTag("notam_screen").fetchSemanticsNodes().size)
   }
 }
 
