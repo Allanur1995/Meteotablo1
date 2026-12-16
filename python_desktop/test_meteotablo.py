@@ -129,6 +129,14 @@ class TestMeteoDomainAndModels(unittest.TestCase):
         self.assertEqual(dec_clrd.snowtam_token, "R88/CLRD70")
         self.assertAlmostEqual(dec_clrd.friction_coeff or 0.0, 0.70, places=2)
         self.assertEqual(dec_clrd.rwycc, 6)
+        self.assertIn("BR", dec_clrd.weather_phenomena)
+        self.assertIn("Дымка", dec_clrd.weather_phenomena)
+
+        dec_br_en = parse_metar_and_taf("METAR UTAM 090800Z 18008KT 6000 BR Q1009=", "", utam, "WDR", AppLanguage.EN)
+        self.assertEqual(dec_br_en.weather_phenomena, "BR · Mist")
+        dec_br_tk = parse_metar_and_taf("METAR UTAM 090800Z 18008KT 6000 BR Q1009=", "", utam, "WDR", AppLanguage.TK)
+        self.assertEqual(dec_br_tk.weather_phenomena, "BR · Ýeňil duman")
+        self.assertIn("дождь со снегом", dec.weather_phenomena.lower())
 
         for lang_case, expected_phen in (
             (AppLanguage.RU, "Без явлений"),
@@ -220,6 +228,9 @@ class TestMeteoDomainAndModels(unittest.TestCase):
         self.assertIn("_select_runway_slot", main_src)
         self.assertIn("class CrosswindBreakdownDialog", dialogs_src)
         self.assertIn("draw_wind_rose_dial", dialogs_src.split("def _build_crosswind_tab")[1].split("def _build_sun_tab")[0])
+        tools_hub_src = dialogs_src.split("class ToolsHubDialog")[1].split("class NotificationsDialog")[0]
+        self.assertNotIn("AUTHOR_HANDLE", tools_hub_src)
+        self.assertNotIn("COPYRIGHT_LINE", tools_hub_src)
 
         calm = WindData(direction_deg=0, speed_kt=0)
         breeze = WindData(direction_deg=120, speed_kt=10)
@@ -542,6 +553,152 @@ class TestWdrNetworkAndProxyFallback(unittest.TestCase):
             self.assertEqual(loaded["seen_airports"], ["UTAM", "UTAA", "UTAK"])
             self.assertEqual(loaded["left_rwy_idx"], 1)
             self.assertEqual(loaded["right_rwy_idx"], 0)
+
+
+class TestWorldwideAirportsAndCrosswindWarnings(unittest.TestCase):
+    def tearDown(self) -> None:
+        AirportCatalog.clear_dynamic_for_test()
+
+    def test_worldwide_airport_awc_parsing_presets_and_dynamic_persistence(self) -> None:
+        vtbd = AirportCatalog.find_known("VTBD")
+        self.assertIsNotNone(vtbd)
+        assert vtbd is not None
+        self.assertIn("Бангкок", vtbd.localized_city(AppLanguage.RU))
+        self.assertEqual(len(vtbd.runways), 2)
+        self.assertEqual(vtbd.runways[0].primary_designator, "03L")
+        self.assertEqual(vtbd.runways[0].reciprocal_designator, "21R")
+
+        # Presets like UTAA keep curated runways and Russian/Turkmen names
+        utaa_unchanged = AirportCatalog.from_awc_dict(
+            {
+                "icaoId": "UTAA",
+                "name": "ASHGABAT INTL",
+                "lat": 37.98,
+                "lon": 58.36,
+                "elev": 211,
+                "runways": [{"id": "12/30", "alignment": 120}],
+            }
+        )
+        self.assertIsNotNone(utaa_unchanged)
+        assert utaa_unchanged is not None
+        self.assertEqual(utaa_unchanged.runways[0].primary_designator, "11R")
+        self.assertEqual(utaa_unchanged.runways[0].primary_heading_deg, 118)
+
+        # Arbitrary worldwide airport WIII (Jakarta)
+        AirportCatalog.clear_dynamic_for_test()
+        wiii = AirportCatalog.from_awc_dict(
+            {
+                "icaoId": "WIII",
+                "name": "JAKARTA/SOEKARNO-HATTA INTL",
+                "lat": -6.1256,
+                "lon": 106.6558,
+                "elev": 10,
+                "runways": [
+                    {"id": "07L/25R", "alignment": 70},
+                    {"id": "07R/25L", "alignment": 71},
+                    {"id": "06/24", "alignment": 60},
+                ],
+            }
+        )
+        self.assertIsNotNone(wiii)
+        assert wiii is not None
+        self.assertEqual(wiii.localized_city(AppLanguage.EN), "Jakarta (Soekarno-Hatta)")
+        self.assertEqual(len(wiii.runways), 3)
+        self.assertEqual(wiii.runways[0].primary_designator, "07L")
+        self.assertEqual(wiii.runways[0].reciprocal_designator, "25R")
+        self.assertEqual(wiii.runways[0].primary_heading_deg, 70)
+        self.assertEqual(wiii.elevation_meters, 10)
+        self.assertAlmostEqual(wiii.latitude, -6.1256, places=3)
+
+        # Dynamic round-trip persistence
+        exported = AirportCatalog.export_dynamic_dicts()
+        AirportCatalog.clear_dynamic_for_test()
+        self.assertIsNone(AirportCatalog.find_known("WIII"))
+        AirportCatalog.load_dynamic_dicts(exported)
+        reloaded = AirportCatalog.find_known("WIII")
+        self.assertIsNotNone(reloaded)
+        assert reloaded is not None
+        self.assertEqual(len(reloaded.runways), 3)
+        self.assertEqual(reloaded.elevation_meters, 10)
+
+    def test_repository_enriches_worldwide_station_before_solar_and_qfe(self) -> None:
+        from unittest.mock import patch
+        from meteo_models import DataSourceMode
+        from meteo_network import HttpResponseData
+
+        AirportCatalog.clear_dynamic_for_test()
+        repo = MeteoRepository()
+        cfg = ServerConfig(proxy_mode=ProxyMode.DIRECT, source_mode=DataSourceMode.INTERNET_ONLY)
+
+        airport_json = json.dumps([
+            {
+                "icaoId": "WIII",
+                "name": "JAKARTA/SOEKARNO-HATTA INTL",
+                "lat": -6.1256,
+                "lon": 106.6558,
+                "elev": 10,
+                "runways": [
+                    {"id": "07L/25R", "alignment": 70},
+                    {"id": "07R/25L", "alignment": 71},
+                ],
+            }
+        ])
+        metar_json = json.dumps([
+            {
+                "icaoId": "WIII",
+                "rawOb": "METAR WIII 150600Z 16018G28KT 8000 SCT020 30/24 Q1010",
+                "lat": -6.1256,
+                "lon": 106.6558,
+                "elev": 10,
+                "name": "JAKARTA/SOEKARNO-HATTA INTL",
+            }
+        ])
+        taf_json = json.dumps([
+            {
+                "icaoId": "WIII",
+                "rawTAF": "TAF WIII 150500Z 1506/1612 16014KT 9999 SCT025",
+            }
+        ])
+
+        def fake_exec(url: str, _cfg: ServerConfig, **_kwargs) -> HttpResponseData:
+            if "/api/data/airport" in url:
+                return HttpResponseData(url, 200, b"", airport_json, "Direct", {})
+            if "/api/data/metar" in url:
+                return HttpResponseData(url, 200, b"", metar_json, "Direct", {})
+            if "/api/data/taf" in url:
+                return HttpResponseData(url, 200, b"", taf_json, "Direct", {})
+            return HttpResponseData(url, 404, b"", "", "Direct", {})
+
+        with patch.object(repo.executor, "execute_with_fallback", side_effect=fake_exec):
+            placeholder = AirportCatalog.find_or_default("WIII")
+            outcomes, _logs = repo.fetch_stations_batch([placeholder], cfg, AppLanguage.RU)
+
+        oc = outcomes["WIII"]
+        self.assertIsNotNone(oc.weather)
+        self.assertIsNotNone(oc.resolved_station)
+        assert oc.weather is not None
+        assert oc.resolved_station is not None
+        self.assertEqual(oc.resolved_station.city, "Jakarta (Soekarno-Hatta)")
+        self.assertEqual(len(oc.resolved_station.runways), 2)
+        self.assertEqual(oc.resolved_station.runways[0].primary_designator, "07L")
+
+        # Verify sunrise/sunset uses Jakarta coordinates (-6.1256, 106.6558), NOT Mary (37.62, 61.89)
+        expected_sun = SolarCalculator.calculate(-6.1256, 106.6558)
+        mary_sun = SolarCalculator.calculate(37.621667, 61.896667)
+        self.assertEqual(oc.weather.sunrise_utc, expected_sun["sunrise"])
+        self.assertEqual(oc.weather.sunset_utc, expected_sun["sunset"])
+        self.assertNotEqual(oc.weather.sunrise_utc, mary_sun["sunrise"])
+        # QFE near sea level (10m) is ~1009 hPa, not Mary's 222m (~984 hPa)
+        self.assertGreater(oc.weather.qfe_hpa or 0, 1005)
+
+    def test_crosswind_warning_ui_elements_present_and_gust_aware(self) -> None:
+        main_src = (Path(__file__).resolve().parent / "meteotablo.py").read_text(encoding="utf-8")
+        rose_src = (Path(__file__).resolve().parent / "meteo_wind_rose.py").read_text(encoding="utf-8")
+        self.assertIn("left_xw_warn", main_src)
+        self.assertIn("right_xw_warn", main_src)
+        self.assertIn("gust_xw", main_src)
+        self.assertIn("gust_xw", rose_src)
+        self.assertIn("xw_breach", rose_src)
 
 
 if __name__ == "__main__":

@@ -23,11 +23,34 @@ data class PublicTafDto(
   @Json(name = "issueTime") val issueTime: Long? = null,
 )
 
+data class AwcAirportRunwayDto(
+  @Json(name = "id") val id: String? = null,
+  @Json(name = "dimension") val dimension: String? = null,
+  @Json(name = "surface") val surface: String? = null,
+  @Json(name = "alignment") val alignment: Int? = null,
+)
+
+data class AwcAirportDto(
+  @Json(name = "icaoId") val icaoId: String? = null,
+  @Json(name = "iataId") val iataId: String? = null,
+  @Json(name = "name") val name: String? = null,
+  @Json(name = "lat") val lat: Double? = null,
+  @Json(name = "lon") val lon: Double? = null,
+  @Json(name = "elev") val elev: Double? = null,
+  @Json(name = "runways") val runways: List<AwcAirportRunwayDto>? = null,
+)
+
 /**
  * Retrofit service interface for fetching live and historical aviation weather data (METAR / TAF)
  * from public APIs (aviationweather.gov JSON endpoints and NOAA/VATSIM plain-text feeds).
  */
 interface PublicAviationWeatherApi {
+
+  @GET("api/data/airport")
+  suspend fun getAirports(
+    @Query("ids") ids: String,
+    @Query("format") format: String = "json",
+  ): Response<List<AwcAirportDto>>
 
   @GET("api/data/metar")
   suspend fun getMetars(

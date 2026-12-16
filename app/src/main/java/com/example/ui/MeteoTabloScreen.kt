@@ -923,23 +923,53 @@ fun MeteoTabloContent(
           }
         }
 
-        // Aircraft Maximum Crosswind Threshold Warning Banner
-        val activeWindComponents = remember(uiState.primaryRunwayCalc.headingDeg, uiState.weather.wind) {
+        // Aircraft Maximum Crosswind Threshold Warning Banner (checks BOTH left & right selected runways)
+        val leftWindComp = remember(uiState.primaryRunwayCalc.headingDeg, uiState.weather.wind) {
           calculateRunwayWindComponents(uiState.primaryRunwayCalc.headingDeg, uiState.weather.wind)
         }
-        val crosswindExceeded = uiState.alertConfig.isCrosswindExceeded(
+        val rightWindComp = remember(uiState.reciprocalRunwayCalc.headingDeg, uiState.weather.wind) {
+          calculateRunwayWindComponents(uiState.reciprocalRunwayCalc.headingDeg, uiState.weather.wind)
+        }
+        val leftXwExceeded = uiState.alertConfig.isCrosswindExceeded(
           crosswindKt = uiState.primaryRunwayCalc.crosswindKt,
-          gustCrosswindKt = activeWindComponents.gustCrosswindKt,
+          gustCrosswindKt = leftWindComp.gustCrosswindKt,
         )
+        val rightXwExceeded = uiState.alertConfig.isCrosswindExceeded(
+          crosswindKt = uiState.reciprocalRunwayCalc.crosswindKt,
+          gustCrosswindKt = rightWindComp.gustCrosswindKt,
+        )
+        val crosswindExceeded = leftXwExceeded || rightXwExceeded
         val activeCrosswindLimitKt = if (uiState.alertConfig.crosswindWarningEnabled) {
           uiState.alertConfig.maxCrosswindKt
         } else {
           null
         }
         AnimatedVisibility(visible = crosswindExceeded) {
-          val crossVal = UnitConverter.convertWindFromKnots(uiState.primaryRunwayCalc.crosswindKt, uiState.windUnit)
+          val worstPair = when {
+            leftXwExceeded && rightXwExceeded -> {
+              val leftPeak = maxOf(uiState.primaryRunwayCalc.crosswindKt, leftWindComp.gustCrosswindKt ?: 0.0)
+              val rightPeak = maxOf(uiState.reciprocalRunwayCalc.crosswindKt, rightWindComp.gustCrosswindKt ?: 0.0)
+              val rwyLabel = listOf(uiState.primaryRunwayCalc.designator, uiState.reciprocalRunwayCalc.designator).distinct().joinToString("/")
+              if (rightPeak > leftPeak) {
+                Triple(rwyLabel, uiState.reciprocalRunwayCalc.crosswindKt, rightWindComp.gustCrosswindKt)
+              } else {
+                Triple(rwyLabel, uiState.primaryRunwayCalc.crosswindKt, leftWindComp.gustCrosswindKt)
+              }
+            }
+            rightXwExceeded -> Triple(
+              uiState.reciprocalRunwayCalc.designator,
+              uiState.reciprocalRunwayCalc.crosswindKt,
+              rightWindComp.gustCrosswindKt,
+            )
+            else -> Triple(
+              uiState.primaryRunwayCalc.designator,
+              uiState.primaryRunwayCalc.crosswindKt,
+              leftWindComp.gustCrosswindKt,
+            )
+          }
+          val crossVal = UnitConverter.convertWindFromKnots(worstPair.second, uiState.windUnit)
           val limitVal = UnitConverter.convertWindFromKnots(uiState.alertConfig.maxCrosswindKt.toDouble(), uiState.windUnit)
-          val gustNote = activeWindComponents.gustCrosswindKt?.let { gKt ->
+          val gustNote = worstPair.third?.let { gKt ->
             if (gKt > uiState.alertConfig.maxCrosswindKt + 0.05) {
               String.format(
                 Locale.US,
@@ -974,7 +1004,7 @@ fun MeteoTabloContent(
                   "GAPDAL ŞEMAL ÇÄKDEN GEÇDI (%s · UGZ %s): %.1f%s %s > çäk %.0f %s",
                 ),
                 uiState.alertConfig.resolvedAircraftName(uiState.appLanguage),
-                uiState.primaryRunwayCalc.designator,
+                worstPair.first,
                 crossVal,
                 gustNote,
                 uiState.windUnit.localizedLabel(uiState.appLanguage),

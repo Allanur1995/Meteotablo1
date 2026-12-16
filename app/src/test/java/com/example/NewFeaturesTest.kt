@@ -1943,6 +1943,160 @@ class NewFeaturesTest {
 
     assertEquals("UTAK", vm.uiState.value.station.icao)
   }
+
+  @Test
+  fun weatherPhenomenaDecodingCoversMistAndCompoundTokens() {
+    val utam = AirportCatalog.findKnown("UTAM")!!
+    val ruBr = AviationWeatherParser.parse(
+      rawMetarInput = "METAR UTAM 130500Z 06008KT 6000 BR OVC020 01/M00 Q1033=",
+      rawTafInput = "",
+      station = utam,
+      sourceLabel = "TEST",
+      language = com.example.model.AppLanguage.RU,
+    )
+    assertTrue(ruBr.weatherPhenomena.contains("Дымка", ignoreCase = true))
+    assertTrue(ruBr.weatherPhenomena.contains("BR"))
+
+    val enCompound = AviationWeatherParser.parse(
+      rawMetarInput = "METAR UTAM 041800Z 12014KT 2500 -RASN BKN008 04/02 Q1015=",
+      rawTafInput = "",
+      station = utam,
+      sourceLabel = "TEST",
+      language = com.example.model.AppLanguage.EN,
+    )
+    assertTrue(enCompound.weatherPhenomena.contains("rain and snow", ignoreCase = true))
+    assertTrue(enCompound.weatherPhenomena.contains("-RASN"))
+  }
+
+  @Test
+  fun worldwideAirportResolutionFetchesRunwaysCityCoordsAndAccurateSolar() = kotlinx.coroutines.runBlocking {
+    AirportCatalog.clearDynamicForTest()
+    try {
+      val fakeService = object : com.example.network.AviationWeatherGovService {
+        override suspend fun fetchAirports(
+          icaoIds: String,
+          format: String,
+        ): retrofit2.Response<List<com.example.network.AwcAirportDto>> {
+          return retrofit2.Response.success(
+            listOf(
+              com.example.network.AwcAirportDto(
+                icaoId = "WIII",
+                name = "JAKARTA/SOEKARNO-HATTA INTL",
+                lat = -6.1256,
+                lon = 106.6558,
+                elev = 10.0,
+                runways = listOf(
+                  com.example.network.AwcAirportRunwayDto(id = "07L/25R", alignment = 70),
+                  com.example.network.AwcAirportRunwayDto(id = "07R/25L", alignment = 71),
+                ),
+              ),
+            ),
+          )
+        }
+
+        override suspend fun fetchMetar(
+          icaoIds: String,
+          format: String,
+          hours: Int?,
+        ): retrofit2.Response<List<com.example.network.AwcMetarDto>> {
+          return retrofit2.Response.success(
+            listOf(
+              com.example.network.AwcMetarDto(
+                icaoId = "WIII",
+                rawOb = "METAR WIII 150600Z 16022KT 8000 SCT020 30/24 Q1010",
+                lat = -6.1256,
+                lon = 106.6558,
+                elev = 10,
+                name = "JAKARTA/SOEKARNO-HATTA INTL",
+              ),
+            ),
+          )
+        }
+
+        override suspend fun fetchTaf(
+          icaoIds: String,
+          format: String,
+          hours: Int?,
+        ): retrofit2.Response<List<com.example.network.AwcTafDto>> {
+          return retrofit2.Response.success(
+            listOf(
+              com.example.network.AwcTafDto(
+                icaoId = "WIII",
+                rawTaf = "TAF WIII 150500Z 1506/1612 16014KT 9999 SCT025",
+              ),
+            ),
+          )
+        }
+      }
+
+      val repo = com.example.data.AviationWeatherGovRepository(service = fakeService)
+      val result = repo.fetchMetarAndTaf("WIII").getOrThrow()
+
+      assertEquals("Jakarta (Soekarno-Hatta)", result.station.city)
+      assertEquals(2, result.station.runways.size)
+      assertEquals("07L", result.station.runways[0].primaryDesignator)
+      assertEquals("25R", result.station.runways[0].reciprocalDesignator)
+      assertEquals(70, result.station.runways[0].primaryHeadingDeg)
+      assertEquals(10, result.station.elevationMeters)
+
+      val expectedSolar = com.example.domain.SolarCalculator.calculateSunriseSunset(
+        latitude = -6.1256,
+        longitude = 106.6558,
+        utcOffsetHours = 0,
+        appendZuluSuffix = true,
+      )
+      val marySolar = com.example.domain.SolarCalculator.calculateSunriseSunset(
+        latitude = 37.621667,
+        longitude = 61.896667,
+        utcOffsetHours = 0,
+        appendZuluSuffix = true,
+      )
+      val decoded = result.decodedWeather!!
+      assertEquals(expectedSolar.sunriseLocal, decoded.sunriseLocal)
+      assertEquals(expectedSolar.sunsetLocal, decoded.sunsetLocal)
+      assertFalse(decoded.sunriseLocal == marySolar.sunriseLocal)
+
+      // Curated presets stay intact
+      assertTrue(AirportCatalog.isPreset("UTAA"))
+      assertTrue(AirportCatalog.findKnown("VTBD")!!.runways.size >= 2)
+    } finally {
+      AirportCatalog.clearDynamicForTest()
+    }
+  }
+
+  @Test
+  fun crosswindWarningIndicatorsAppearOnBothRunwayDialsAndBannerWhenExceeded() {
+    val vm = MeteoViewModel(
+      unitPreferencesStorage = InMemoryUnitPreferencesStorage(),
+      autoFetch = false,
+    )
+    vm.selectStation("UTAM")
+    vm.updateAlertConfig(
+      WeatherAlertConfig(
+        crosswindWarningEnabled = true,
+        aircraftTypeId = AircraftTypePreset.CESSNA_172.id,
+        maxCrosswindKt = 15,
+      ),
+    )
+    // Pure crosswind to 354/174 runways: 270 deg at 14G26KT -> steady XW ~14kt (safe), gust XW ~26kt (> 15kt limit!)
+    vm.applyCustomMetar(
+      rawMetar = "METAR UTAM 150600Z 27014G26KT 9999 CAVOK 22/08 Q1015",
+      rawTaf = "TAF UTAM 150500Z 1506/1606 27015KT CAVOK",
+    )
+
+    composeTestRule.setContent {
+      MeteoTabloTheme(isNightMode = false) {
+        androidx.compose.foundation.layout.Box(modifier = Modifier.size(1000.dp, 860.dp)) {
+          MeteoTabloScreen(viewModel = vm, onFullscreenChanged = {})
+        }
+      }
+    }
+    composeTestRule.waitForIdle()
+
+    composeTestRule.onNodeWithTag("crosswind_limit_warning_banner").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("runway_crosswind_warning_left").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("runway_crosswind_warning_right").performScrollTo().assertIsDisplayed()
+  }
 }
 
 

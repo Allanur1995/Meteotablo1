@@ -567,9 +567,9 @@ private fun DualRunwayCompassCanvas(
         drawPath(chevron, color = palette.headwindPositive)
       }
 
-      // Designator badges at both runway ends (top = heading, bottom = reciprocal)
+      // Real-world aviation threshold markings: designator sits at the approach threshold (hdg + 90°, e.g. 35L at South for 354°)
       val drawEndLabel: (String, Int, Boolean) -> Unit = { designator, hdg, isBest ->
-        val rad = (hdg - 90.0) * PI / 180.0
+        val rad = (hdg + 90.0) * PI / 180.0
         val posR = radius * 0.67f
         val px = cx + posR * cos(rad).toFloat()
         val py = cy + posR * sin(rad).toFloat()

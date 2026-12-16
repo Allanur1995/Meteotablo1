@@ -2737,17 +2737,9 @@ class ToolsHubDialog(tk.Toplevel):
             fg=pal.text_primary,
             font=(UI_FONT, 13, "bold"),
         ).pack(side="left")
-        tk.Label(
-            hdr,
-            text=f"{APP_TITLE} v{APP_VERSION} · {AUTHOR_HANDLE}",
-            bg=pal.surface,
-            fg=pal.metar_amber,
-            font=(MONO_FONT, 11, "bold"),
-        ).pack(side="right")
 
         foot = tk.Frame(self, bg=pal.bg)
         foot.pack(side="bottom", fill="x", padx=12, pady=(4, 10))
-        tk.Label(foot, text=f"{APP_TITLE} v{APP_VERSION} · {COPYRIGHT_LINE}", bg=pal.bg, fg=pal.text_muted, font=(UI_FONT, 10, "bold")).pack(side="left")
         tk.Button(
             foot,
             text=pick(lang, "Закрыть", "Close", "Ýap"),

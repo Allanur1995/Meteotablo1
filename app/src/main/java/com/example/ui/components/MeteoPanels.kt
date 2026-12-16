@@ -1148,6 +1148,18 @@ fun RunwayColumnPanel(
   val allRunwayEnds = remember(station) { station.allRunwayEnds() }
   val headerTag = if (isPrimarySelector) "runway_dropdown_button" else "right_runway_dropdown_button"
   val sidePrefix = if (isPrimarySelector) "left" else "right"
+  val gustCrosswindKt = remember(weather.wind, calculation.headingDeg) {
+    weather.wind.gustKt?.let { gust ->
+      if (weather.wind.isVariable || weather.wind.directionDeg == null) {
+        gust.toDouble()
+      } else {
+        kotlin.math.abs(gust * kotlin.math.sin((weather.wind.directionDeg - calculation.headingDeg) * Math.PI / 180.0))
+      }
+    }
+  }
+  val peakCrosswindKt = maxOf(calculation.crosswindKt, gustCrosswindKt ?: 0.0)
+  val crosswindExceeded = maxCrosswindKt != null && peakCrosswindKt > maxCrosswindKt + 0.05
+  val crosswindCaution = maxCrosswindKt != null && !crosswindExceeded && peakCrosswindKt >= maxCrosswindKt * 0.75
 
   Column(
     horizontalAlignment = Alignment.CenterHorizontally,
@@ -1166,14 +1178,18 @@ fun RunwayColumnPanel(
           .testTag(headerTag)
           .heightIn(min = if (compactMode) 28.dp else 36.dp)
           .clip(RoundedCornerShape(3.dp))
-          .background(palette.fieldBackground)
-          .border(1.dp, palette.border, RoundedCornerShape(3.dp))
+          .background(if (crosswindExceeded) palette.tailwindNegative.copy(alpha = 0.14f) else palette.fieldBackground)
+          .border(
+            width = if (crosswindExceeded) 1.5.dp else 1.dp,
+            color = if (crosswindExceeded) palette.tailwindNegative else if (crosswindCaution) palette.metarAmber else palette.border,
+            shape = RoundedCornerShape(3.dp),
+          )
           .clickable { dropdownExpanded = true }
           .padding(horizontal = 10.dp, vertical = if (compactMode) 3.dp else 5.dp),
       ) {
         Text(
           text = String.format(Locale.US, "%s %s · %03d°", station.icao, calculation.designator, calculation.headingDeg),
-          color = palette.textPrimary,
+          color = if (crosswindExceeded) palette.tailwindNegative else palette.textPrimary,
           fontSize = 13.sp,
           fontWeight = FontWeight.SemiBold,
         )
@@ -1289,12 +1305,86 @@ fun RunwayColumnPanel(
       }
     }
 
+    if ((crosswindExceeded || crosswindCaution) && maxCrosswindKt != null) {
+      val warnColor = if (crosswindExceeded) palette.tailwindNegative else palette.metarAmber
+      val peakDisp = UnitConverter.convertWindFromKnots(peakCrosswindKt, windUnit)
+      val limitDisp = UnitConverter.convertWindFromKnots(maxCrosswindKt.toDouble(), windUnit)
+      val unitLbl = windUnit.localizedLabel(lang)
+      val isGustTriggered = gustCrosswindKt != null && gustCrosswindKt > calculation.crosswindKt + 0.05 && gustCrosswindKt > maxCrosswindKt + 0.05
+      val warnText = if (crosswindExceeded) {
+        if (isGustTriggered) {
+          String.format(
+            Locale.US,
+            tr(
+              "ПРЕВЫШЕН БОК. (ПОРЫВ): %.1f > %.0f %s",
+              "XW EXCEEDED (GUST): %.1f > %.0f %s",
+              "GAPDAL ÇÄKDEN GEÇDI (GÜÝÇ.): %.1f > %.0f %s",
+            ),
+            peakDisp,
+            limitDisp,
+            unitLbl,
+          )
+        } else {
+          String.format(
+            Locale.US,
+            tr(
+              "ПРЕВЫШЕН БОК. ВЕТЕР: %.1f > %.0f %s",
+              "CROSSWIND EXCEEDED: %.1f > %.0f %s",
+              "GAPDAL ŞEMAL ÇÄKDEN GEÇDI: %.1f > %.0f %s",
+            ),
+            peakDisp,
+            limitDisp,
+            unitLbl,
+          )
+        }
+      } else {
+        String.format(
+          Locale.US,
+          tr(
+            "БОК. ВНИМАНИЕ: %.1f / %.0f %s",
+            "CROSSWIND CAUTION: %.1f / %.0f %s",
+            "GAPDAL ÜNS: %.1f / %.0f %s",
+          ),
+          peakDisp,
+          limitDisp,
+          unitLbl,
+        )
+      }
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
+        modifier = Modifier
+          .fillMaxWidth()
+          .testTag("runway_crosswind_warning_${sidePrefix}")
+          .padding(bottom = 3.dp)
+          .background(warnColor.copy(alpha = 0.16f), RoundedCornerShape(3.dp))
+          .border(1.dp, warnColor, RoundedCornerShape(3.dp))
+          .padding(horizontal = 6.dp, vertical = 2.dp),
+      ) {
+        Icon(
+          imageVector = Icons.Filled.WarningAmber,
+          contentDescription = warnText,
+          tint = warnColor,
+          modifier = Modifier.size(14.dp),
+        )
+        Text(
+          text = warnText,
+          color = warnColor,
+          fontSize = 10.sp,
+          fontWeight = FontWeight.ExtraBold,
+        )
+      }
+    }
+
     // Wind Rose Dial Box
     Box(
       contentAlignment = Alignment.Center,
       modifier = Modifier
         .fillMaxWidth()
-        .border(1.dp, palette.border)
+        .border(
+          width = if (crosswindExceeded) 2.dp else if (crosswindCaution) 1.5.dp else 1.dp,
+          color = if (crosswindExceeded) palette.tailwindNegative else if (crosswindCaution) palette.metarAmber else palette.border,
+        )
         .background(palette.panelSurface),
     ) {
       RunwayWindRose(
@@ -1540,12 +1630,12 @@ fun CenterWeatherPanel(
   modifier: Modifier = Modifier,
 ) {
   val palette = LocalMeteoPalette.current
-  val sunTimes = remember(station?.latitude, station?.longitude, station?.utcOffsetHours) {
+  val sunTimes = remember(station?.latitude, station?.longitude) {
     station?.let {
       com.example.domain.SolarCalculator.calculateSunriseSunset(
         latitude = it.latitude,
         longitude = it.longitude,
-        utcOffsetHours = it.utcOffsetHours,
+        utcOffsetHours = 0,
         appendZuluSuffix = true,
       )
     }

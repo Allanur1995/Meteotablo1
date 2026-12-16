@@ -281,22 +281,17 @@ DataSourceMode.AUTO_IP_FIRST -> {
       logs = logs,
     )
     if (awcCandidate != null) {
-      val known = AirportCatalog.findKnown(awcCandidate.icao)
-      val approxUtcOffset = kotlin.math.round(clampedLon / 15.0).toInt().coerceIn(-12, 14)
-      val cityLabel = cleanLabel?.let { "$it (бл. ${awcCandidate.icao} · ${awcCandidate.distanceKm.toInt()} км)" }
-        ?: known?.city
-        ?: String.format(java.util.Locale.US, "%.2f°, %.2f°", clampedLat, clampedLon)
-      val matchedStation = known?.copy(city = cityLabel) ?: AirportStation(
+      val resolvedStation = AirportCatalog.buildResolvedStation(
         icao = awcCandidate.icao,
-        name = awcCandidate.name ?: "${awcCandidate.icao} Airfield",
-        city = cityLabel,
-        latitude = awcCandidate.stationLat ?: clampedLat,
-        longitude = awcCandidate.stationLon ?: clampedLon,
-        elevationMeters = awcCandidate.elevationMeters ?: 50,
-        utcOffsetHours = approxUtcOffset,
-        timezoneLabel = if (approxUtcOffset >= 0) "UTC+$approxUtcOffset" else "UTC$approxUtcOffset",
-        runways = listOf(com.example.model.RunwayPair("36", 360, "18", 180)),
+        rawName = awcCandidate.name,
+        lat = awcCandidate.stationLat,
+        lon = awcCandidate.stationLon,
+        elevMeters = awcCandidate.elevationMeters,
+        runways = awcCandidate.runways,
       )
+      val cityLabel = cleanLabel?.let { "$it (бл. ${awcCandidate.icao} · ${awcCandidate.distanceKm.toInt()} км)" }
+        ?: resolvedStation.city
+      val matchedStation = resolvedStation.copy(city = cityLabel)
       val decoded = AviationWeatherParser.parse(
         rawMetarInput = awcCandidate.rawMetar,
         rawTafInput = awcCandidate.rawTaf ?: "TAF ${matchedStation.icao} — нет данных",
@@ -394,17 +389,18 @@ DataSourceMode.AUTO_IP_FIRST -> {
         )
       } ?: return null to "Нет актуального METAR для $icao на интернет-сайтах"
 
-      var resolvedStation = station
-      if (response.resolvedLat != null &&
-        response.resolvedLon != null &&
-        AirportCatalog.presets.none { it.icao == icao }
-      ) {
-        resolvedStation = resolvedStation.copy(
-          latitude = response.resolvedLat,
-          longitude = response.resolvedLon,
-          elevationMeters = response.resolvedElevMeters ?: resolvedStation.elevationMeters,
-          name = response.resolvedName ?: resolvedStation.name,
+      val resolvedStation = if (!AirportCatalog.isPreset(icao)) {
+        AirportCatalog.buildResolvedStation(
+          icao = icao,
+          rawName = response.resolvedName,
+          lat = response.resolvedLat,
+          lon = response.resolvedLon,
+          elevMeters = response.resolvedElevMeters,
+          runways = response.resolvedRunways,
+          fallback = station,
         )
+      } else {
+        station
       }
 
       val finalTaf = response.rawTaf ?: "TAF $icao — нет данных"

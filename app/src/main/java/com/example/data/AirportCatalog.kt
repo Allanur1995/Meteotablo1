@@ -204,7 +204,8 @@ object AirportCatalog {
     // Asia & Pacific
     AirportStation("VIDP", "Indira Gandhi International", "Дели", 28.5562, 77.1000, 237, 5, "Дели", listOf(RunwayPair("11R", 111, "29L", 291))),
     AirportStation("VABB", "Chhatrapati Shivaji", "Мумбаи", 19.0896, 72.8656, 11, 5, "Дели", listOf(RunwayPair("09", 90, "27", 270))),
-    AirportStation("VTBS", "Suvarnabhumi", "Бангкок", 13.6900, 100.7501, 2, 7, "Бангкок", listOf(RunwayPair("01L", 15, "19R", 195))),
+    AirportStation("VTBS", "Suvarnabhumi", "Бангкок", 13.6900, 100.7501, 2, 7, "Бангкок", listOf(RunwayPair("01L", 15, "19R", 195), RunwayPair("01R", 15, "19L", 195))),
+    AirportStation("VTBD", "Don Mueang International", "Бангкок (Донмыанг)", 13.9111, 100.6051, 6, 7, "Бангкок", listOf(RunwayPair("03L", 29, "21R", 209), RunwayPair("03R", 28, "21L", 208))),
     AirportStation("WSSS", "Singapore Changi", "Сингапур", 1.3644, 103.9915, 7, 8, "Сингапур", listOf(RunwayPair("02L", 23, "20R", 203))),
     AirportStation("VHHH", "Hong Kong International", "Гонконг", 22.3080, 113.9185, 9, 8, "Гонконг", listOf(RunwayPair("07L", 74, "25R", 254))),
     AirportStation("ZBAA", "Beijing Capital", "Пекин", 40.0799, 116.6031, 35, 8, "Пекин", listOf(RunwayPair("01", 10, "19", 190))),
@@ -221,11 +222,82 @@ object AirportCatalog {
     AirportStation("CYYZ", "Toronto Pearson", "Торонто", 43.6777, -79.6248, 173, -5, "EST", listOf(RunwayPair("05", 47, "23", 227))),
   )
 
-  val allStations: List<AirportStation> = (presets + extendedDatabase).distinctBy { it.icao }
+  private val dynamicStations = java.util.concurrent.ConcurrentHashMap<String, AirportStation>()
+  private val presetIcaos: Set<String> = presets.map { it.icao }.toSet()
+
+  val allStations: List<AirportStation>
+    get() = (presets + dynamicStations.values + extendedDatabase).distinctBy { it.icao }
+
+  fun isPreset(icao: String): Boolean = icao.trim().uppercase() in presetIcaos
+
+  fun findPreset(icao: String): AirportStation? {
+    val clean = icao.trim().uppercase()
+    return presets.firstOrNull { it.icao == clean }
+  }
+
+  fun findStaticExtended(icao: String): AirportStation? {
+    val clean = icao.trim().uppercase()
+    return extendedDatabase.firstOrNull { it.icao == clean }
+  }
+
+  fun registerDynamic(station: AirportStation): AirportStation {
+    val clean = station.icao.trim().uppercase()
+    if (clean.length != 4) return station
+    if (isPreset(clean)) {
+      return findPreset(clean) ?: station
+    }
+    if (isPlaceholderStation(station)) return station
+    val normalized = station.copy(icao = clean)
+    val existing = dynamicStations[clean]
+    val merged = if (existing != null) {
+      normalized.copy(
+        runways = if (normalized.runways.isEmpty() || (isDefaultRunwayList(normalized.runways) && !isDefaultRunwayList(existing.runways))) {
+          existing.runways
+        } else {
+          normalized.runways
+        },
+        city = if (normalized.city.equals(clean, ignoreCase = true) && !existing.city.equals(clean, ignoreCase = true)) {
+          existing.city
+        } else {
+          normalized.city
+        },
+        name = if (normalized.name.startsWith("$clean ") && !existing.name.startsWith("$clean ")) {
+          existing.name
+        } else {
+          normalized.name
+        },
+      )
+    } else {
+      normalized
+    }
+    dynamicStations[clean] = merged
+    return merged
+  }
+
+  fun clearDynamicForTest() {
+    dynamicStations.clear()
+  }
+
+  fun isDefaultRunwayList(runways: List<RunwayPair>): Boolean =
+    runways.size == 1 &&
+      runways.first().primaryDesignator == "36" &&
+      runways.first().reciprocalDesignator == "18"
+
+  fun isPlaceholderStation(station: AirportStation): Boolean {
+    val clean = station.icao.trim().uppercase()
+    val defaultLatLon = kotlin.math.abs(station.latitude - 37.9868) < 1e-4 &&
+      kotlin.math.abs(station.longitude - 58.3610) < 1e-4
+    return station.city.equals(clean, ignoreCase = true) &&
+      (station.name == "$clean Station" || station.name == "$clean Airport") &&
+      isDefaultRunwayList(station.runways) &&
+      (defaultLatLon || (station.latitude == 0.0 && station.longitude == 0.0))
+  }
 
   fun findKnown(icao: String): AirportStation? {
     val clean = icao.trim().uppercase()
-    return allStations.firstOrNull { it.icao == clean }
+    return presets.firstOrNull { it.icao == clean }
+      ?: dynamicStations[clean]
+      ?: extendedDatabase.firstOrNull { it.icao == clean }
   }
 
   fun findOrDefault(icao: String): AirportStation {
@@ -250,12 +322,13 @@ object AirportCatalog {
     limit: Int = 8,
   ): List<AirportStation> {
     val trimmed = query.trim()
+    val currentKnown = allStations
     val extraStations = extraIcaos
       .map { it.trim().uppercase() }
-      .filter { code -> code.length == 4 && allStations.none { it.icao == code } }
+      .filter { code -> code.length == 4 && currentKnown.none { it.icao == code } }
       .distinct()
       .map { findOrDefault(it) }
-    val allKnown = allStations + extraStations
+    val allKnown = currentKnown + extraStations
 
     if (trimmed.isEmpty()) {
       return allKnown.take(limit)
@@ -272,5 +345,161 @@ object AirportCatalog {
         )
     }
     return (exactAndPrefix + substringMatches).take(limit)
+  }
+
+  fun parseAwcRunwayIdPair(
+    rawId: String?,
+    alignmentDeg: Int? = null,
+  ): RunwayPair? {
+    val clean = rawId?.trim()?.uppercase()?.replace("\\s+".toRegex(), "") ?: return null
+    if (!clean.contains("/")) return null
+    val parts = clean.split("/").filter { it.isNotBlank() }
+    if (parts.size != 2) return null
+    val pDes = parts[0]
+    val rDes = parts[1]
+    val rwyPattern = Regex("^(\\d{2})([LRC]?)$")
+    val pMatch = rwyPattern.matchEntire(pDes) ?: return null
+    val rMatch = rwyPattern.matchEntire(rDes) ?: return null
+    val pNum = pMatch.groupValues[1].toIntOrNull() ?: return null
+    if (pNum !in 1..36) return null
+    val expectedDefault = (pNum * 10).let { if (it == 0) 360 else it }
+    val normalizedAlign = alignmentDeg?.let { deg ->
+      val wrapped = ((deg % 360) + 360) % 360
+      if (wrapped == 0) 360 else wrapped
+    }
+    val primaryHeading = if (normalizedAlign != null && (normalizedAlign != 360 || pNum == 36 || pNum == 18 || pNum == 35 || pNum == 1)) {
+      val diff = kotlin.math.abs(((normalizedAlign - expectedDefault + 540) % 360) - 180)
+      if (diff <= 35) normalizedAlign else expectedDefault
+    } else {
+      expectedDefault
+    }
+    val reciprocalHeading = ((primaryHeading + 179) % 360) + 1
+    // Also sanity check reciprocal number is valid 01..36
+    val rNum = rMatch.groupValues[1].toIntOrNull() ?: return null
+    if (rNum !in 1..36) return null
+    return RunwayPair(
+      primaryDesignator = pDes,
+      primaryHeadingDeg = primaryHeading,
+      reciprocalDesignator = rDes,
+      reciprocalHeadingDeg = reciprocalHeading,
+    )
+  }
+
+  fun formatAwcNameAndCity(
+    rawName: String?,
+    icao: String,
+  ): Pair<String, String> {
+    val cleanIcao = icao.trim().uppercase()
+    val raw = rawName?.trim().orEmpty()
+    if (raw.isBlank() || raw.equals(cleanIcao, ignoreCase = true)) {
+      return "$cleanIcao Airport" to cleanIcao
+    }
+
+    fun titleCaseToken(token: String): String {
+      if (token.isBlank()) return token
+      val up = token.uppercase()
+      if (up in setOf("INTL", "INTERNTL")) return "International"
+      if (up in setOf("ARPT")) return "Airport"
+      if (up in setOf("AB", "AFB", "RAF", "RNAS", "JFK", "LAX", "ORD", "DFW", "DMK", "BKK")) return up
+      if (token.contains("-")) {
+        return token.split("-").joinToString("-") { titleCaseToken(it) }
+      }
+      return token.lowercase().replaceFirstChar { it.uppercase() }
+    }
+
+    fun toPrettyPhrase(s: String): String {
+      return s.trim()
+        .replace(Regex("\\s+"), " ")
+        .split(" ")
+        .filter { it.isNotBlank() }
+        .joinToString(" ") { titleCaseToken(it) }
+    }
+
+    fun stripAirportSuffix(s: String): String {
+      return s
+        .replace(Regex("\\b(International\\s+Airport|International|Airport|Intl|Regional|Municipal|Airfield|Aerodrome|Airstrip|Air\\s+Base|AFB)\\b", RegexOption.IGNORE_CASE), "")
+        .replace(Regex("\\s+"), " ")
+        .trim(' ', '-', ',', '/')
+    }
+
+    val normalized = raw.replace(Regex("\\s*/\\s*"), "/")
+    val slashParts = normalized.split("/").map { it.trim() }.filter { it.isNotBlank() }
+    if (slashParts.size >= 2) {
+      val cityPart = stripAirportSuffix(toPrettyPhrase(slashParts[0]))
+      val airfieldRaw = toPrettyPhrase(slashParts.drop(1).joinToString(" / "))
+      val airfieldShort = stripAirportSuffix(airfieldRaw)
+      val prettyFull = "${toPrettyPhrase(slashParts[0])} / $airfieldRaw"
+      val cityLabel = when {
+        cityPart.isNotBlank() && airfieldShort.isNotBlank() && !airfieldShort.equals(cityPart, ignoreCase = true) ->
+          "$cityPart ($airfieldShort)"
+        cityPart.isNotBlank() -> cityPart
+        airfieldShort.isNotBlank() -> airfieldShort
+        else -> prettyFull
+      }
+      return prettyFull to cityLabel
+    }
+
+    val commaParts = normalized.split(",").map { it.trim() }.filter { it.isNotBlank() }
+    val primaryPretty = toPrettyPhrase(commaParts.first())
+    val stripped = stripAirportSuffix(primaryPretty)
+    val cityLabel = if (stripped.isNotBlank()) stripped else primaryPretty
+    return primaryPretty to cityLabel
+  }
+
+  fun buildResolvedStation(
+    icao: String,
+    rawName: String?,
+    lat: Double?,
+    lon: Double?,
+    elevMeters: Int?,
+    runways: List<RunwayPair> = emptyList(),
+    fallback: AirportStation? = null,
+  ): AirportStation {
+    val clean = icao.trim().uppercase()
+    if (isPreset(clean)) {
+      return findPreset(clean) ?: (fallback ?: findOrDefault(clean))
+    }
+    val staticExt = findStaticExtended(clean)
+    val base = fallback?.takeUnless { isPlaceholderStation(it) } ?: dynamicStations[clean] ?: staticExt
+    val (prettyName, prettyCity) = formatAwcNameAndCity(rawName, clean)
+    val finalLat = lat ?: base?.latitude ?: 0.0
+    val finalLon = lon ?: base?.longitude ?: 0.0
+    val finalElev = elevMeters ?: base?.elevationMeters ?: 0
+    val approxUtcOffset = if (lon != null) {
+      kotlin.math.round(lon / 15.0).toInt().coerceIn(-12, 14)
+    } else {
+      base?.utcOffsetHours ?: kotlin.math.round(finalLon / 15.0).toInt().coerceIn(-12, 14)
+    }
+    val tzLabel = base?.timezoneLabel?.takeIf { staticExt != null && it.isNotBlank() && it != "UTC" }
+      ?: if (approxUtcOffset >= 0) "UTC+$approxUtcOffset" else "UTC$approxUtcOffset"
+
+    val finalName = if (!rawName.isNullOrBlank()) {
+      prettyName
+    } else {
+      base?.name ?: "$clean Airport"
+    }
+    // Prefer curated non-English city from staticExt only when rawName has no richer airfield detail
+    val finalCity = when {
+      !rawName.isNullOrBlank() && prettyCity != clean -> prettyCity
+      base != null && !base.city.equals(clean, ignoreCase = true) -> base.city
+      else -> prettyCity
+    }
+    val finalRunways = when {
+      runways.isNotEmpty() -> runways.distinctBy { "${it.primaryDesignator}_${it.reciprocalDesignator}" }
+      base != null && base.runways.isNotEmpty() && !isDefaultRunwayList(base.runways) -> base.runways
+      else -> listOf(RunwayPair("36", 360, "18", 180))
+    }
+    val built = AirportStation(
+      icao = clean,
+      name = finalName,
+      city = finalCity,
+      latitude = finalLat,
+      longitude = finalLon,
+      elevationMeters = finalElev,
+      utcOffsetHours = approxUtcOffset,
+      timezoneLabel = tzLabel,
+      runways = finalRunways,
+    )
+    return registerDynamic(built)
   }
 }

@@ -164,6 +164,92 @@ class SolarCalculator:
         }
 
 
+_WX_QUALIFIER_MAP = {
+    "+": ("Сильный ", "Heavy ", "Güýçli "),
+    "-": ("Слабый ", "Light ", "Gowşak "),
+    "VC": ("В окрестностях: ", "In vicinity: ", "Töwerekde: "),
+    "RE": ("Недавний ", "Recent ", "Ýaňy-ýakynda "),
+}
+
+_WX_DESC_MAP = {
+    "MI": ("приземный ", "shallow ", "ýerüsti "),
+    "PR": ("частичный ", "partial ", "bölekleýin "),
+    "BC": ("клочьями ", "patches ", "bölek-bölek "),
+    "DR": ("поземок ", "low drifting ", "aşakdan syrýan "),
+    "BL": ("низовая метель/поднятие ", "blowing ", "syryndy/tüweleý "),
+    "SH": ("ливень ", "shower ", "çabga "),
+    "TS": ("гроза ", "thunderstorm ", "ýyldyrymly "),
+    "FZ": ("переохлажд. ", "freezing ", "doňýan "),
+}
+
+_WX_PHENOM_MAP = {
+    "DZ": ("морось", "drizzle", "çisňi"),
+    "RA": ("дождь", "rain", "ýagyş"),
+    "SN": ("снег", "snow", "gar"),
+    "SG": ("снежные зёрна", "snow grains", "gar dänejikleri"),
+    "IC": ("ледяные иглы", "ice crystals", "buz iňňeleri"),
+    "PL": ("ледяной дождь", "ice pellets", "buzly ýagyş"),
+    "GR": ("град", "hail", "doly"),
+    "GS": ("мелкий град", "small hail", "ownuk doly"),
+    "UP": ("неизвест. осадки", "unknown precip.", "näbelli ygal"),
+    "BR": ("дымка", "mist", "ýeňil duman"),
+    "FG": ("туман", "fog", "duman"),
+    "FU": ("дым", "smoke", "tüsse"),
+    "VA": ("вулкан. пепел", "volcanic ash", "wulkan küli"),
+    "DU": ("пыль", "dust", "tozan"),
+    "SA": ("песок", "sand", "çäge"),
+    "HZ": ("мгла", "haze", "gury duman"),
+    "PY": ("брызги", "spray", "syçrantgy"),
+    "PO": ("пыльные вихри", "dust/sand whirls", "tozan tüweleýi"),
+    "SQ": ("шквал", "squall", "tupan"),
+    "FC": ("смерч", "funnel cloud", "tüweleý/smerç"),
+    "SS": ("песчаная буря", "sandstorm", "çäge harasady"),
+    "DS": ("пыльная буря", "duststorm", "tozan harasady"),
+}
+
+
+def describe_weather_token(token: str, language: AppLanguage) -> str:
+    raw = (token or "").strip().upper()
+    if not raw:
+        return ""
+    rest = raw
+    prefix = ""
+    for qk, qv in _WX_QUALIFIER_MAP.items():
+        if rest.startswith(qk):
+            prefix = pick(language, *qv)
+            rest = rest[len(qk):]
+            break
+    desc = ""
+    for dk, dv in _WX_DESC_MAP.items():
+        if rest.startswith(dk):
+            desc = pick(language, *dv)
+            rest = rest[len(dk):]
+            break
+    parts: List[str] = []
+    idx = 0
+    while idx + 2 <= len(rest):
+        pair = rest[idx:idx + 2]
+        if pair in _WX_PHENOM_MAP:
+            parts.append(pick(language, *_WX_PHENOM_MAP[pair]))
+            idx += 2
+        else:
+            break
+    if idx < len(rest):
+        parts.append(rest[idx:])
+    join_word = pick(language, " и ", " and ", " we ")
+    if set(parts) == {pick(language, *_WX_PHENOM_MAP["RA"]), pick(language, *_WX_PHENOM_MAP["SN"])}:
+        main_txt = pick(language, "дождь со снегом", "rain and snow", "ýagyş we gar")
+    elif parts:
+        main_txt = join_word.join(parts)
+    else:
+        main_txt = ""
+    human = f"{prefix}{desc}{main_txt}".strip()
+    if not human:
+        return raw
+    human_cap = human[0].upper() + human[1:]
+    return f"{raw} · {human_cap}"
+
+
 def parse_metar_and_taf(
     raw_metar: str,
     raw_taf: str,
@@ -275,9 +361,14 @@ def parse_metar_and_taf(
 
     phenomena_tokens = [
         t for t in tokens
-        if re.match(r"^(?:\+|-|VC)?(?:MI|PR|BC|DR|BL|SH|TS|FZ)?(?:DZ|RA|SN|SG|IC|PL|GR|GS|BR|FG|FU|VA|DU|SA|HZ|PO|SQ|FC|SS|DS)+$", t)
+        if re.match(r"^(?:\+|-|VC|RE)?(?:MI|PR|BC|DR|BL|SH|TS|FZ)?(?:DZ|RA|SN|SG|IC|PL|GR|GS|UP|BR|FG|FU|VA|DU|SA|HZ|PY|PO|SQ|FC|SS|DS)+$", t)
+        and t not in ("METAR", "SPECI", "NOSIG", "TEMPO", "BECMG", "CAVOK", "AUTO", "COR", "NSW")
     ]
-    phen_str = " ".join(phenomena_tokens) if phenomena_tokens else pick(language, "Без явлений", "NSW", "Hadysa ýok")
+    phen_str = (
+        ", ".join(describe_weather_token(t, language) for t in phenomena_tokens)
+        if phenomena_tokens
+        else pick(language, "Без явлений", "NSW", "Hadysa ýok")
+    )
 
     snowtam_tok: Optional[str] = None
     fric: Optional[float] = None

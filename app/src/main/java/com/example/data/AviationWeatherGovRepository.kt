@@ -112,7 +112,7 @@ class AviationWeatherGovRepository(
       ?: return@withContext Result.failure(IllegalArgumentException("Некорректный код ICAO: $icao"))
 
     try {
-      val (metarOutcome, tafOutcome) = coroutineScope {
+      val (metarOutcome, tafOutcome, airportDto) = coroutineScope {
         val metarDeferred = async {
           val resp = service.fetchMetar(icaoIds = cleanIcao)
           if (resp.isSuccessful) {
@@ -129,7 +129,14 @@ class AviationWeatherGovRepository(
             Result.failure(IllegalStateException("TAF HTTP ${resp.code()}"))
           }
         }
-        metarDeferred.await() to tafDeferred.await()
+        val airportDeferred = async {
+          if (AirportCatalog.isPreset(cleanIcao)) null
+          else runCatching {
+            val resp = service.fetchAirports(icaoIds = cleanIcao)
+            if (resp.isSuccessful) resp.body().orEmpty().firstOrNull() else null
+          }.getOrNull()
+        }
+        Triple(metarDeferred.await(), tafDeferred.await(), airportDeferred.await())
       }
 
       val metarDto = metarOutcome.getOrNull()
@@ -145,7 +152,7 @@ class AviationWeatherGovRepository(
         return@withContext Result.failure(IllegalStateException(errMsg))
       }
 
-      val resolvedStation = resolveStation(cleanIcao, stationHint, metarDto, tafDto)
+      val resolvedStation = resolveStation(cleanIcao, stationHint, metarDto, tafDto, airportDto)
       val decodedWeather = if (rawMetar != null) {
         AviationWeatherParser.parse(
           rawMetarInput = rawMetar,
@@ -185,36 +192,19 @@ class AviationWeatherGovRepository(
     stationHint: AirportStation?,
     metarDto: AwcMetarDto?,
     tafDto: AwcTafDto?,
+    airportDto: com.example.network.AwcAirportDto? = null,
   ): AirportStation {
-    val catalogMatch = stationHint ?: AirportCatalog.findKnown(icao)
-    val lat = metarDto?.lat ?: tafDto?.lat ?: catalogMatch?.latitude ?: 0.0
-    val lon = metarDto?.lon ?: tafDto?.lon ?: catalogMatch?.longitude ?: 0.0
-    val elev = metarDto?.elev ?: tafDto?.elev ?: catalogMatch?.elevationMeters ?: 0
-    val name = metarDto?.name?.takeIf { it.isNotBlank() }
-      ?: tafDto?.name?.takeIf { it.isNotBlank() }
-      ?: catalogMatch?.name
-      ?: "$icao Airport"
-
-    if (catalogMatch != null) {
-      return catalogMatch.copy(
-        latitude = if (metarDto?.lat != null && catalogMatch.icao !in AirportCatalog.presets.map { it.icao }) lat else catalogMatch.latitude,
-        longitude = if (metarDto?.lon != null && catalogMatch.icao !in AirportCatalog.presets.map { it.icao }) lon else catalogMatch.longitude,
-        elevationMeters = if (metarDto?.elev != null && catalogMatch.icao !in AirportCatalog.presets.map { it.icao }) elev else catalogMatch.elevationMeters,
-      )
-    }
-
-    val approxUtcOffset = (lon / 15.0).roundToInt().coerceIn(-12, 14)
-    val tzLabel = if (approxUtcOffset >= 0) "UTC+$approxUtcOffset" else "UTC$approxUtcOffset"
-    return AirportStation(
+    val runways = airportDto?.runways.orEmpty().mapNotNull { r ->
+      AirportCatalog.parseAwcRunwayIdPair(r.id, r.alignment)
+    }.distinctBy { "${it.primaryDesignator}_${it.reciprocalDesignator}" }
+    return AirportCatalog.buildResolvedStation(
       icao = icao,
-      name = name,
-      city = name,
-      latitude = lat,
-      longitude = lon,
-      elevationMeters = elev,
-      utcOffsetHours = approxUtcOffset,
-      timezoneLabel = tzLabel,
-      runways = listOf(RunwayPair("36", 360, "18", 180)),
+      rawName = airportDto?.name ?: metarDto?.name ?: tafDto?.name,
+      lat = airportDto?.lat ?: metarDto?.lat ?: tafDto?.lat,
+      lon = airportDto?.lon ?: metarDto?.lon ?: tafDto?.lon,
+      elevMeters = airportDto?.elev?.let { it.roundToInt() } ?: metarDto?.elev ?: tafDto?.elev,
+      runways = runways,
+      fallback = stationHint,
     )
   }
 

@@ -34,6 +34,7 @@ from meteo_domain import (
     parse_metar_and_taf,
 )
 from meteo_models import (
+    AirportCatalog,
     AirportStation,
     AlertConfig,
     AppLanguage,
@@ -941,7 +942,37 @@ class InternetWeatherClient:
     def __init__(self, executor: Optional[HttpRouteExecutor] = None) -> None:
         self.executor = executor or HttpRouteExecutor()
 
-    def fetch_awc_metar_taf(self, station: AirportStation, cfg: ServerConfig) -> Tuple[Optional[str], Optional[str], str, List[str]]:
+    def fetch_awc_airports_batch(
+        self,
+        icaos: List[str],
+        cfg: ServerConfig,
+    ) -> Tuple[Dict[str, AirportStation], List[str]]:
+        logs: List[str] = []
+        targets = list(dict.fromkeys([c.strip().upper() for c in icaos if len(c.strip()) == 4]))
+        out: Dict[str, AirportStation] = {}
+        if not targets:
+            return (out, logs)
+        joined = ",".join(targets)
+        try:
+            url = f"https://aviationweather.gov/api/data/airport?ids={joined}&format=json"
+            resp = self.executor.execute_with_fallback(url, cfg, logs=logs)
+            if 200 <= resp.status_code < 300 and resp.text.strip().startswith("["):
+                arr = json.loads(resp.text)
+                if isinstance(arr, list):
+                    for item in arr:
+                        st = AirportCatalog.from_awc_dict(item)
+                        if st is not None:
+                            out[st.icao] = st
+        except Exception as exc:
+            logs.append(f"AWC airport meta err: {exc}")
+        return (out, logs)
+
+    def fetch_awc_metar_taf(
+        self,
+        station: AirportStation,
+        cfg: ServerConfig,
+        meta_out: Optional[Dict[str, dict]] = None,
+    ) -> Tuple[Optional[str], Optional[str], str, List[str]]:
         logs: List[str] = []
         icao = station.icao.upper()
         raw_metar: Optional[str] = None
@@ -954,8 +985,10 @@ class InternetWeatherClient:
             resp = self.executor.execute_with_fallback(url, cfg, logs=logs)
             if 200 <= resp.status_code < 300 and resp.text.strip().startswith("["):
                 arr = json.loads(resp.text)
-                if isinstance(arr, list) and arr:
+                if isinstance(arr, list) and arr and isinstance(arr[0], dict):
                     raw_metar = (arr[0].get("rawOb") or "").strip() or None
+                    if meta_out is not None:
+                        meta_out[icao] = arr[0]
         except Exception as exc:
             logs.append(f"AWC METAR err: {exc}")
 
@@ -965,19 +998,20 @@ class InternetWeatherClient:
             resp = self.executor.execute_with_fallback(url, cfg, logs=logs)
             if 200 <= resp.status_code < 300 and resp.text.strip().startswith("["):
                 arr = json.loads(resp.text)
-                if isinstance(arr, list) and arr:
+                if isinstance(arr, list) and arr and isinstance(arr[0], dict):
                     raw_taf = (arr[0].get("rawTAF") or "").strip() or None
+                    if meta_out is not None and icao not in meta_out:
+                        meta_out[icao] = arr[0]
         except Exception as exc:
             logs.append(f"AWC TAF err: {exc}")
 
-        # 3. Nearest station via bbox ONLY if neither exists AND station has non-default coords? Keep exact ICAO preference!
-        # We only return exact ICAO or clearly indicate nearest if no exact METAR anywhere.
         return (raw_metar, raw_taf, source, logs)
 
     def fetch_awc_batch(
         self,
         icaos: List[str],
         cfg: ServerConfig,
+        meta_out: Optional[Dict[str, dict]] = None,
     ) -> Tuple[Dict[str, Tuple[Optional[str], Optional[str], str]], List[str]]:
         logs: List[str] = []
         targets = list(dict.fromkeys([c.strip().upper() for c in icaos if len(c.strip()) == 4]))
@@ -1001,6 +1035,8 @@ class InternetWeatherClient:
                         raw_ob = (item.get("rawOb") or "").strip()
                         if code and raw_ob and code not in metars:
                             metars[code] = raw_ob
+                        if meta_out is not None and code and code not in meta_out:
+                            meta_out[code] = item
         except Exception as exc:
             logs.append(f"AWC batch METAR err: {exc}")
 
@@ -1017,6 +1053,8 @@ class InternetWeatherClient:
                         raw_t = (item.get("rawTAF") or "").strip()
                         if code and raw_t and code not in tafs:
                             tafs[code] = raw_t
+                        if meta_out is not None and code and code not in meta_out:
+                            meta_out[code] = item
         except Exception as exc:
             logs.append(f"AWC batch TAF err: {exc}")
 
@@ -1157,6 +1195,7 @@ class WeatherFetchOutcome:
     logs: List[str]
     error: Optional[str] = None
     from_cache: bool = False
+    resolved_station: Optional[AirportStation] = None
 
 
 class MeteoRepository:
@@ -1166,6 +1205,40 @@ class MeteoRepository:
         self.executor = HttpRouteExecutor()
         self.wdr = UmasWdrClient(self.executor)
         self.internet = InternetWeatherClient(self.executor)
+
+    def _enrich_stations(
+        self,
+        stations: List[AirportStation],
+        cfg: ServerConfig,
+        awc_metar_meta: Dict[str, dict],
+        logs: List[str],
+    ) -> Dict[str, AirportStation]:
+        resolved: Dict[str, AirportStation] = {}
+        need_airport_api: List[str] = []
+        for st in stations:
+            c = st.icao.strip().upper()
+            if AirportCatalog.is_preset(c):
+                resolved[c] = AirportCatalog.find_or_default(c)
+            else:
+                resolved[c] = st
+                # Fetch full AWC airport metadata (runways, name, lat, lon, elev) if unknown or incomplete
+                if AirportCatalog.is_placeholder_station(st) or AirportCatalog.is_default_runway_tuple(st.runways) or len(st.runways) <= 1:
+                    need_airport_api.append(c)
+
+        if need_airport_api and cfg.use_awc and cfg.source_mode != DataSourceMode.IP_ONLY:
+            apt_map, a_logs = self.internet.fetch_awc_airports_batch(need_airport_api, cfg)
+            logs.extend(a_logs)
+            for c, apt_st in apt_map.items():
+                resolved[c] = AirportCatalog.register_dynamic(apt_st)
+
+        # Apply METAR/TAF lat/lon/elev/name fallback if airport endpoint had nothing
+        for c, meta in awc_metar_meta.items():
+            cur = resolved.get(c)
+            if cur is None or AirportCatalog.is_preset(c):
+                continue
+            if AirportCatalog.is_placeholder_station(cur) or cur.city.strip().upper() == c:
+                resolved[c] = AirportCatalog.from_awc_dict(meta, fallback=cur) or cur
+        return resolved
 
     def _try_server(self, station: AirportStation, cfg: ServerConfig, logs: List[str]) -> Tuple[Optional[str], Optional[str], str, Optional[str]]:
         if self.wdr.is_wdr_url(cfg.url):
@@ -1183,12 +1256,18 @@ class MeteoRepository:
             logs.append(f"Server err: {exc}")
             return (None, None, "Сервер", str(exc))
 
-    def _try_internet(self, station: AirportStation, cfg: ServerConfig, logs: List[str]) -> Tuple[Optional[str], Optional[str], str, Optional[str]]:
+    def _try_internet(
+        self,
+        station: AirportStation,
+        cfg: ServerConfig,
+        logs: List[str],
+        meta_out: Optional[Dict[str, dict]] = None,
+    ) -> Tuple[Optional[str], Optional[str], str, Optional[str]]:
         m: Optional[str] = None
         t: Optional[str] = None
         src = "Интернет"
         if cfg.use_awc:
-            am, at, asrc, alogs = self.internet.fetch_awc_metar_taf(station, cfg)
+            am, at, asrc, alogs = self.internet.fetch_awc_metar_taf(station, cfg, meta_out=meta_out)
             logs.extend(alogs)
             m = m or am
             t = t or at
@@ -1222,6 +1301,7 @@ class MeteoRepository:
         raw_taf: Optional[str] = None
         source_label = ""
         errors: List[str] = []
+        awc_meta: Dict[str, dict] = {}
 
         if cfg.source_mode == DataSourceMode.AUTO_IP_FIRST:
             sm, st, ssrc, serr = self._try_server(station, cfg, logs)
@@ -1231,7 +1311,7 @@ class MeteoRepository:
             if serr:
                 errors.append(serr)
             if not raw_metar or not raw_taf:
-                im, it, isrc, ierr = self._try_internet(station, cfg, logs)
+                im, it, isrc, ierr = self._try_internet(station, cfg, logs, meta_out=awc_meta)
                 if not raw_metar and im:
                     raw_metar = im
                     source_label = f"{source_label} + {isrc}" if source_label else isrc
@@ -1241,7 +1321,7 @@ class MeteoRepository:
                     errors.append(ierr)
 
         elif cfg.source_mode == DataSourceMode.AUTO_INTERNET_FIRST:
-            im, it, isrc, ierr = self._try_internet(station, cfg, logs)
+            im, it, isrc, ierr = self._try_internet(station, cfg, logs, meta_out=awc_meta)
             raw_metar, raw_taf = im, it
             if im or it:
                 source_label = isrc
@@ -1264,10 +1344,13 @@ class MeteoRepository:
                 errors.append(serr)
 
         else:  # INTERNET_ONLY
-            im, it, isrc, ierr = self._try_internet(station, cfg, logs)
+            im, it, isrc, ierr = self._try_internet(station, cfg, logs, meta_out=awc_meta)
             raw_metar, raw_taf, source_label = im, it, isrc
             if ierr:
                 errors.append(ierr)
+
+        enriched = self._enrich_stations([station], cfg, awc_meta, logs)
+        resolved_st = enriched.get(station.icao.strip().upper(), station)
 
         GLOBAL_LOGS.extend(logs)
         if not raw_metar and not raw_taf:
@@ -1276,12 +1359,13 @@ class MeteoRepository:
                 route_info=self.executor.last_route,
                 logs=logs,
                 error=" | ".join(errors) if errors else "Нет данных",
+                resolved_station=resolved_st,
             )
 
         decoded = parse_metar_and_taf(
             raw_metar=raw_metar or "",
             raw_taf=raw_taf or "",
-            station=station,
+            station=resolved_st,
             source_label=source_label or "METEO",
             language=lang,
         )
@@ -1290,6 +1374,7 @@ class MeteoRepository:
             route_info=self.executor.last_route,
             logs=logs,
             error=None,
+            resolved_station=resolved_st,
         )
 
     def fetch_stations_batch(
@@ -1315,6 +1400,7 @@ class MeteoRepository:
         raw_tafs: Dict[str, Optional[str]] = {c: None for c in targets}
         src_labels: Dict[str, str] = {c: "" for c in targets}
         errors_by_icao: Dict[str, List[str]] = {c: [] for c in targets}
+        awc_meta: Dict[str, dict] = {}
 
         def _fetch_server_batch(subset: List[str]) -> None:
             if not subset:
@@ -1357,7 +1443,7 @@ class MeteoRepository:
             if not subset:
                 return
             if cfg.use_awc:
-                awc_map, alogs = self.internet.fetch_awc_batch(subset, cfg)
+                awc_map, alogs = self.internet.fetch_awc_batch(subset, cfg, meta_out=awc_meta)
                 logs.extend(alogs)
                 for c in subset:
                     am, at, asrc = awc_map.get(c, (None, None, "aviationweather.gov"))
@@ -1423,11 +1509,14 @@ class MeteoRepository:
         else:
             _fetch_internet_batch(targets)
 
+        enriched = self._enrich_stations(unique_stations, cfg, awc_meta, logs)
+
         GLOBAL_LOGS.extend(logs)
         outcomes: Dict[str, WeatherFetchOutcome] = {}
         route_now = self.executor.last_route
         for st in unique_stations:
             c = st.icao.strip().upper()
+            resolved_st = enriched.get(c, st)
             rm = raw_metars[c]
             rt = raw_tafs[c]
             if not rm and not rt:
@@ -1437,12 +1526,13 @@ class MeteoRepository:
                     route_info=route_now,
                     logs=[],
                     error=err_txt,
+                    resolved_station=resolved_st,
                 )
             else:
                 dec = parse_metar_and_taf(
                     raw_metar=rm or "",
                     raw_taf=rt or "",
-                    station=st,
+                    station=resolved_st,
                     source_label=src_labels[c] or "METEO",
                     language=lang,
                 )
@@ -1451,6 +1541,7 @@ class MeteoRepository:
                     route_info=route_now,
                     logs=[],
                     error=None,
+                    resolved_station=resolved_st,
                 )
         return (outcomes, logs)
 

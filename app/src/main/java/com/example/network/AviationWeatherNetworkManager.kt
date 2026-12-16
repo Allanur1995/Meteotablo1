@@ -28,6 +28,7 @@ class AviationWeatherNetworkManager(
     val resolvedLon: Double? = null,
     val resolvedElevMeters: Int? = null,
     val resolvedName: String? = null,
+    val resolvedRunways: List<com.example.model.RunwayPair> = emptyList(),
   )
 
   data class CoordinateMetarCandidate(
@@ -39,6 +40,7 @@ class AviationWeatherNetworkManager(
     val elevationMeters: Int?,
     val name: String?,
     val distanceKm: Double,
+    val runways: List<com.example.model.RunwayPair> = emptyList(),
   )
 
   data class HistoricalPublicData(
@@ -266,6 +268,18 @@ class AviationWeatherNetworkManager(
         return urlConnResult
       }
     }
+    var resolvedRunways: List<com.example.model.RunwayPair> = emptyList()
+    if (finalMetar != null && useAviationWeatherGov && !com.example.data.AirportCatalog.isPreset(cleanIcao)) {
+      val airportDto = fetchAirportDtoUsingApi(api, cleanIcao, logs)
+      if (airportDto != null) {
+        resolvedLat = airportDto.lat ?: resolvedLat
+        resolvedLon = airportDto.lon ?: resolvedLon
+        resolvedElev = airportDto.elev?.let { kotlin.math.round(it).toInt() } ?: resolvedElev
+        resolvedName = airportDto.name?.takeIf { it.isNotBlank() } ?: resolvedName
+        resolvedRunways = parseRunwaysFromDto(airportDto)
+      }
+    }
+
     finalMetar ?: return null
     return PublicWeatherResponse(
       rawMetar = finalMetar,
@@ -275,7 +289,33 @@ class AviationWeatherNetworkManager(
       resolvedLon = resolvedLon,
       resolvedElevMeters = resolvedElev,
       resolvedName = resolvedName,
+      resolvedRunways = resolvedRunways,
     )
+  }
+
+  private suspend fun fetchAirportDtoUsingApi(
+    clientApi: PublicAviationWeatherApi,
+    cleanIcao: String,
+    logs: MutableList<String>,
+  ): AwcAirportDto? {
+    return runCatching {
+      logs.add("Retrofit GET api/data/airport?ids=$cleanIcao")
+      val resp = clientApi.getAirports(ids = cleanIcao)
+      logs.add("aviationweather.gov AIRPORT HTTP ${resp.code()}")
+      if (resp.isSuccessful) {
+        resp.body().orEmpty().firstOrNull {
+          it.icaoId.equals(cleanIcao, ignoreCase = true) || !it.name.isNullOrBlank()
+        }
+      } else {
+        null
+      }
+    }.getOrNull()
+  }
+
+  private fun parseRunwaysFromDto(dto: AwcAirportDto): List<com.example.model.RunwayPair> {
+    return dto.runways.orEmpty().mapNotNull { rwy ->
+      com.example.data.AirportCatalog.parseAwcRunwayIdPair(rwy.id, rwy.alignment)
+    }.distinctBy { "${it.primaryDesignator}_${it.reciprocalDesignator}" }
   }
 
   private fun fetchUsingUrlConnectionFallback(
@@ -383,6 +423,42 @@ class AviationWeatherNetworkManager(
         }
       }
     }
+    var resolvedRunways: List<com.example.model.RunwayPair> = emptyList()
+    if (useAviationWeatherGov && !com.example.data.AirportCatalog.isPreset(cleanIcao)) {
+      val airportUrl = "${baseUrlNormalized}api/data/airport?ids=$cleanIcao&format=json"
+      val res = NetworkProxyHelper.executeHttpUrlConnection(
+        urlString = airportUrl,
+        config = cfg,
+        bypassCustomServer = false,
+        bypassLocalIp = false,
+      )
+      if (res != null && res.first in 200..299 && res.second.isNotBlank()) {
+        runCatching {
+          val arr = org.json.JSONArray(res.second.trim())
+          val obj = arr.optJSONObject(0)
+          if (obj != null) {
+            if (obj.has("lat")) resolvedLat = obj.optDouble("lat").takeIf { !it.isNaN() } ?: resolvedLat
+            if (obj.has("lon")) resolvedLon = obj.optDouble("lon").takeIf { !it.isNaN() } ?: resolvedLon
+            if (obj.has("elev")) {
+              val e = obj.optDouble("elev", Double.NaN)
+              if (!e.isNaN()) resolvedElev = kotlin.math.round(e).toInt()
+            }
+            resolvedName = obj.optString("name", "").takeIf { it.isNotBlank() } ?: resolvedName
+            val rwyArr = obj.optJSONArray("runways")
+            if (rwyArr != null) {
+              val parsedRwys = mutableListOf<com.example.model.RunwayPair>()
+              for (i in 0 until rwyArr.length()) {
+                val rObj = rwyArr.optJSONObject(i) ?: continue
+                val align = if (rObj.has("alignment") && !rObj.isNull("alignment")) rObj.optInt("alignment") else null
+                com.example.data.AirportCatalog.parseAwcRunwayIdPair(rObj.optString("id", ""), align)
+                  ?.let { parsedRwys.add(it) }
+              }
+              resolvedRunways = parsedRwys.distinctBy { "${it.primaryDesignator}_${it.reciprocalDesignator}" }
+            }
+          }
+        }
+      }
+    }
     return PublicWeatherResponse(
       rawMetar = metar,
       rawTaf = rawTaf,
@@ -391,6 +467,7 @@ class AviationWeatherNetworkManager(
       resolvedLon = resolvedLon,
       resolvedElevMeters = resolvedElev,
       resolvedName = resolvedName,
+      resolvedRunways = resolvedRunways,
     )
   }
 
@@ -470,6 +547,17 @@ class AviationWeatherNetworkManager(
       }
     }
     val finalMetar = rawMetar?.takeIf { it.isNotBlank() } ?: return null
+    var resolvedRunways: List<com.example.model.RunwayPair> = emptyList()
+    if (useAviationWeatherGov && !com.example.data.AirportCatalog.isPreset(cleanIcao)) {
+      val airportDto = fetchAirportDtoUsingApi(clientApi, cleanIcao, logs)
+      if (airportDto != null) {
+        resolvedLat = airportDto.lat ?: resolvedLat
+        resolvedLon = airportDto.lon ?: resolvedLon
+        resolvedElev = airportDto.elev?.let { kotlin.math.round(it).toInt() } ?: resolvedElev
+        resolvedName = airportDto.name?.takeIf { it.isNotBlank() } ?: resolvedName
+        resolvedRunways = parseRunwaysFromDto(airportDto)
+      }
+    }
     return PublicWeatherResponse(
       rawMetar = finalMetar,
       rawTaf = rawTaf,
@@ -478,6 +566,7 @@ class AviationWeatherNetworkManager(
       resolvedLon = resolvedLon,
       resolvedElevMeters = resolvedElev,
       resolvedName = resolvedName,
+      resolvedRunways = resolvedRunways,
     )
   }
 
@@ -665,7 +754,19 @@ class AviationWeatherNetworkManager(
         null
       }
     }.getOrNull()
-    return matched.copy(rawTaf = tafText)
+    val airportDto = if (!com.example.data.AirportCatalog.isPreset(matched.icao)) {
+      fetchAirportDtoUsingApi(api, matched.icao, logs)
+    } else {
+      null
+    }
+    return matched.copy(
+      rawTaf = tafText,
+      stationLat = airportDto?.lat ?: matched.stationLat,
+      stationLon = airportDto?.lon ?: matched.stationLon,
+      elevationMeters = airportDto?.elev?.let { kotlin.math.round(it).toInt() } ?: matched.elevationMeters,
+      name = airportDto?.name?.takeIf { it.isNotBlank() } ?: matched.name,
+      runways = airportDto?.let { parseRunwaysFromDto(it) }.orEmpty(),
+    )
   }
 
   suspend fun fetch24hHistory(

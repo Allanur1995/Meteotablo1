@@ -153,6 +153,7 @@ class MeteoTabloApp(tk.Tk):
         self.repo = MeteoRepository()
 
         saved = self.storage.load()
+        AirportCatalog.load_dynamic_dicts(saved.get("dynamic_stations"))
         self.lang = self._enum(AppLanguage, saved.get("language"), AppLanguage.RU)
         self.theme_mode = self._enum(CockpitThemeMode, saved.get("theme_mode"), CockpitThemeMode.DAY)
         self.wind_unit = self._enum(WindSpeedUnit, saved.get("wind_unit"), WindSpeedUnit.KT)
@@ -291,6 +292,7 @@ class MeteoTabloApp(tk.Tk):
                 "auto_refresh_sec": self.auto_refresh_sec,
                 "history_cache": {k: [p.to_dict() for p in pts[-48:]] for k, pts in self.history_cache.items()},
                 "notifications": [n.to_dict() for n in self.notifications[:40]],
+                "dynamic_stations": AirportCatalog.export_dynamic_dicts(),
             })
         except Exception:
             pass
@@ -767,6 +769,17 @@ class MeteoTabloApp(tk.Tk):
             cursor="hand2",
         )
         self.left_rwy_title.pack()
+        self.left_xw_warn = tk.Label(
+            left_hdr_wrap,
+            text="",
+            bg=pal.secondary_field_bg,
+            fg=pal.negative_red,
+            font=(UI_FONT, 9, "bold"),
+            highlightbackground=pal.negative_red,
+            highlightthickness=1,
+            padx=6,
+            pady=2,
+        )
         self._rebuild_runway_menu(self.left_rwy_title, 0)
 
         self.left_dial_box = tk.Frame(left_card, bg=pal.surface, highlightbackground=pal.border, highlightthickness=1)
@@ -834,8 +847,9 @@ class MeteoTabloApp(tk.Tk):
         self.dew_lbl.pack(pady=(0, 2))
 
         tk.Label(center_card, text=pick(self.lang, "Явления погоды", "Weather", "Hadysalar"), bg=pal.surface, fg=pal.text_secondary, font=(UI_FONT, 10, "bold"), anchor="w").pack(fill="x")
-        self.wx_lbl = tk.Label(center_card, text="--", bg=pal.field_bg, fg=pal.text_primary, font=(UI_FONT, 11, "bold"), highlightbackground=pal.border_strong, highlightthickness=1, anchor="w", justify="left", padx=7, pady=3)
+        self.wx_lbl = tk.Label(center_card, text="--", bg=pal.field_bg, fg=pal.text_primary, font=(UI_FONT, 11, "bold"), highlightbackground=pal.border_strong, highlightthickness=1, anchor="w", justify="left", padx=7, pady=3, cursor="hand2")
         self.wx_lbl.pack(fill="x", pady=(1, 4))
+        self.wx_lbl.bind("<Button-1>", lambda _e: self._open_decoder())
 
         mor_row, self.mor_val_lbl, self.mor_unit_lbl = self._make_instrument_row(
             center_card, "MOR", pick(self.lang, "м", "m", "m"), highlighted=True, clickable_cmd=self._cycle_vis_unit, label_w=5, unit_w=4, val_font_size=14
@@ -917,6 +931,17 @@ class MeteoTabloApp(tk.Tk):
             cursor="hand2",
         )
         self.right_rwy_title.pack()
+        self.right_xw_warn = tk.Label(
+            right_hdr_wrap,
+            text="",
+            bg=pal.secondary_field_bg,
+            fg=pal.negative_red,
+            font=(UI_FONT, 9, "bold"),
+            highlightbackground=pal.negative_red,
+            highlightthickness=1,
+            padx=6,
+            pady=2,
+        )
         self._rebuild_runway_menu(self.right_rwy_title, 1)
 
         self.right_dial_box = tk.Frame(right_card, bg=pal.surface, highlightbackground=pal.border, highlightthickness=1)
@@ -1124,9 +1149,11 @@ class MeteoTabloApp(tk.Tk):
         )
         pool = self._get_runway_pool()
         st = self.station
+        cur_idx = (self._left_rwy_idx if slot == 0 else self._right_rwy_idx) % len(pool)
         for idx, (d1, h1, d2, h2) in enumerate(pool):
+            mark = "✓ " if idx == cur_idx else "   "
             menu.add_command(
-                label=f"{st.icao} {d1} ({h1:03d}°)  ↔  {d2} ({h2:03d}°)",
+                label=f"{mark}{st.icao} · {d1} ({h1:03d}°)   [⇄ {d2}]",
                 command=lambda s=slot, i=idx: self._select_runway_slot(s, i),
             )
         menu.add_separator()
@@ -1209,8 +1236,12 @@ class MeteoTabloApp(tk.Tk):
         safe = idx % len(pool)
         if slot == 0:
             self._left_rwy_idx = safe
+            if hasattr(self, "left_rwy_title"):
+                self._rebuild_runway_menu(self.left_rwy_title, 0)
         else:
             self._right_rwy_idx = safe
+            if hasattr(self, "right_rwy_title"):
+                self._rebuild_runway_menu(self.right_rwy_title, 1)
         self._save_state()
         self._refresh_display()
 
@@ -1315,26 +1346,30 @@ class MeteoTabloApp(tk.Tk):
                 for st in batch_stations:
                     code = st.icao.strip().upper()
                     oc = outcomes.get(code)
-                    if oc and oc.weather:
-                        prev_w = self._prev_weather_snap.get(code)
-                        self.weather_cache[code] = oc.weather
-                        self._prev_weather_snap[code] = oc.weather
-                        self._evaluate_notifications(st, oc.weather, prev_w)
-                        pts = self.history_cache.get(code, [])
-                        pts.append(
-                            WindHistoryPoint(
-                                timestamp_utc=oc.weather.observation_time_utc,
-                                epoch_sec=now_epoch,
-                                direction_deg=oc.weather.wind.direction_deg,
-                                speed_kt=oc.weather.wind.speed_kt,
-                                gust_kt=oc.weather.wind.gust_kt,
-                                qnh_hpa=oc.weather.qnh_hpa,
-                                visibility_m=oc.weather.visibility_meters,
-                                raw_metar=oc.weather.raw_metar,
+                    if oc:
+                        resolved_st = st
+                        if oc.resolved_station is not None:
+                            resolved_st = AirportCatalog.register_dynamic(oc.resolved_station)
+                        if oc.weather:
+                            prev_w = self._prev_weather_snap.get(code)
+                            self.weather_cache[code] = oc.weather
+                            self._prev_weather_snap[code] = oc.weather
+                            self._evaluate_notifications(resolved_st, oc.weather, prev_w)
+                            pts = self.history_cache.get(code, [])
+                            pts.append(
+                                WindHistoryPoint(
+                                    timestamp_utc=oc.weather.observation_time_utc,
+                                    epoch_sec=now_epoch,
+                                    direction_deg=oc.weather.wind.direction_deg,
+                                    speed_kt=oc.weather.wind.speed_kt,
+                                    gust_kt=oc.weather.wind.gust_kt,
+                                    qnh_hpa=oc.weather.qnh_hpa,
+                                    visibility_m=oc.weather.visibility_meters,
+                                    raw_metar=oc.weather.raw_metar,
+                                )
                             )
-                        )
-                        dedup = {p.timestamp_utc: p for p in pts}
-                        self.history_cache[code] = sorted(dedup.values(), key=lambda p: p.epoch_sec)[-48:]
+                            dedup = {p.timestamp_utc: p for p in pts}
+                            self.history_cache[code] = sorted(dedup.values(), key=lambda p: p.epoch_sec)[-48:]
 
                 if notams:
                     self.notam_cache[target_icao] = notams
@@ -1345,7 +1380,6 @@ class MeteoTabloApp(tk.Tk):
 
                 self._is_loading = False
                 core_ok = sum(1 for c in CORE_TURKMEN_ICAOS if c in outcomes and outcomes[c].weather)
-                core_total = len(CORE_TURKMEN_ICAOS)
                 target_oc = outcomes.get(target_icao)
 
                 if target_oc and target_oc.weather:
@@ -1360,6 +1394,10 @@ class MeteoTabloApp(tk.Tk):
 
                 self._save_state()
                 self._rebuild_seen_airports_menus()
+                if hasattr(self, "left_rwy_title"):
+                    self._rebuild_runway_menu(self.left_rwy_title, 0)
+                if hasattr(self, "right_rwy_title"):
+                    self._rebuild_runway_menu(self.right_rwy_title, 1)
                 self._refresh_display()
 
             if self.winfo_exists():
@@ -1617,6 +1655,12 @@ class MeteoTabloApp(tk.Tk):
         for p in st.runways:
             c = calculate_runway_components(p.primary_designator, p.primary_heading_deg, w.wind)
             max_xw = max(max_xw, c.crosswind_kt)
+            if w.wind.gust_kt:
+                if w.wind.is_variable or w.wind.direction_deg is None:
+                    max_xw = max(max_xw, float(w.wind.gust_kt))
+                else:
+                    gust_xw = abs(math.sin(math.radians(w.wind.direction_deg - p.primary_heading_deg))) * float(w.wind.gust_kt)
+                    max_xw = max(max_xw, gust_xw)
         if max_xw > self.alert_cfg.max_crosswind_kt:
             breaches.append(f"CROSSWIND {max_xw:.1f}kt > {self.alert_cfg.max_crosswind_kt}kt")
         if w.visibility_meters is not None and w.visibility_meters < self.alert_cfg.min_visibility_m:
@@ -1637,6 +1681,8 @@ class MeteoTabloApp(tk.Tk):
         r_des1, r_hdg1, r_des2, r_hdg2 = pool[idx]
 
         title_lbl = self.left_rwy_title if slot == 0 else self.right_rwy_title
+        dial_box = self.left_dial_box if slot == 0 else self.right_dial_box
+        warn_lbl = getattr(self, "left_xw_warn" if slot == 0 else "right_xw_warn", None)
         rvr_val_lbl = self.left_rvr_val if slot == 0 else self.right_rvr_val
         rvr_unit_lbl = self.left_rvr_unit if slot == 0 else self.right_rvr_unit
         qfe_val_lbl = self.left_qfe_val if slot == 0 else self.right_qfe_val
@@ -1644,7 +1690,7 @@ class MeteoTabloApp(tk.Tk):
         qfe_sec_lbl = self.left_qfe_sec if slot == 0 else self.right_qfe_sec
         stats_lbl = self.left_stats if slot == 0 else self.right_stats
 
-        title_lbl.config(text=f"{st.icao} {r_des1}/{r_des2} · {r_hdg1:03d}°  ▾")
+        title_lbl.config(text=f"{st.icao} · {r_des1} ({r_hdg1:03d}°)  ▾")
 
         w = self.current_weather
         rvr_val = (w.rvr_primary_meters if slot == 0 else w.rvr_secondary_meters) if w else None
@@ -1664,6 +1710,10 @@ class MeteoTabloApp(tk.Tk):
         )
 
         if w is None or calc is None:
+            dial_box.config(highlightbackground=pal.border, highlightthickness=1)
+            title_lbl.config(highlightbackground=pal.accent_cyan, highlightthickness=1)
+            if warn_lbl is not None:
+                warn_lbl.pack_forget()
             rvr_val_lbl.config(text="----")
             rvr_unit_lbl.config(text=pick(self.lang, "м", "m", "m") if self.visibility_unit == VisibilityUnit.METERS else "ft")
             qfe_val_lbl.config(text="--")
@@ -1694,12 +1744,30 @@ class MeteoTabloApp(tk.Tk):
         qfe_sec_lbl.config(text=f"{w.qfe_mmhg or '--'} мм  ·  {qfe_alt}")
 
         lim_xw = max(5.0, float(self.alert_cfg.max_crosswind_kt))
+        gust_xw = 0.0
+        if w.wind.gust_kt:
+            if w.wind.is_variable or w.wind.direction_deg is None:
+                gust_xw = float(w.wind.gust_kt)
+            else:
+                gust_xw = abs(math.sin(math.radians(w.wind.direction_deg - r_hdg1))) * float(w.wind.gust_kt)
+        peak_xw = max(calc.crosswind_kt, gust_xw)
         lim_disp = UnitConverter.wind_from_knots(lim_xw, self.wind_unit)
         hw_val = UnitConverter.wind_from_knots(calc.headwind_kt, self.wind_unit)
         xw_val = UnitConverter.wind_from_knots(calc.crosswind_kt, self.wind_unit)
-        xw_breach = bool(self.alert_cfg.enabled and calc.crosswind_kt > lim_xw)
-        xw_caution = bool(self.alert_cfg.enabled and not xw_breach and calc.crosswind_kt >= lim_xw * 0.75)
+        peak_xw_disp = UnitConverter.wind_from_knots(peak_xw, self.wind_unit)
+        xw_breach = bool(self.alert_cfg.enabled and peak_xw > lim_xw + 0.05)
+        xw_caution = bool(self.alert_cfg.enabled and not xw_breach and peak_xw >= lim_xw * 0.75)
         lim_color = pal.negative_red if xw_breach else (pal.metar_amber if xw_caution else pal.positive_green)
+
+        if xw_breach:
+            dial_box.config(highlightbackground=pal.negative_red, highlightthickness=2)
+            title_lbl.config(highlightbackground=pal.negative_red, highlightthickness=2)
+        elif xw_caution:
+            dial_box.config(highlightbackground=pal.metar_amber, highlightthickness=2)
+            title_lbl.config(highlightbackground=pal.metar_amber, highlightthickness=2)
+        else:
+            dial_box.config(highlightbackground=pal.border, highlightthickness=1)
+            title_lbl.config(highlightbackground=pal.accent_cyan, highlightthickness=1)
 
         wu = self.wind_unit.label(self.lang)
         hw_word = pick(self.lang, "Попутн", "TW", "Arka") if calc.is_tailwind else pick(self.lang, "Встреч", "HW", "Garşy")
@@ -1708,6 +1776,37 @@ class MeteoTabloApp(tk.Tk):
             text=f"{hw_word}: {abs(hw_val):.1f} {wu}  |  {xw_word}: {xw_val:.1f}/{lim_disp:.0f} {wu}",
             fg=lim_color if (xw_breach or xw_caution) else pal.text_primary,
         )
+
+        if warn_lbl is not None:
+            if xw_breach:
+                gust_tag = pick(self.lang, " (порыв)", " (gust)", " (güýçl.)") if (calc.crosswind_kt <= lim_xw and gust_xw > lim_xw) else ""
+                warn_lbl.config(
+                    text=pick(
+                        self.lang,
+                        f"⚠ ПРЕВЫШЕН БОК. ВЕТЕР: {peak_xw_disp:.1f} > {lim_disp:.0f} {wu}{gust_tag}",
+                        f"⚠ CROSSWIND EXCEEDED: {peak_xw_disp:.1f} > {lim_disp:.0f} {wu}{gust_tag}",
+                        f"⚠ GAPDAL ŞEMAL ÇÄKDEN GEÇDI: {peak_xw_disp:.1f} > {lim_disp:.0f} {wu}{gust_tag}",
+                    ),
+                    fg="#FFFFFF",
+                    bg=pal.negative_red,
+                    highlightbackground=pal.negative_red,
+                )
+                warn_lbl.pack(fill="x", pady=(3, 0))
+            elif xw_caution:
+                warn_lbl.config(
+                    text=pick(
+                        self.lang,
+                        f"⚠ Внимание (≥75%): {peak_xw_disp:.1f}/{lim_disp:.0f} {wu}",
+                        f"⚠ Caution (≥75%): {peak_xw_disp:.1f}/{lim_disp:.0f} {wu}",
+                        f"⚠ Üns beriň (≥75%): {peak_xw_disp:.1f}/{lim_disp:.0f} {wu}",
+                    ),
+                    fg=pal.metar_amber,
+                    bg=pal.secondary_field_bg,
+                    highlightbackground=pal.metar_amber,
+                )
+                warn_lbl.pack(fill="x", pady=(3, 0))
+            else:
+                warn_lbl.pack_forget()
 
     def _draw_wind_rose_anim(self, canvas: tk.Canvas, slot: int) -> None:
         pool = self._get_runway_pool()

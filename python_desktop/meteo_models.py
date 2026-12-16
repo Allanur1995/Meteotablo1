@@ -338,6 +338,67 @@ class AirportStation:
 
         return f"{fmt(self.latitude, 'N', 'S', False)} {fmt(self.longitude, 'E', 'W', True)}"
 
+    def to_dict(self) -> dict:
+        return {
+            "icao": self.icao,
+            "name": self.name,
+            "city": self.city,
+            "city_en": self.city_en,
+            "city_tk": self.city_tk,
+            "latitude": float(self.latitude),
+            "longitude": float(self.longitude),
+            "elevation_meters": int(self.elevation_meters),
+            "utc_offset_hours": float(self.utc_offset_hours),
+            "runways": [
+                {
+                    "primary_designator": r.primary_designator,
+                    "primary_heading_deg": int(r.primary_heading_deg),
+                    "reciprocal_designator": r.reciprocal_designator,
+                    "reciprocal_heading_deg": int(r.reciprocal_heading_deg),
+                }
+                for r in self.runways
+            ],
+        }
+
+    @classmethod
+    def from_dict(cls, d: dict) -> Optional["AirportStation"]:
+        if not isinstance(d, dict):
+            return None
+        icao = str(d.get("icao", "")).strip().upper()
+        if len(icao) != 4 or not icao.isalnum():
+            return None
+        rwys = []
+        for r in (d.get("runways") or []):
+            if isinstance(r, dict) and r.get("primary_designator") and r.get("reciprocal_designator"):
+                try:
+                    rwys.append(
+                        RunwayPair(
+                            primary_designator=str(r["primary_designator"]),
+                            primary_heading_deg=int(r.get("primary_heading_deg", 360)),
+                            reciprocal_designator=str(r["reciprocal_designator"]),
+                            reciprocal_heading_deg=int(r.get("reciprocal_heading_deg", 180)),
+                        )
+                    )
+                except Exception:
+                    pass
+        if not rwys:
+            rwys = [RunwayPair("36", 360, "18", 180)]
+        try:
+            return cls(
+                icao=icao,
+                name=str(d.get("name") or f"{icao} Airport"),
+                city=str(d.get("city") or icao),
+                city_en=str(d.get("city_en") or d.get("city") or icao),
+                city_tk=str(d.get("city_tk") or d.get("city") or icao),
+                latitude=float(d.get("latitude", 0.0)),
+                longitude=float(d.get("longitude", 0.0)),
+                elevation_meters=int(d.get("elevation_meters", 0)),
+                utc_offset_hours=float(d.get("utc_offset_hours", 0.0)),
+                runways=tuple(rwys),
+            )
+        except Exception:
+            return None
+
 
 @dataclass
 class FavoriteRunway:
@@ -823,25 +884,165 @@ KNOWN_AIRPORTS: List[AirportStation] = [
             RunwayPair("13R", 134, "31L", 314),
         ),
     ),
+    AirportStation(
+        icao="VTBD",
+        name="Don Mueang International",
+        city="Бангкок (Донмыанг)",
+        city_en="Bangkok (Don Mueang)",
+        city_tk="Bangkok (Don Mueang)",
+        latitude=13.9111,
+        longitude=100.6051,
+        elevation_meters=6,
+        utc_offset_hours=7.0,
+        runways=(
+            RunwayPair("03L", 29, "21R", 209),
+            RunwayPair("03R", 28, "21L", 208),
+        ),
+    ),
 ]
+
+
+import re as _re
+import threading as _threading
 
 
 class AirportCatalog:
     _BY_ICAO: Dict[str, AirportStation] = {a.icao: a for a in KNOWN_AIRPORTS}
+    _PRESET_ICAOS = frozenset({"UTAM", "UTAA", "UTAK", "UTAT", "UTAV", "UTAN", "UTAE", "OMDB", "LTFM", "UUDD"})
+    _DYNAMIC_BY_ICAO: Dict[str, AirportStation] = {}
+    _LOCK = _threading.Lock()
+
+    @classmethod
+    def is_preset(cls, icao: str) -> bool:
+        return icao.strip().upper() in cls._PRESET_ICAOS
+
+    @classmethod
+    def is_default_runway_tuple(cls, runways: Tuple[RunwayPair, ...]) -> bool:
+        return (
+            len(runways) == 1
+            and runways[0].primary_designator == "36"
+            and runways[0].reciprocal_designator == "18"
+        )
+
+    @classmethod
+    def is_placeholder_station(cls, st: AirportStation) -> bool:
+        clean = st.icao.strip().upper()
+        default_lat_lon = (
+            abs(st.latitude - 37.621667) < 1e-4 and abs(st.longitude - 61.896667) < 1e-4
+        ) or (abs(st.latitude - 37.9868) < 1e-4 and abs(st.longitude - 58.3610) < 1e-4)
+        return (
+            st.city.strip().upper() == clean
+            and (st.name == f"{clean} Aerodrome" or st.name == f"{clean} Airport" or st.name == f"{clean} Station")
+            and cls.is_default_runway_tuple(st.runways)
+            and (default_lat_lon or (st.latitude == 0.0 and st.longitude == 0.0))
+        )
+
+    @classmethod
+    def register_dynamic(cls, st: AirportStation) -> AirportStation:
+        clean = st.icao.strip().upper()
+        if len(clean) != 4 or not clean.isalnum():
+            return st
+        if cls.is_preset(clean):
+            return cls._BY_ICAO[clean]
+        if cls.is_placeholder_station(st):
+            return st
+        with cls._LOCK:
+            existing = cls._DYNAMIC_BY_ICAO.get(clean)
+            if existing is not None:
+                use_rwys = (
+                    existing.runways
+                    if (not st.runways or (cls.is_default_runway_tuple(st.runways) and not cls.is_default_runway_tuple(existing.runways)))
+                    else st.runways
+                )
+                use_city = existing.city if (st.city.strip().upper() == clean and existing.city.strip().upper() != clean) else st.city
+                use_city_en = existing.city_en if (st.city_en.strip().upper() == clean and existing.city_en.strip().upper() != clean) else st.city_en
+                use_city_tk = existing.city_tk if (st.city_tk.strip().upper() == clean and existing.city_tk.strip().upper() != clean) else st.city_tk
+                use_name = existing.name if (st.name.startswith(f"{clean} ") and not existing.name.startswith(f"{clean} ")) else st.name
+                merged = AirportStation(
+                    icao=clean,
+                    name=use_name,
+                    city=use_city,
+                    city_en=use_city_en,
+                    city_tk=use_city_tk,
+                    latitude=st.latitude,
+                    longitude=st.longitude,
+                    elevation_meters=st.elevation_meters,
+                    utc_offset_hours=st.utc_offset_hours,
+                    runways=use_rwys,
+                )
+            else:
+                merged = AirportStation(
+                    icao=clean,
+                    name=st.name,
+                    city=st.city,
+                    city_en=st.city_en,
+                    city_tk=st.city_tk,
+                    latitude=st.latitude,
+                    longitude=st.longitude,
+                    elevation_meters=st.elevation_meters,
+                    utc_offset_hours=st.utc_offset_hours,
+                    runways=st.runways or (RunwayPair("36", 360, "18", 180),),
+                )
+            cls._DYNAMIC_BY_ICAO[clean] = merged
+            return merged
+
+    @classmethod
+    def export_dynamic_dicts(cls) -> Dict[str, dict]:
+        with cls._LOCK:
+            return {k: v.to_dict() for k, v in cls._DYNAMIC_BY_ICAO.items()}
+
+    @classmethod
+    def load_dynamic_dicts(cls, raw_map: object) -> None:
+        if not isinstance(raw_map, dict):
+            return
+        for _, v in raw_map.items():
+            st = AirportStation.from_dict(v)
+            if st is not None:
+                cls.register_dynamic(st)
+
+    @classmethod
+    def clear_dynamic_for_test(cls) -> None:
+        with cls._LOCK:
+            cls._DYNAMIC_BY_ICAO.clear()
 
     @classmethod
     def all_stations(cls) -> List[AirportStation]:
-        return list(KNOWN_AIRPORTS)
+        with cls._LOCK:
+            dyn = dict(cls._DYNAMIC_BY_ICAO)
+        seen = set()
+        out: List[AirportStation] = []
+        for st in list(KNOWN_AIRPORTS):
+            if st.icao in cls._PRESET_ICAOS:
+                out.append(st)
+                seen.add(st.icao)
+            elif st.icao in dyn:
+                out.append(dyn[st.icao])
+                seen.add(st.icao)
+            else:
+                out.append(st)
+                seen.add(st.icao)
+        for code, st in dyn.items():
+            if code not in seen:
+                out.append(st)
+                seen.add(code)
+        return out
 
     @classmethod
     def find_known(cls, icao: str) -> Optional[AirportStation]:
-        return cls._BY_ICAO.get(icao.strip().upper())
+        clean = icao.strip().upper()
+        if clean in cls._PRESET_ICAOS and clean in cls._BY_ICAO:
+            return cls._BY_ICAO[clean]
+        with cls._LOCK:
+            if clean in cls._DYNAMIC_BY_ICAO:
+                return cls._DYNAMIC_BY_ICAO[clean]
+        return cls._BY_ICAO.get(clean)
 
     @classmethod
     def find_or_default(cls, icao: str) -> AirportStation:
         clean = icao.strip().upper()
-        if clean in cls._BY_ICAO:
-            return cls._BY_ICAO[clean]
+        known = cls.find_known(clean)
+        if known is not None:
+            return known
         return AirportStation(
             icao=clean if len(clean) == 4 else "UTAM",
             name=f"{clean} Aerodrome",
@@ -858,11 +1059,13 @@ class AirportCatalog:
     @classmethod
     def search(cls, query: str, extra_icaos: Optional[List[str]] = None) -> List[AirportStation]:
         q = query.strip().upper()
-        pool = list(KNOWN_AIRPORTS)
+        pool = cls.all_stations()
+        known_codes = {s.icao for s in pool}
         for ex in (extra_icaos or []):
             c = ex.strip().upper()
-            if len(c) == 4 and c not in cls._BY_ICAO:
+            if len(c) == 4 and c not in known_codes:
                 pool.append(cls.find_or_default(c))
+                known_codes.add(c)
         if not q:
             return pool[:8]
         return [
@@ -873,3 +1076,193 @@ class AirportCatalog:
             or q in st.city_en.upper()
             or q in st.city_tk.upper()
         ]
+
+    @staticmethod
+    def parse_awc_runway_id_pair(raw_id: object, alignment: object = None) -> Optional[RunwayPair]:
+        clean = str(raw_id or "").strip().upper().replace(" ", "")
+        if "/" not in clean:
+            return None
+        parts = [p for p in clean.split("/") if p]
+        if len(parts) != 2:
+            return None
+        p_des, r_des = parts[0], parts[1]
+        mp = _re.match(r"^(\d{2})([LRC]?)$", p_des)
+        mr = _re.match(r"^(\d{2})([LRC]?)$", r_des)
+        if not mp or not mr:
+            return None
+        p_num = int(mp.group(1))
+        r_num = int(mr.group(1))
+        if not (1 <= p_num <= 36) or not (1 <= r_num <= 36):
+            return None
+        expected_def = p_num * 10
+        align_val: Optional[int] = None
+        if alignment is not None:
+            try:
+                wrapped = int(round(float(alignment))) % 360
+                align_val = 360 if wrapped == 0 else wrapped
+            except Exception:
+                align_val = None
+        if align_val is not None and (align_val != 360 or p_num in (36, 18, 35, 1)):
+            diff = abs(((align_val - expected_def + 540) % 360) - 180)
+            p_hdg = align_val if diff <= 35 else expected_def
+        else:
+            p_hdg = expected_def
+        r_hdg = ((p_hdg + 179) % 360) + 1
+        return RunwayPair(p_des, p_hdg, r_des, r_hdg)
+
+    @staticmethod
+    def format_awc_name_and_city(raw_name: object, icao: str) -> Tuple[str, str]:
+        clean_icao = icao.strip().upper()
+        raw = str(raw_name or "").strip()
+        if not raw or raw.upper() == clean_icao:
+            return (f"{clean_icao} Airport", clean_icao)
+
+        acronyms = {"AB", "AFB", "RAF", "RNAS", "JFK", "LAX", "ORD", "DFW", "DMK", "BKK"}
+
+        def title_tok(tok: str) -> str:
+            up = tok.upper()
+            if up in ("INTL", "INTERNTL"):
+                return "International"
+            if up == "ARPT":
+                return "Airport"
+            if up in acronyms:
+                return up
+            if "-" in tok:
+                return "-".join(title_tok(x) for x in tok.split("-"))
+            return tok[:1].upper() + tok[1:].lower()
+
+        def pretty_phrase(txt: str) -> str:
+            return " ".join(title_tok(t) for t in _re.sub(r"\s+", " ", txt.strip()).split(" ") if t)
+
+        def strip_suffix(txt: str) -> str:
+            s = _re.sub(
+                r"\b(International\s+Airport|International|Airport|Intl|Regional|Municipal|Airfield|Aerodrome|Airstrip|Air\s+Base|AFB)\b",
+                "",
+                txt,
+                flags=_re.IGNORECASE,
+            )
+            return _re.sub(r"\s+", " ", s).strip(" -,/")
+
+        norm = _re.sub(r"\s*/\s*", "/", raw)
+        slash_parts = [p.strip() for p in norm.split("/") if p.strip()]
+        if len(slash_parts) >= 2:
+            c_part = strip_suffix(pretty_phrase(slash_parts[0]))
+            a_raw = pretty_phrase(" / ".join(slash_parts[1:]))
+            a_short = strip_suffix(a_raw)
+            full_name = f"{pretty_phrase(slash_parts[0])} / {a_raw}"
+            if c_part and a_short and a_short.lower() != c_part.lower():
+                city_lbl = f"{c_part} ({a_short})"
+            elif c_part:
+                city_lbl = c_part
+            elif a_short:
+                city_lbl = a_short
+            else:
+                city_lbl = full_name
+            return (full_name, city_lbl)
+
+        comma_parts = [p.strip() for p in norm.split(",") if p.strip()]
+        primary = pretty_phrase(comma_parts[0])
+        stripped = strip_suffix(primary)
+        return (primary, stripped or primary)
+
+    @classmethod
+    def build_resolved_station(
+        cls,
+        icao: str,
+        raw_name: object = None,
+        lat: Optional[float] = None,
+        lon: Optional[float] = None,
+        elev_meters: Optional[int] = None,
+        runways: Optional[List[RunwayPair]] = None,
+        fallback: Optional[AirportStation] = None,
+    ) -> AirportStation:
+        clean = icao.strip().upper()
+        if cls.is_preset(clean) and clean in cls._BY_ICAO:
+            return cls._BY_ICAO[clean]
+        with cls._LOCK:
+            dyn_prev = cls._DYNAMIC_BY_ICAO.get(clean)
+        static_ext = cls._BY_ICAO.get(clean)
+        base = (fallback if (fallback is not None and not cls.is_placeholder_station(fallback)) else None) or dyn_prev or static_ext
+        pretty_name, pretty_city = cls.format_awc_name_and_city(raw_name, clean)
+        final_lat = float(lat) if lat is not None else (base.latitude if base else 0.0)
+        final_lon = float(lon) if lon is not None else (base.longitude if base else 0.0)
+        final_elev = int(elev_meters) if elev_meters is not None else (base.elevation_meters if base else 0)
+        approx_utc = float(max(-12, min(14, round(final_lon / 15.0))))
+        raw_name_str = str(raw_name or "").strip()
+        final_name = pretty_name if raw_name_str else (base.name if base else f"{clean} Airport")
+        if raw_name_str and pretty_city != clean:
+            final_city = pretty_city
+            final_city_en = pretty_city
+            final_city_tk = pretty_city
+        elif base is not None and base.city.strip().upper() != clean:
+            final_city = base.city
+            final_city_en = base.city_en
+            final_city_tk = base.city_tk
+        else:
+            final_city = pretty_city
+            final_city_en = pretty_city
+            final_city_tk = pretty_city
+
+        dedup_rwys: List[RunwayPair] = []
+        seen_r = set()
+        for r in (runways or []):
+            key = (r.primary_designator, r.reciprocal_designator)
+            if key not in seen_r:
+                seen_r.add(key)
+                dedup_rwys.append(r)
+        if dedup_rwys:
+            final_rwys = tuple(dedup_rwys)
+        elif base is not None and base.runways and not cls.is_default_runway_tuple(base.runways):
+            final_rwys = base.runways
+        else:
+            final_rwys = (RunwayPair("36", 360, "18", 180),)
+
+        built = AirportStation(
+            icao=clean,
+            name=final_name,
+            city=final_city,
+            city_en=final_city_en,
+            city_tk=final_city_tk,
+            latitude=final_lat,
+            longitude=final_lon,
+            elevation_meters=final_elev,
+            utc_offset_hours=approx_utc,
+            runways=final_rwys,
+        )
+        return cls.register_dynamic(built)
+
+    @classmethod
+    def from_awc_dict(cls, item: dict, fallback: Optional[AirportStation] = None) -> Optional[AirportStation]:
+        if not isinstance(item, dict):
+            return None
+        code = str(item.get("icaoId") or "").strip().upper()
+        if len(code) != 4 or not code.isalnum():
+            return None
+        lat = None
+        lon = None
+        elev = None
+        try:
+            if item.get("lat") is not None:
+                lat = float(item["lat"])
+            if item.get("lon") is not None:
+                lon = float(item["lon"])
+            if item.get("elev") is not None:
+                elev = round(float(item["elev"]))
+        except Exception:
+            pass
+        rwys: List[RunwayPair] = []
+        for r in (item.get("runways") or []):
+            if isinstance(r, dict):
+                pair = cls.parse_awc_runway_id_pair(r.get("id"), r.get("alignment"))
+                if pair is not None:
+                    rwys.append(pair)
+        return cls.build_resolved_station(
+            icao=code,
+            raw_name=item.get("name"),
+            lat=lat,
+            lon=lon,
+            elev_meters=elev,
+            runways=rwys,
+            fallback=fallback,
+        )
+

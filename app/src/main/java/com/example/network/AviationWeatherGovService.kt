@@ -56,6 +56,12 @@ data class AwcTafDto(
  */
 interface AviationWeatherGovService {
 
+  @GET("api/data/airport")
+  suspend fun fetchAirports(
+    @Query("ids") icaoIds: String,
+    @Query("format") format: String = "json",
+  ): Response<List<AwcAirportDto>>
+
   @GET("api/data/metar")
   suspend fun fetchMetar(
     @Query("ids") icaoIds: String,

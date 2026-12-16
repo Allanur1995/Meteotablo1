@@ -102,7 +102,15 @@ fun RunwayWindRose(
   val speedMain = UnitConverter.formatWindSpeedValue(wind.speedKt, windUnit)
   val gustMain = wind.gustKt?.let { UnitConverter.formatWindSpeedValue(it, windUnit) }
 
-  val crosswindExceeded = maxCrosswindKt != null && calculation.crosswindKt > maxCrosswindKt + 0.05
+  val gustCrosswindKt = wind.gustKt?.let { gust ->
+    if (wind.isVariable || wind.directionDeg == null) {
+      gust.toDouble()
+    } else {
+      kotlin.math.abs(gust * kotlin.math.sin((wind.directionDeg - calculation.headingDeg) * Math.PI / 180.0))
+    }
+  }
+  val peakCrosswindKt = maxOf(calculation.crosswindKt, gustCrosswindKt ?: 0.0)
+  val crosswindExceeded = maxCrosswindKt != null && peakCrosswindKt > maxCrosswindKt + 0.05
 
   val windDirHeader = when {
     wind.isCalm -> tr("Штиль", "Calm")
@@ -213,7 +221,7 @@ fun RunwayWindRose(
     }
 
     // Bottom-left Safety Limit Status ("SAFE / WARN / LIMIT!")
-    val cautionCrosswind = maxCrosswindKt != null && !crosswindExceeded && calculation.crosswindKt >= maxCrosswindKt * 0.75
+    val cautionCrosswind = maxCrosswindKt != null && !crosswindExceeded && peakCrosswindKt >= maxCrosswindKt * 0.75
     val statusColor = when {
       crosswindExceeded -> palette.tailwindNegative
       cautionCrosswind -> palette.metarAmber
@@ -490,6 +498,36 @@ fun RunwayWindRose(
         }
         drawPath(rwyHead, color = palette.accentCyan)
       }
+
+      // Real-world aviation active threshold designator badge (e.g. 35L at approach end = animatedHeading + 90°)
+      val desRad = (animatedHeading + 90.0) * PI / 180.0
+      val desR = (innerTrackR * 0.67f).coerceAtLeast(36.dp.toPx())
+      val desX = cx + desR * cos(desRad).toFloat()
+      val desY = cy + desR * sin(desRad).toFloat()
+      val desMeasured = textMeasurer.measure(
+        text = calculation.designator,
+        style = TextStyle(
+          color = palette.accentCyan,
+          fontSize = if (compactMode) 8.5.sp else 9.5.sp,
+          fontWeight = FontWeight.ExtraBold,
+        ),
+      )
+      val desPadH = 3.5.dp.toPx()
+      val desPadV = 1.dp.toPx()
+      drawRoundRect(
+        color = palette.fieldBackground.copy(alpha = 0.94f),
+        topLeft = Offset(desX - desMeasured.size.width / 2f - desPadH, desY - desMeasured.size.height / 2f - desPadV),
+        size = Size(desMeasured.size.width + desPadH * 2f, desMeasured.size.height + desPadV * 2f),
+        cornerRadius = CornerRadius(3.dp.toPx(), 3.dp.toPx()),
+      )
+      drawRoundRect(
+        color = palette.accentCyan,
+        topLeft = Offset(desX - desMeasured.size.width / 2f - desPadH, desY - desMeasured.size.height / 2f - desPadV),
+        size = Size(desMeasured.size.width + desPadH * 2f, desMeasured.size.height + desPadV * 2f),
+        cornerRadius = CornerRadius(3.dp.toPx(), 3.dp.toPx()),
+        style = Stroke(width = 1.dp.toPx()),
+      )
+      drawText(desMeasured, topLeft = Offset(desX - desMeasured.size.width / 2f, desY - desMeasured.size.height / 2f))
 
       // Orange wind direction arrow pointing INWARD + rim azimuth pip + headwind/crosswind component guides
       if (!wind.isCalm && !wind.isVariable && wind.directionDeg != null) {

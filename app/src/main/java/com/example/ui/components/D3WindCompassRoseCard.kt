@@ -507,27 +507,36 @@ internal fun NativeAviationWindRoseCanvas(
       )
     }
 
-    // Runway Designator Pills outside ends
-    val rwyTextStyle = TextStyle(
-      color = palette.textPrimary,
-      fontSize = 9.5.sp,
-      fontWeight = FontWeight.Bold,
-      fontFamily = FontFamily.Monospace,
-    )
+    // Runway Designator Pills at real-world aviation thresholds (approach end = heading + 90°)
     listOf(
-      primaryDesignator to (animHeading - 90.0),
-      reciprocalDesignator to (animHeading + 90.0),
-    ).forEach { (des, deg) ->
+      Triple(primaryDesignator, animHeading + 90.0, true),
+      Triple(reciprocalDesignator, animHeading - 90.0, false),
+    ).forEach { (des, deg, isActiveEnd) ->
       val rad = deg * PI / 180.0
       val px = cx + (outerR * 0.83f) * cos(rad).toFloat()
       val py = cy + (outerR * 0.83f) * sin(rad).toFloat()
+      val rwyTextStyle = TextStyle(
+        color = if (isActiveEnd) palette.accentCyan else palette.textSecondary,
+        fontSize = 9.5.sp,
+        fontWeight = FontWeight.Bold,
+        fontFamily = FontFamily.Monospace,
+      )
       val m = textMeasurer.measure(des, rwyTextStyle)
       drawRoundRect(
-        color = palette.panelSurface.copy(alpha = 0.9f),
+        color = palette.panelSurface.copy(alpha = 0.94f),
         topLeft = Offset(px - m.size.width / 2f - 4.dp.toPx(), py - m.size.height / 2f - 1.dp.toPx()),
         size = Size(m.size.width + 8.dp.toPx(), m.size.height + 2.dp.toPx()),
         cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx()),
       )
+      if (isActiveEnd) {
+        drawRoundRect(
+          color = palette.accentCyan,
+          topLeft = Offset(px - m.size.width / 2f - 4.dp.toPx(), py - m.size.height / 2f - 1.dp.toPx()),
+          size = Size(m.size.width + 8.dp.toPx(), m.size.height + 2.dp.toPx()),
+          cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx()),
+          style = Stroke(width = 1.dp.toPx()),
+        )
+      }
       drawText(m, topLeft = Offset(px - m.size.width / 2f, py - m.size.height / 2f))
     }
 

@@ -134,11 +134,20 @@ def draw_wind_rose_dial(
     r_lim_w = r_plot * min(0.98, lim_w / scale_max)
 
     calc = calculate_runway_components(r_des1, r_hdg1, weather.wind, rvr_val) if weather else None
-    xw_breach = bool(alert_cfg.enabled and calc and calc.crosswind_kt > lim_xw)
+    gust_xw = 0.0
+    if weather and weather.wind.gust_kt:
+        if weather.wind.is_variable or weather.wind.direction_deg is None:
+            gust_xw = float(weather.wind.gust_kt)
+        else:
+            gust_xw = abs(float(weather.wind.gust_kt) * math.sin(math.radians(weather.wind.direction_deg - r_hdg1)))
+    peak_xw = max(calc.crosswind_kt, gust_xw) if calc else 0.0
+    xw_breach = bool(alert_cfg.enabled and calc and peak_xw > lim_xw + 0.05)
     w_breach = bool(alert_cfg.enabled and weather and peak_kt > lim_w)
-    xw_caution = bool(alert_cfg.enabled and calc and not xw_breach and calc.crosswind_kt >= lim_xw * 0.75)
+    xw_caution = bool(alert_cfg.enabled and calc and not xw_breach and peak_xw >= lim_xw * 0.75)
 
     lim_color = pal.negative_red if (xw_breach or w_breach) else (pal.metar_amber if xw_caution else pal.positive_green)
+    if xw_breach or w_breach:
+        canvas.create_rectangle(2, 2, max(10, cw - 2), max(10, ch - 2), outline=pal.negative_red, width=2.4)
 
     # ── 1. Outer Aviation HSI Bezel & Recessed Compass Dial ───────────────────
     canvas.create_oval(
@@ -250,9 +259,20 @@ def draw_wind_rose_dial(
     arr_ex, arr_ey = cx - dx * (r_len * 0.97), cy - dy * (r_len * 0.97)
     canvas.create_line(arr_sx, arr_sy, arr_ex, arr_ey, fill=pal.accent_cyan, width=2.6, arrow=tk.LAST, arrowshape=(7, 9, 3.5))
 
+    # Real-world aviation threshold markings:
+    # r_des1 (selected landing/takeoff course r_hdg1) is painted at the approach threshold (cx - dx, cy - dy),
+    # while reciprocal r_des2 is painted at the opposite end (cx + dx, cy + dy).
     rwy_lbl_pt = max(9, lbl_pt)
-    canvas.create_text(cx + dx * (r_len * 0.68), cy + dy * (r_len * 0.68), text=r_des1, fill=pal.text_primary, font=(UI_FONT, rwy_lbl_pt, "bold"))
-    canvas.create_text(cx - dx * (r_len * 0.68), cy - dy * (r_len * 0.68), text=r_des2, fill=pal.text_secondary, font=(UI_FONT, rwy_lbl_pt, "bold"))
+    ax_lbl, ay_lbl = cx - dx * (r_len * 0.67), cy - dy * (r_len * 0.67)
+    ox_lbl, oy_lbl = cx + dx * (r_len * 0.67), cy + dy * (r_len * 0.67)
+    pill_hw = max(14.0, len(r_des1) * 4.5 + 4.0)
+    pill_hh = max(9.0, rwy_lbl_pt * 0.85)
+    canvas.create_rectangle(
+        ax_lbl - pill_hw, ay_lbl - pill_hh, ax_lbl + pill_hw, ay_lbl + pill_hh,
+        fill=pal.field_bg, outline=pal.accent_cyan, width=1.4,
+    )
+    canvas.create_text(ax_lbl, ay_lbl, text=r_des1, fill=pal.accent_cyan, font=(UI_FONT, rwy_lbl_pt, "bold"))
+    canvas.create_text(ox_lbl, oy_lbl, text=r_des2, fill=pal.text_secondary, font=(UI_FONT, max(8, rwy_lbl_pt - 1), "bold"))
 
     # ── 3. Symmetrical 4-Corner Telemetry Cards ───────────────────────────────
     badge_w = 72 if cw < 290 else 78
@@ -419,9 +439,16 @@ def draw_wind_rose_anim(
     r_plot = max(46.0, r_inner * 0.84)
     px_per_kt = r_plot / scale_max
     calc = calculate_runway_components(r_des1, r_hdg1, weather.wind)
-    xw_breach = bool(alert_cfg.enabled and calc.crosswind_kt > lim_xw)
+    gust_xw = 0.0
+    if weather.wind.gust_kt:
+        if weather.wind.is_variable or weather.wind.direction_deg is None:
+            gust_xw = float(weather.wind.gust_kt)
+        else:
+            gust_xw = abs(float(weather.wind.gust_kt) * math.sin(math.radians(weather.wind.direction_deg - r_hdg1)))
+    peak_xw = max(calc.crosswind_kt, gust_xw)
+    xw_breach = bool(alert_cfg.enabled and peak_xw > lim_xw + 0.05)
     w_breach = bool(alert_cfg.enabled and peak_kt > lim_w)
-    xw_caution = bool(alert_cfg.enabled and not xw_breach and calc.crosswind_kt >= lim_xw * 0.75)
+    xw_caution = bool(alert_cfg.enabled and not xw_breach and peak_xw >= lim_xw * 0.75)
     lim_color = pal.negative_red if (xw_breach or w_breach) else (pal.metar_amber if xw_caution else pal.positive_green)
 
     if xw_breach or w_breach:

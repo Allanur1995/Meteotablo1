@@ -2447,8 +2447,14 @@ class MeteoViewModel(
 
   private fun canonicalizeStation(station: AirportStation): AirportStation {
     val clean = station.icao.trim().uppercase()
-    val known = AirportCatalog.findKnown(clean)
-    val base = known ?: station.copy(icao = clean)
+    val preset = AirportCatalog.findPreset(clean)
+    val base = when {
+      preset != null -> preset
+      !AirportCatalog.isPlaceholderStation(station) -> {
+        AirportCatalog.registerDynamic(station.copy(icao = clean))
+      }
+      else -> AirportCatalog.findKnown(clean) ?: station.copy(icao = clean)
+    }
     return withCustomRunways(base)
   }
 

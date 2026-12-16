@@ -273,7 +273,7 @@ object AviationWeatherParser {
       AppLanguage.EN -> "No phenomena"
       AppLanguage.TK -> "Hadysa ýok"
     }
-    val wxRegex = Regex("^([+-]|VC)?(MI|PR|BC|DR|BL|SH|TS|FZ)?(DZ|RA|SN|SG|IC|PL|GR|GS|UP|BR|FG|FU|VA|DU|SA|HZ|PY|PO|SQ|FC|SS|DS)+$")
+    val wxRegex = Regex("^([+-]|VC|RE)?(MI|PR|BC|DR|BL|SH|TS|FZ)?(DZ|RA|SN|SG|IC|PL|GR|GS|UP|BR|FG|FU|VA|DU|SA|HZ|PY|PO|SQ|FC|SS|DS)+$")
     val found = mutableListOf<String>()
     val rmkIdx = tokens.indexOf("RMK")
     val limit = if (rmkIdx >= 0) rmkIdx else tokens.size
@@ -316,15 +316,39 @@ object AviationWeatherParser {
           AppLanguage.TK -> "Töwerekde: "
         }
       }
+      rest.startsWith("RE") -> {
+        rest = rest.drop(2)
+        when (language) {
+          AppLanguage.RU -> "Недавний "
+          AppLanguage.EN -> "Recent "
+          AppLanguage.TK -> "Ýaňy-ýakynda "
+        }
+      }
       else -> ""
     }
     val desc = when {
-      rest.startsWith("TS") -> {
+      rest.startsWith("MI") -> {
+        rest = rest.drop(2)
+        when (language) { AppLanguage.RU -> "приземный "; AppLanguage.EN -> "shallow "; AppLanguage.TK -> "ýerüsti " }
+      }
+      rest.startsWith("PR") -> {
+        rest = rest.drop(2)
+        when (language) { AppLanguage.RU -> "частичный "; AppLanguage.EN -> "partial "; AppLanguage.TK -> "bölekleýin " }
+      }
+      rest.startsWith("BC") -> {
+        rest = rest.drop(2)
+        when (language) { AppLanguage.RU -> "клочьями "; AppLanguage.EN -> "patches "; AppLanguage.TK -> "bölek-bölek " }
+      }
+      rest.startsWith("DR") -> {
+        rest = rest.drop(2)
+        when (language) { AppLanguage.RU -> "поземок "; AppLanguage.EN -> "low drifting "; AppLanguage.TK -> "aşakdan syrýan " }
+      }
+      rest.startsWith("BL") -> {
         rest = rest.drop(2)
         when (language) {
-          AppLanguage.RU -> "гроза "
-          AppLanguage.EN -> "thunderstorm "
-          AppLanguage.TK -> "ýyldyrymly "
+          AppLanguage.RU -> "низовая метель/поднятие "
+          AppLanguage.EN -> "blowing "
+          AppLanguage.TK -> "syryndy/tüweleý "
         }
       }
       rest.startsWith("SH") -> {
@@ -335,6 +359,14 @@ object AviationWeatherParser {
           AppLanguage.TK -> "çabga "
         }
       }
+      rest.startsWith("TS") -> {
+        rest = rest.drop(2)
+        when (language) {
+          AppLanguage.RU -> "гроза "
+          AppLanguage.EN -> "thunderstorm "
+          AppLanguage.TK -> "ýyldyrymly "
+        }
+      }
       rest.startsWith("FZ") -> {
         rest = rest.drop(2)
         when (language) {
@@ -343,31 +375,62 @@ object AviationWeatherParser {
           AppLanguage.TK -> "doňýan "
         }
       }
-      rest.startsWith("BL") -> {
-        rest = rest.drop(2)
-        when (language) {
-          AppLanguage.RU -> "низовая метель/поземок "
-          AppLanguage.EN -> "blowing "
-          AppLanguage.TK -> "syryndy/tüweleý "
-        }
-      }
       else -> ""
     }
-    val main = when (rest) {
+
+    fun decodeSingle(code: String): String? = when (code) {
+      "DZ" -> when (language) { AppLanguage.RU -> "морось"; AppLanguage.EN -> "drizzle"; AppLanguage.TK -> "çisňi" }
       "RA" -> when (language) { AppLanguage.RU -> "дождь"; AppLanguage.EN -> "rain"; AppLanguage.TK -> "ýagyş" }
       "SN" -> when (language) { AppLanguage.RU -> "снег"; AppLanguage.EN -> "snow"; AppLanguage.TK -> "gar" }
-      "DZ" -> when (language) { AppLanguage.RU -> "морось"; AppLanguage.EN -> "drizzle"; AppLanguage.TK -> "çisňi" }
-      "FG" -> when (language) { AppLanguage.RU -> "туман"; AppLanguage.EN -> "fog"; AppLanguage.TK -> "duman" }
+      "SG" -> when (language) { AppLanguage.RU -> "снежные зёрна"; AppLanguage.EN -> "snow grains"; AppLanguage.TK -> "gar dänejikleri" }
+      "IC" -> when (language) { AppLanguage.RU -> "ледяные иглы"; AppLanguage.EN -> "ice crystals"; AppLanguage.TK -> "buz iňňeleri" }
+      "PL" -> when (language) { AppLanguage.RU -> "ледяной дождь"; AppLanguage.EN -> "ice pellets"; AppLanguage.TK -> "buzly ýagyş" }
+      "GR" -> when (language) { AppLanguage.RU -> "град"; AppLanguage.EN -> "hail"; AppLanguage.TK -> "doly" }
+      "GS" -> when (language) { AppLanguage.RU -> "мелкий град"; AppLanguage.EN -> "small hail"; AppLanguage.TK -> "ownuk doly" }
+      "UP" -> when (language) { AppLanguage.RU -> "неизвест. осадки"; AppLanguage.EN -> "unknown precip."; AppLanguage.TK -> "näbelli ygal" }
       "BR" -> when (language) { AppLanguage.RU -> "дымка"; AppLanguage.EN -> "mist"; AppLanguage.TK -> "ýeňil duman" }
-      "HZ" -> when (language) { AppLanguage.RU -> "мгла"; AppLanguage.EN -> "haze"; AppLanguage.TK -> "gury duman (tozan)" }
+      "FG" -> when (language) { AppLanguage.RU -> "туман"; AppLanguage.EN -> "fog"; AppLanguage.TK -> "duman" }
+      "FU" -> when (language) { AppLanguage.RU -> "дым"; AppLanguage.EN -> "smoke"; AppLanguage.TK -> "tüsse" }
+      "VA" -> when (language) { AppLanguage.RU -> "вулкан. пепел"; AppLanguage.EN -> "volcanic ash"; AppLanguage.TK -> "wulkan küli" }
       "DU" -> when (language) { AppLanguage.RU -> "пыль"; AppLanguage.EN -> "dust"; AppLanguage.TK -> "tozan" }
       "SA" -> when (language) { AppLanguage.RU -> "песок"; AppLanguage.EN -> "sand"; AppLanguage.TK -> "çäge" }
-      "GR" -> when (language) { AppLanguage.RU -> "град"; AppLanguage.EN -> "hail"; AppLanguage.TK -> "doly" }
+      "HZ" -> when (language) { AppLanguage.RU -> "мгла"; AppLanguage.EN -> "haze"; AppLanguage.TK -> "gury duman (tozan)" }
+      "PY" -> when (language) { AppLanguage.RU -> "брызги"; AppLanguage.EN -> "spray"; AppLanguage.TK -> "syçrantgy" }
+      "PO" -> when (language) { AppLanguage.RU -> "пыльные вихри"; AppLanguage.EN -> "dust whirls"; AppLanguage.TK -> "tozan tüweleýi" }
       "SQ" -> when (language) { AppLanguage.RU -> "шквал"; AppLanguage.EN -> "squall"; AppLanguage.TK -> "tupan" }
+      "FC" -> when (language) { AppLanguage.RU -> "смерч"; AppLanguage.EN -> "funnel cloud"; AppLanguage.TK -> "tüweleý/smerç" }
       "SS" -> when (language) { AppLanguage.RU -> "песчаная буря"; AppLanguage.EN -> "sandstorm"; AppLanguage.TK -> "çäge harasady" }
       "DS" -> when (language) { AppLanguage.RU -> "пыльная буря"; AppLanguage.EN -> "duststorm"; AppLanguage.TK -> "tozan harasady" }
-      "" -> ""
-      else -> rest
+      else -> null
+    }
+
+    val parts = mutableListOf<String>()
+    var idx = 0
+    while (idx + 2 <= rest.length) {
+      val decoded = decodeSingle(rest.substring(idx, idx + 2))
+      if (decoded != null) {
+        parts.add(decoded)
+        idx += 2
+      } else {
+        break
+      }
+    }
+    if (idx < rest.length) {
+      parts.add(rest.substring(idx))
+    }
+    val joinWord = when (language) {
+      AppLanguage.RU -> " и "
+      AppLanguage.EN -> " and "
+      AppLanguage.TK -> " we "
+    }
+    val main = if (parts.toSet() == setOfNotNull(decodeSingle("RA"), decodeSingle("SN"))) {
+      when (language) {
+        AppLanguage.RU -> "дождь со снегом"
+        AppLanguage.EN -> "rain and snow"
+        AppLanguage.TK -> "ýagyş we gar"
+      }
+    } else {
+      parts.joinToString(joinWord)
     }
     val combined = "$prefix$desc$main".trim().replaceFirstChar { it.uppercaseChar() }
     return "$combined ($token)"
