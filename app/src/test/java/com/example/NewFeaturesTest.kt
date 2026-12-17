@@ -2175,6 +2175,69 @@ class NewFeaturesTest {
     composeTestRule.waitForIdle()
     assertEquals(0, composeTestRule.onAllNodesWithTag("notam_screen").fetchSemanticsNodes().size)
   }
+
+  @Test
+  fun activeRunwayDropdownSupportsCustomHeadingAndCrosswindDialogApplyToBoard() {
+    val vm = MeteoViewModel(
+      unitPreferencesStorage = InMemoryUnitPreferencesStorage(),
+      autoFetch = false,
+    )
+    vm.selectStation("UTAT")
+    // Pure North wind 360° at 20 kt
+    vm.applyCustomMetar(
+      rawMetar = "METAR UTAT 170600Z 36020KT 9999 CAVOK 14/04 Q1020",
+      rawTaf = "TAF UTAT 170500Z 1706/1806 36018KT 9999 CAVOK",
+    )
+
+    composeTestRule.setContent {
+      MeteoTabloTheme(isNightMode = false) {
+        androidx.compose.foundation.layout.Box(modifier = Modifier.size(920.dp, 540.dp)) {
+          MeteoTabloScreen(viewModel = vm, onFullscreenChanged = {})
+        }
+      }
+    }
+    composeTestRule.waitForIdle()
+
+    // Wide layout shows combined compact header & recent strip cleanly above runway dials
+    composeTestRule.onNodeWithTag("main_section_switcher").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("board_station_header_strip").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("recent_searches_row").assertIsDisplayed()
+
+    // Open left active runway dropdown -> choose custom heading selector
+    composeTestRule.onNodeWithTag("runway_dropdown_button").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("runway_custom_heading_left_item").performClick()
+    composeTestRule.waitForIdle()
+
+    composeTestRule.onNodeWithTag("custom_active_runway_dialog").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("custom_active_runway_heading_input").performTextReplacement("090")
+    composeTestRule.waitForIdle()
+
+    // Wind 360° at 20 kt against runway heading 090° => 20.0 kt crosswind
+    composeTestRule.onNodeWithTag("custom_active_runway_preview").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("rwy_component_crosswind_box").assertTextContains("20.0", substring = true)
+    composeTestRule.onNodeWithTag("custom_active_runway_apply_button").performClick()
+    composeTestRule.waitForIdle()
+
+    assertEquals(90, vm.uiState.value.primaryRunwayCalc.headingDeg)
+    assertEquals(20.0, vm.uiState.value.primaryRunwayCalc.crosswindKt, 0.2)
+
+    // Now open Crosswind breakdown dialog via right runway dropdown and apply UTAT 26 (263°) to board
+    composeTestRule.onNodeWithTag("right_runway_dropdown_button").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("runway_breakdown_right_open").performClick()
+    composeTestRule.waitForIdle()
+
+    composeTestRule.onNodeWithTag("crosswind_active_runway_dropdown").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("crosswind_dropdown_item_26").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("crosswind_apply_to_board_button").performClick()
+    composeTestRule.waitForIdle()
+
+    assertEquals("26", vm.uiState.value.primaryRunwayCalc.designator)
+    assertEquals(263, vm.uiState.value.primaryRunwayCalc.headingDeg)
+  }
 }
 
 

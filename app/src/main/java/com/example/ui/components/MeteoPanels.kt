@@ -184,61 +184,60 @@ fun MeteoTopToolbar(
   }
 
   Column(
-    verticalArrangement = Arrangement.spacedBy(if (compactMode) 4.dp else 5.dp),
     modifier = modifier
       .fillMaxWidth()
       .background(palette.panelSurface)
       .border(1.dp, palette.border)
-      .padding(horizontal = 8.dp, vertical = if (compactMode) 4.dp else 6.dp),
+      .padding(horizontal = 6.dp, vertical = if (compactMode) 3.dp else 4.dp),
   ) {
-    // Row 1: Brand, Airport, Seen, Source, Refresh & Auto-Refresh (wraps naturally, no horizontal scroll)
+    // Single Unified Compact Toolbar Row (wraps automatically on narrow portrait phones; 1 row on wide/landscape)
     FlowRow(
-      horizontalArrangement = Arrangement.spacedBy(5.dp),
-      verticalArrangement = Arrangement.spacedBy(4.dp),
+      horizontalArrangement = Arrangement.spacedBy(4.dp),
+      verticalArrangement = Arrangement.spacedBy(3.dp),
       modifier = Modifier.fillMaxWidth(),
     ) {
       Row(
         verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.padding(end = 2.dp),
+        modifier = Modifier.padding(end = 1.dp),
       ) {
         Text(
           text = com.example.model.AuthorBrand.APP_TITLE,
           color = palette.textPrimary,
-          fontSize = 14.5.sp,
+          fontSize = if (compactMode) 12.5.sp else 13.5.sp,
           fontWeight = FontWeight.Bold,
           maxLines = 1,
           overflow = TextOverflow.Ellipsis,
           modifier = Modifier
-            .widthIn(max = 150.dp)
+            .widthIn(max = 110.dp)
             .testTag("toolbar_brand_title")
             .clip(RoundedCornerShape(4.dp))
             .clickable(onClick = onOpenStationDialog)
-            .padding(horizontal = 3.dp, vertical = 4.dp),
+            .padding(horizontal = 3.dp, vertical = 3.dp),
         )
-        Spacer(modifier = Modifier.width(4.dp))
+        Spacer(modifier = Modifier.width(3.dp))
         Box {
           Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
               .testTag("toolbar_station_selector")
-              .heightIn(min = 34.dp)
+              .heightIn(min = 30.dp)
               .clip(RoundedCornerShape(3.dp))
               .background(palette.secondaryFieldBackground)
               .border(0.8.dp, palette.border, RoundedCornerShape(3.dp))
               .clickable { stationMenuExpanded = true }
-              .padding(start = 6.dp, end = 2.dp, top = 3.dp, bottom = 3.dp),
+              .padding(start = 5.dp, end = 2.dp, top = 2.dp, bottom = 2.dp),
           ) {
             Text(
               text = station.icao,
               color = palette.textPrimary,
-              fontSize = 12.sp,
+              fontSize = 11.5.sp,
               fontWeight = FontWeight.Bold,
             )
             Icon(
               imageVector = Icons.Filled.ArrowDropDown,
               contentDescription = tr("Выбрать аэропорт", "Select airport"),
               tint = palette.textSecondary,
-              modifier = Modifier.size(16.dp),
+              modifier = Modifier.size(15.dp),
             )
           }
           DropdownMenu(
@@ -330,7 +329,7 @@ fun MeteoTopToolbar(
             )
           }
         }
-        Spacer(modifier = Modifier.width(3.dp))
+        Spacer(modifier = Modifier.width(2.dp))
         Icon(
           imageVector = if (isFavorite) Icons.Filled.Star else Icons.Outlined.StarBorder,
           contentDescription = if (isFavorite) {
@@ -340,52 +339,52 @@ fun MeteoTopToolbar(
           },
           tint = if (isFavorite) palette.metarAmber else palette.textMuted,
           modifier = Modifier
-            .size(26.dp)
+            .size(24.dp)
             .testTag("toolbar_favorite_toggle")
             .clickable(onClick = onToggleFavorite)
-            .padding(3.dp),
+            .padding(2.dp),
         )
       }
 
       Text(
         text = "METAR $metarObsUtc",
         color = palette.metarAmber,
-        fontSize = 11.5.sp,
+        fontSize = 10.5.sp,
         fontWeight = FontWeight.Bold,
         modifier = Modifier
           .testTag("metar_timestamp_badge")
           .clickable(onClick = onOpenStationDialog)
-          .padding(horizontal = 3.dp, vertical = 6.dp),
+          .padding(horizontal = 2.dp, vertical = 4.dp),
       )
 
       // Quick Seen / Visited Airports Dropdown ("Görlen aeroportlar")
       Box {
         Row(
           verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(3.dp),
+          horizontalArrangement = Arrangement.spacedBy(2.dp),
           modifier = Modifier
             .testTag("toolbar_seen_airports_button")
-            .heightIn(min = 34.dp)
+            .heightIn(min = 30.dp)
             .clip(RoundedCornerShape(3.dp))
             .background(palette.buttonBackground)
             .border(1.dp, palette.borderStrong, RoundedCornerShape(3.dp))
             .clickable { seenMenuExpanded = true }
-            .padding(start = 7.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+            .padding(start = 5.dp, end = 3.dp, top = 3.dp, bottom = 3.dp),
         ) {
           Icon(
             imageVector = Icons.Filled.History,
             contentDescription = tr("Просмотренные аэропорты", "Seen airports", "Görlen aeroportlar"),
             tint = palette.accentCyan,
-            modifier = Modifier.size(13.dp),
+            modifier = Modifier.size(12.dp),
           )
           Text(
             text = tr(
-              "Просм. (${seenAirports.size})",
-              "Seen (${seenAirports.size})",
-              "Görlen (${seenAirports.size})",
+              "Просм.(${seenAirports.size})",
+              "Seen(${seenAirports.size})",
+              "Gör.(${seenAirports.size})",
             ),
             color = palette.textPrimary,
-            fontSize = 11.sp,
+            fontSize = 10.5.sp,
             fontWeight = FontWeight.Bold,
             maxLines = 1,
           )
@@ -393,7 +392,7 @@ fun MeteoTopToolbar(
             imageVector = Icons.Filled.ArrowDropDown,
             contentDescription = null,
             tint = palette.textSecondary,
-            modifier = Modifier.size(15.dp),
+            modifier = Modifier.size(14.dp),
           )
         }
 
@@ -476,20 +475,20 @@ fun MeteoTopToolbar(
       Box {
         Row(
           verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(2.dp),
+          horizontalArrangement = Arrangement.spacedBy(1.dp),
           modifier = Modifier
             .testTag("toolbar_source_selector")
-            .heightIn(min = 34.dp)
+            .heightIn(min = 30.dp)
             .clip(RoundedCornerShape(3.dp))
             .background(palette.buttonActiveBackground)
             .border(1.dp, palette.borderStrong, RoundedCornerShape(3.dp))
             .clickable { sourceMenuExpanded = true }
-            .padding(start = 7.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+            .padding(start = 5.dp, end = 2.dp, top = 3.dp, bottom = 3.dp),
         ) {
           Text(
             text = activeMode.localizedShortLabel(lang),
             color = palette.textPrimary,
-            fontSize = 11.sp,
+            fontSize = 10.5.sp,
             fontWeight = FontWeight.Bold,
             maxLines = 1,
           )
@@ -497,7 +496,7 @@ fun MeteoTopToolbar(
             imageVector = Icons.Filled.ArrowDropDown,
             contentDescription = tr("Выбрать источник данных", "Select data source"),
             tint = palette.textSecondary,
-            modifier = Modifier.size(15.dp),
+            modifier = Modifier.size(14.dp),
           )
         }
 
@@ -547,7 +546,7 @@ fun MeteoTopToolbar(
       }
 
       ToolbarButton(
-        label = tr("Обновить", "Refresh", "Täzele"),
+        label = tr("Обн.", "Refr.", "Täz."),
         isActive = true,
         isLoading = isLoading,
         icon = {
@@ -555,7 +554,7 @@ fun MeteoTopToolbar(
             imageVector = Icons.Filled.Refresh,
             contentDescription = tr("Обновить метеоданные вручную", "Refresh weather data manually"),
             tint = palette.metarAmber,
-            modifier = Modifier.size(14.dp),
+            modifier = Modifier.size(13.dp),
           )
         },
         testTag = "refresh_button",
@@ -568,12 +567,12 @@ fun MeteoTopToolbar(
         Text(
           text = if (autoRefreshEnabled) tr("АВТО $autoIntervalLabel", "AUTO $autoIntervalLabel", "AWTO $autoIntervalLabel") else tr("РУЧН.", "MANUAL", "ELKI"),
           color = if (autoRefreshEnabled) palette.headwindPositive else palette.textMuted,
-          fontSize = 10.5.sp,
+          fontSize = 10.sp,
           fontFamily = FontFamily.Monospace,
           fontWeight = FontWeight.Bold,
           modifier = Modifier
             .testTag("toolbar_auto_refresh_badge")
-            .heightIn(min = 34.dp)
+            .heightIn(min = 30.dp)
             .clip(RoundedCornerShape(3.dp))
             .background(palette.secondaryFieldBackground)
             .border(
@@ -582,7 +581,7 @@ fun MeteoTopToolbar(
               RoundedCornerShape(3.dp),
             )
             .clickable { autoRefreshMenuExpanded = true }
-            .padding(horizontal = 7.dp, vertical = 8.dp),
+            .padding(horizontal = 5.dp, vertical = 6.dp),
         )
 
         DropdownMenu(
@@ -710,14 +709,8 @@ fun MeteoTopToolbar(
           )
         }
       }
-    }
 
-    // Row 2: Compact Unit Toggles, Theme, Alerts, Settings & Consolidated Sections Hub (wraps without scrolling)
-    FlowRow(
-      horizontalArrangement = Arrangement.spacedBy(5.dp),
-      verticalArrangement = Arrangement.spacedBy(4.dp),
-      modifier = Modifier.fillMaxWidth(),
-    ) {
+      // Compact Unit Toggles, Theme, Alerts, Settings & Sections Hub right inside the same FlowRow
       ToolbarButton(
         label = windUnit.label,
         isActive = windUnit != WindSpeedUnit.KT,
@@ -753,7 +746,7 @@ fun MeteoTopToolbar(
             imageVector = if (isNightMode) Icons.Filled.LightMode else Icons.Filled.DarkMode,
             contentDescription = if (isNightMode) tr("Дневной режим", "Day mode") else tr("Ночной режим", "Night mode"),
             tint = palette.textPrimary,
-            modifier = Modifier.size(13.dp),
+            modifier = Modifier.size(12.dp),
           )
         },
         testTag = "night_mode_button",
@@ -761,7 +754,7 @@ fun MeteoTopToolbar(
       )
 
       ToolbarButton(
-        label = if (unreadAlertCount > 0) tr("Тревога ($unreadAlertCount)", "Alert ($unreadAlertCount)") else tr("Оповещ.", "Alerts"),
+        label = if (unreadAlertCount > 0) tr("Тревога ($unreadAlertCount)", "Alert ($unreadAlertCount)") else tr("Опов.", "Alerts"),
         isActive = unreadAlertCount > 0,
         icon = {
           Icon(
@@ -772,7 +765,7 @@ fun MeteoTopToolbar(
               alertsEnabled -> palette.metarAmber
               else -> palette.textMuted
             },
-            modifier = Modifier.size(13.dp),
+            modifier = Modifier.size(12.dp),
           )
         },
         testTag = "toolbar_alerts_button",
@@ -780,13 +773,13 @@ fun MeteoTopToolbar(
       )
 
       ToolbarButton(
-        label = tr("Настройки", "Settings"),
+        label = tr("Настр.", "Set."),
         icon = {
           Icon(
             imageVector = Icons.Filled.Settings,
             contentDescription = tr("Настройки единиц, темы и обновления", "Unit, theme & refresh settings"),
             tint = palette.textPrimary,
-            modifier = Modifier.size(13.dp),
+            modifier = Modifier.size(12.dp),
           )
         },
         testTag = "toolbar_settings_button",
@@ -795,17 +788,17 @@ fun MeteoTopToolbar(
 
       // Consolidated Sections & NOTAM Hub Button (replaces overflowing horizontal row)
       val sectionsBadge = when {
-        criticalNotamCount > 0 -> "NOTAM !$criticalNotamCount"
-        activeSigmetCount > 0 -> "SIGMET $activeSigmetCount"
-        notamCount > 0 -> "NOTAM $notamCount"
+        criticalNotamCount > 0 -> "!$criticalNotamCount"
+        activeSigmetCount > 0 -> "SIG $activeSigmetCount"
+        notamCount > 0 -> "NTM $notamCount"
         else -> null
       }
       Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
         modifier = Modifier
           .testTag("toolbar_sections_button")
-          .heightIn(min = 34.dp)
+          .heightIn(min = 30.dp)
           .clip(RoundedCornerShape(3.dp))
           .background(palette.buttonActiveBackground)
           .border(
@@ -814,18 +807,18 @@ fun MeteoTopToolbar(
             shape = RoundedCornerShape(3.dp),
           )
           .clickable(onClick = onOpenSectionsHub)
-          .padding(horizontal = 9.dp, vertical = 5.dp),
+          .padding(horizontal = 7.dp, vertical = 4.dp),
       ) {
         Icon(
           imageVector = Icons.Filled.Apps,
           contentDescription = tr("Все разделы и NOTAM", "All sections & NOTAM", "Ähli bölümler we NOTAM"),
           tint = if (criticalNotamCount > 0) palette.tailwindNegative else palette.accentCyan,
-          modifier = Modifier.size(14.dp),
+          modifier = Modifier.size(13.dp),
         )
         Text(
           text = tr("Разделы", "Sections", "Bölümler"),
           color = palette.textPrimary,
-          fontSize = 11.5.sp,
+          fontSize = 10.5.sp,
           fontWeight = FontWeight.Bold,
           maxLines = 1,
         )
@@ -833,7 +826,7 @@ fun MeteoTopToolbar(
           Text(
             text = sectionsBadge,
             color = if (criticalNotamCount > 0) palette.tailwindNegative else palette.metarAmber,
-            fontSize = 9.5.sp,
+            fontSize = 9.sp,
             fontFamily = FontFamily.Monospace,
             fontWeight = FontWeight.ExtraBold,
             maxLines = 1,
@@ -858,21 +851,21 @@ private fun ToolbarButton(
 
   Row(
     verticalAlignment = Alignment.CenterVertically,
-    horizontalArrangement = Arrangement.spacedBy(4.dp),
+    horizontalArrangement = Arrangement.spacedBy(3.dp),
     modifier = Modifier
       .testTag(testTag)
-      .heightIn(min = 36.dp)
+      .heightIn(min = 30.dp)
       .clip(RoundedCornerShape(3.dp))
       .background(bg)
       .border(1.dp, if (isActive) palette.borderStrong else palette.border, RoundedCornerShape(3.dp))
       .clickable(onClick = onClick)
-      .padding(horizontal = 10.dp, vertical = 6.dp),
+      .padding(horizontal = 6.dp, vertical = 4.dp),
   ) {
     if (isLoading) {
       CircularProgressIndicator(
         strokeWidth = 2.dp,
         color = palette.metarAmber,
-        modifier = Modifier.size(13.dp),
+        modifier = Modifier.size(12.dp),
       )
     } else if (icon != null) {
       icon()
@@ -880,7 +873,7 @@ private fun ToolbarButton(
     Text(
       text = label,
       color = palette.textPrimary,
-      fontSize = 12.sp,
+      fontSize = 10.5.sp,
       fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
       maxLines = 1,
     )
@@ -899,6 +892,7 @@ fun RunwayColumnPanel(
   onSelectRunwayPair: (Int) -> Unit,
   onSelectRunwayEnd: ((Int) -> Unit)? = null,
   onOpenCrosswindBreakdown: (() -> Unit)? = null,
+  onOpenCustomRunwayDialog: (() -> Unit)? = null,
   onSelectStation: (String) -> Unit,
   onOpenStationDialog: () -> Unit,
   onToggleUnit: () -> Unit,
@@ -978,21 +972,42 @@ fun RunwayColumnPanel(
         allRunwayEnds.forEachIndexed { endIdx, endOpt ->
           val isCurrentEnd = endOpt.designator == calculation.designator &&
             endOpt.headingDeg == calculation.headingDeg
+          val endComp = calculateRunwayWindComponents(endOpt.headingDeg, weather.wind)
+          val hwStr = String.format(
+            Locale.US,
+            "%s%.1f",
+            if (endComp.isTailwind) "-" else "+",
+            UnitConverter.convertWindFromKnots(kotlin.math.abs(endComp.headwindKt), windUnit),
+          )
+          val xwStr = String.format(
+            Locale.US,
+            "%.1f",
+            UnitConverter.convertWindFromKnots(endComp.crosswindKt, windUnit),
+          )
+          val endExceeded = maxCrosswindKt != null && endComp.crosswindKt > maxCrosswindKt + 0.05
           DropdownMenuItem(
             text = {
-              Text(
-                text = String.format(
-                  Locale.US,
-                  "%s %s (%03d°)  ↔  %s (%03d°)",
-                  station.icao,
-                  endOpt.designator,
-                  endOpt.headingDeg,
-                  endOpt.oppositeDesignator,
-                  endOpt.oppositeHeadingDeg,
-                ),
-                fontWeight = if (isCurrentEnd) FontWeight.Bold else FontWeight.Normal,
-                color = if (isCurrentEnd) palette.accentCyan else palette.textPrimary,
-              )
+              Column {
+                Text(
+                  text = String.format(
+                    Locale.US,
+                    "%s %s (%03d°)  ↔  %s (%03d°)",
+                    station.icao,
+                    endOpt.designator,
+                    endOpt.headingDeg,
+                    endOpt.oppositeDesignator,
+                    endOpt.oppositeHeadingDeg,
+                  ),
+                  fontWeight = if (isCurrentEnd) FontWeight.Bold else FontWeight.Normal,
+                  color = if (isCurrentEnd) palette.accentCyan else palette.textPrimary,
+                )
+                Text(
+                  text = "HW $hwStr ${windUnit.label} · XW $xwStr ${windUnit.label}",
+                  fontSize = 10.sp,
+                  fontFamily = FontFamily.Monospace,
+                  color = if (endExceeded) palette.tailwindNegative else palette.textSecondary,
+                )
+              }
             },
             trailingIcon = {
               if (isCurrentEnd) {
@@ -1012,6 +1027,23 @@ fun RunwayColumnPanel(
               }
             },
             modifier = Modifier.testTag("runway_end_item_${sidePrefix}_${endOpt.designator}"),
+          )
+        }
+        if (onOpenCustomRunwayDialog != null) {
+          HorizontalDivider()
+          DropdownMenuItem(
+            text = {
+              Text(
+                text = tr("Ввести свой курс ВПП (001°–360°)…", "Custom runway heading (001°–360°)…", "Öz UGZ kursiňizi giriziň (001°–360°)…"),
+                color = palette.metarAmber,
+                fontWeight = FontWeight.Bold,
+              )
+            },
+            onClick = {
+              dropdownExpanded = false
+              onOpenCustomRunwayDialog()
+            },
+            modifier = Modifier.testTag("runway_custom_heading_${sidePrefix}_item"),
           )
         }
         if (onOpenCrosswindBreakdown != null) {
@@ -1272,21 +1304,21 @@ fun BoardStationHeaderStrip(
       .testTag("board_station_header_strip")
       .background(palette.fieldBackground, RoundedCornerShape(4.dp))
       .border(1.dp, palette.border, RoundedCornerShape(4.dp))
-      .padding(horizontal = 10.dp, vertical = if (compactMode) 3.dp else 5.dp),
+      .padding(horizontal = 8.dp, vertical = if (compactMode) 2.dp else 3.dp),
   ) {
     Text(
       text = "${station.icao} · ${station.localizedCity(lang)}",
       color = palette.textPrimary,
-      fontSize = if (compactMode) 12.sp else 13.5.sp,
+      fontSize = if (compactMode) 11.sp else 12.sp,
       fontWeight = FontWeight.Bold,
       maxLines = 1,
       overflow = TextOverflow.Ellipsis,
       modifier = Modifier.weight(1f),
     )
     Text(
-      text = "METAR ${weather.observationTimeUtc} UTC · ${tr("Превыш.", "Elev.", "Beýik.")} ${station.elevationMeters} ${tr("м", "m", "m")}",
+      text = "METAR ${weather.observationTimeUtc} · ${tr("Превыш.", "Elev.", "Beý.")} ${station.elevationMeters}${tr("м", "m", "m")}",
       color = palette.metarAmber,
-      fontSize = if (compactMode) 11.sp else 12.sp,
+      fontSize = if (compactMode) 10.sp else 11.sp,
       fontFamily = FontFamily.Monospace,
       fontWeight = FontWeight.Bold,
       maxLines = 1,

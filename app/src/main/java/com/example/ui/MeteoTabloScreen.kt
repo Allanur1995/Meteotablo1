@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
@@ -65,6 +66,7 @@ import com.example.ui.components.BoardStationHeaderStrip
 import com.example.ui.components.BoardUtcClockHeader
 import com.example.ui.components.CenterWeatherPanel
 import com.example.ui.components.CrosswindCalculatorDialog
+import com.example.ui.components.CustomActiveRunwayDialog
 import com.example.ui.components.DualRunwayWindRosePanel
 import com.example.ui.components.ExportWeatherDialog
 import com.example.ui.components.FlightOpsHubScreen
@@ -72,6 +74,7 @@ import com.example.ui.components.LogViewerDialog
 import com.example.ui.components.MetarTafFooter
 import com.example.ui.components.MeteoTopToolbar
 import com.example.ui.components.PressureConversionUtilityDialog
+import com.example.ui.components.RecentSearchesStrip
 import com.example.ui.components.RunwayColumnPanel
 import com.example.ui.components.RunwayManagerDialog
 import com.example.ui.components.SigmetAlertsDialog
@@ -79,6 +82,7 @@ import com.example.ui.components.StationAndMetarDialog
 import com.example.ui.components.WeatherAlertsDialog
 import com.example.ui.components.calculateRunwayWindComponents
 import com.example.domain.VoiceAerodromeAction
+import com.example.domain.VoiceAerodromeCommandResult
 import com.example.ui.theme.LocalMeteoPalette
 import com.example.ui.theme.tr
 import com.example.viewmodel.MeteoUiState
@@ -108,6 +112,7 @@ fun MeteoTabloScreen(
     onSelectRunwayPair = viewModel::selectRunwayPair,
     onSelectLeftRunwayEnd = viewModel::selectLeftRunwayEnd,
     onSelectRightRunwayEnd = viewModel::selectRightRunwayEnd,
+    onSelectCustomActiveRunwayHeading = viewModel::selectCustomActiveRunwayHeading,
     onSelectStation = viewModel::selectStation,
     onApplyCustomMetar = viewModel::applyCustomMetar,
     onToggleWindUnit = viewModel::toggleWindUnit,
@@ -176,6 +181,7 @@ fun MeteoTabloContent(
   onSelectRunwayPair: (Int) -> Unit,
   onSelectLeftRunwayEnd: (Int) -> Unit = {},
   onSelectRightRunwayEnd: (Int) -> Unit = {},
+  onSelectCustomActiveRunwayHeading: (Boolean, Int, String?, Boolean) -> Unit = { _, _, _, _ -> },
   onSelectStation: (String) -> Unit,
   onApplyCustomMetar: (String, String) -> Unit,
   onToggleWindUnit: () -> Unit,
@@ -257,6 +263,7 @@ fun MeteoTabloContent(
   var showComparisonScreen by remember { mutableStateOf(false) }
   var showNotamScreen by remember { mutableStateOf(false) }
   var showSectionsHub by remember { mutableStateOf(false) }
+  var customRunwayDialogSideIsLeft by remember { mutableStateOf<Boolean?>(null) }
 
   fun launchWeatherShareSheet() {
     val payload = WeatherExportPayload(
@@ -672,7 +679,7 @@ fun MeteoTabloContent(
       .fillMaxSize()
       .background(palette.bezelSurface)
       .then(safeModifier)
-      .padding(horizontal = 8.dp, vertical = 6.dp),
+      .padding(horizontal = 6.dp, vertical = 3.dp),
   ) {
     BoxWithConstraints(
       modifier = Modifier
@@ -684,7 +691,7 @@ fun MeteoTabloContent(
       val isCompactHeight = isWideLayout && maxHeight < 520.dp
 
       Column(
-        verticalArrangement = Arrangement.spacedBy(if (isCompactHeight) 4.dp else 8.dp),
+        verticalArrangement = Arrangement.spacedBy(if (isWideLayout) 3.dp else 6.dp),
         modifier = Modifier
           .fillMaxSize()
           .verticalScroll(boardScrollState),
@@ -774,91 +781,194 @@ fun MeteoTabloContent(
           cachedWeatherByIcao = uiState.mapWeatherByIcao,
           showDualWindRose = showDualWindRose,
           onToggleDualWindRose = { showDualWindRose = !showDualWindRose },
-          compactMode = isCompactHeight,
+          compactMode = isWideLayout,
         )
 
-        // Primary Section Switcher: Main METAR/TAF Board vs Separate Tools, Converter & Flight Ops Hub
-        Row(
-          horizontalArrangement = Arrangement.spacedBy(10.dp),
-          modifier = Modifier
-            .fillMaxWidth()
-            .testTag("main_section_switcher"),
-        ) {
-          Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center,
-            modifier = Modifier
-              .weight(1f)
-              .heightIn(min = 48.dp)
-              .background(palette.buttonActiveBackground, RoundedCornerShape(8.dp))
-              .border(1.5.dp, palette.metarAmber, RoundedCornerShape(8.dp))
-              .padding(horizontal = 12.dp, vertical = 10.dp),
-          ) {
-            Icon(Icons.Filled.Dashboard, contentDescription = null, tint = palette.metarAmber, modifier = Modifier.padding(end = 6.dp))
-            Text(
-              text = tr("Табло METAR / TAF", "METAR / TAF Board", "METAR / TAF Tablo"),
-              color = palette.textPrimary,
-              fontSize = 13.5.sp,
-              fontWeight = FontWeight.Bold,
-              maxLines = 1,
-            )
+        val executeVoiceCommand: (VoiceAerodromeCommandResult) -> Unit = { cmd ->
+          cmd.resolvedIcao?.let { icao ->
+            if (!icao.equals(uiState.station.icao, ignoreCase = true)) {
+              onSelectStation(icao)
+            }
           }
-
-          Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center,
-            modifier = Modifier
-              .weight(1f)
-              .heightIn(min = 48.dp)
-              .testTag("switch_to_flight_ops_button")
-              .background(palette.panelSurface, RoundedCornerShape(8.dp))
-              .border(1.5.dp, palette.accentCyan, RoundedCornerShape(8.dp))
-              .clickable { showFlightOpsHub = true }
-              .padding(horizontal = 12.dp, vertical = 10.dp),
-          ) {
-            Icon(Icons.Filled.AutoAwesome, contentDescription = null, tint = palette.accentCyan, modifier = Modifier.padding(end = 6.dp))
-            Text(
-              text = tr("Инструменты · Конвертер · AI", "Tools · Converter · AI", "Gurallar · Konwerter · AI"),
-              color = palette.accentCyan,
-              fontSize = 13.5.sp,
-              fontWeight = FontWeight.Bold,
-              maxLines = 1,
-            )
+          when (cmd.action) {
+            VoiceAerodromeAction.OPEN_NOTAMS -> {
+              showNotamScreen = true
+              onRefreshNotams()
+            }
+            VoiceAerodromeAction.OPEN_COMPARISON -> showComparisonScreen = true
+            VoiceAerodromeAction.OPEN_TAF_FORECAST -> showDecoderScreen = true
+            VoiceAerodromeAction.OPEN_METAR_TABLE -> showMetarTable = true
+            VoiceAerodromeAction.OPEN_RUNWAY_WIND -> showCrosswindCalculator = true
+            VoiceAerodromeAction.REFRESH_WEATHER -> onRefresh()
+            VoiceAerodromeAction.SWITCH_AIRPORT, VoiceAerodromeAction.UNKNOWN -> Unit
           }
         }
 
-        AirportSearchBar(
-          currentIcao = uiState.station.icao,
-          favoriteIcaos = uiState.favoriteIcaos,
-          isLoading = uiState.isLoading,
-          onSelectStation = onSelectStation,
-          compactMode = isCompactHeight,
-          isDetectingLocation = uiState.isDetectingLocation,
-          detectedLocationSummary = uiState.detectedLocationSummary,
-          onDetectGpsLocation = onDetectGpsLocation,
-          onFetchByCoordinates = onFetchByCoordinates,
-          recentSearches = uiState.recentSearches,
-          onClearRecentSearches = onClearRecentSearches,
-          onExecuteVoiceCommand = { cmd ->
-            cmd.resolvedIcao?.let { icao ->
-              if (!icao.equals(uiState.station.icao, ignoreCase = true)) {
-                onSelectStation(icao)
+        if (isWideLayout) {
+          // Single-row compact strip combining AirportSearchBar + Section Switcher so wind rose circles lift cleanly into view
+          Row(
+            verticalAlignment = Alignment.Top,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            AirportSearchBar(
+              currentIcao = uiState.station.icao,
+              favoriteIcaos = uiState.favoriteIcaos,
+              isLoading = uiState.isLoading,
+              onSelectStation = onSelectStation,
+              compactMode = true,
+              showRecentRow = false,
+              isDetectingLocation = uiState.isDetectingLocation,
+              detectedLocationSummary = uiState.detectedLocationSummary,
+              onDetectGpsLocation = onDetectGpsLocation,
+              onFetchByCoordinates = onFetchByCoordinates,
+              recentSearches = uiState.recentSearches,
+              onClearRecentSearches = onClearRecentSearches,
+              onExecuteVoiceCommand = executeVoiceCommand,
+              modifier = Modifier.weight(1f),
+            )
+
+            Row(
+              horizontalArrangement = Arrangement.spacedBy(4.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              modifier = Modifier.testTag("main_section_switcher"),
+            ) {
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center,
+                modifier = Modifier
+                  .heightIn(min = 36.dp)
+                  .background(palette.buttonActiveBackground, RoundedCornerShape(6.dp))
+                  .border(1.2.dp, palette.metarAmber, RoundedCornerShape(6.dp))
+                  .padding(horizontal = 8.dp, vertical = 5.dp),
+              ) {
+                Icon(
+                  imageVector = Icons.Filled.Dashboard,
+                  contentDescription = null,
+                  tint = palette.metarAmber,
+                  modifier = Modifier
+                    .padding(end = 4.dp)
+                    .size(14.dp),
+                )
+                Text(
+                  text = tr("Табло", "Board", "Tablo"),
+                  color = palette.textPrimary,
+                  fontSize = 11.5.sp,
+                  fontWeight = FontWeight.Bold,
+                  maxLines = 1,
+                )
+              }
+
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center,
+                modifier = Modifier
+                  .heightIn(min = 36.dp)
+                  .testTag("switch_to_flight_ops_button")
+                  .background(palette.panelSurface, RoundedCornerShape(6.dp))
+                  .border(1.2.dp, palette.accentCyan, RoundedCornerShape(6.dp))
+                  .clickable { showFlightOpsHub = true }
+                  .padding(horizontal = 8.dp, vertical = 5.dp),
+              ) {
+                Icon(
+                  imageVector = Icons.Filled.AutoAwesome,
+                  contentDescription = null,
+                  tint = palette.accentCyan,
+                  modifier = Modifier
+                    .padding(end = 4.dp)
+                    .size(14.dp),
+                )
+                Text(
+                  text = tr("Инстр. · AI", "Tools · AI", "Gurallar · AI"),
+                  color = palette.accentCyan,
+                  fontSize = 11.5.sp,
+                  fontWeight = FontWeight.Bold,
+                  maxLines = 1,
+                )
               }
             }
-            when (cmd.action) {
-              VoiceAerodromeAction.OPEN_NOTAMS -> {
-                showNotamScreen = true
-                onRefreshNotams()
-              }
-              VoiceAerodromeAction.OPEN_COMPARISON -> showComparisonScreen = true
-              VoiceAerodromeAction.OPEN_TAF_FORECAST -> showDecoderScreen = true
-              VoiceAerodromeAction.OPEN_METAR_TABLE -> showMetarTable = true
-              VoiceAerodromeAction.OPEN_RUNWAY_WIND -> showCrosswindCalculator = true
-              VoiceAerodromeAction.REFRESH_WEATHER -> onRefresh()
-              VoiceAerodromeAction.SWITCH_AIRPORT, VoiceAerodromeAction.UNKNOWN -> Unit
+          }
+        } else {
+          // Portrait Layout: Sleek Section Switcher + Search Bar
+          Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier
+              .fillMaxWidth()
+              .testTag("main_section_switcher"),
+          ) {
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.Center,
+              modifier = Modifier
+                .weight(1f)
+                .heightIn(min = 38.dp)
+                .background(palette.buttonActiveBackground, RoundedCornerShape(7.dp))
+                .border(1.2.dp, palette.metarAmber, RoundedCornerShape(7.dp))
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+            ) {
+              Icon(
+                imageVector = Icons.Filled.Dashboard,
+                contentDescription = null,
+                tint = palette.metarAmber,
+                modifier = Modifier
+                  .padding(end = 5.dp)
+                  .size(15.dp),
+              )
+              Text(
+                text = tr("Табло METAR / TAF", "METAR / TAF Board", "METAR / TAF Tablo"),
+                color = palette.textPrimary,
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+              )
             }
-          },
-        )
+
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.Center,
+              modifier = Modifier
+                .weight(1f)
+                .heightIn(min = 38.dp)
+                .testTag("switch_to_flight_ops_button")
+                .background(palette.panelSurface, RoundedCornerShape(7.dp))
+                .border(1.2.dp, palette.accentCyan, RoundedCornerShape(7.dp))
+                .clickable { showFlightOpsHub = true }
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+            ) {
+              Icon(
+                imageVector = Icons.Filled.AutoAwesome,
+                contentDescription = null,
+                tint = palette.accentCyan,
+                modifier = Modifier
+                  .padding(end = 5.dp)
+                  .size(15.dp),
+              )
+              Text(
+                text = tr("Инструменты · Конвертер · AI", "Tools · Converter · AI", "Gurallar · Konwerter · AI"),
+                color = palette.accentCyan,
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+              )
+            }
+          }
+
+          AirportSearchBar(
+            currentIcao = uiState.station.icao,
+            favoriteIcaos = uiState.favoriteIcaos,
+            isLoading = uiState.isLoading,
+            onSelectStation = onSelectStation,
+            compactMode = false,
+            showRecentRow = true,
+            isDetectingLocation = uiState.isDetectingLocation,
+            detectedLocationSummary = uiState.detectedLocationSummary,
+            onDetectGpsLocation = onDetectGpsLocation,
+            onFetchByCoordinates = onFetchByCoordinates,
+            recentSearches = uiState.recentSearches,
+            onClearRecentSearches = onClearRecentSearches,
+            onExecuteVoiceCommand = executeVoiceCommand,
+          )
+        }
 
         // Significant weather change alert banner for favorite stations
         val latestAlert = uiState.latestWeatherAlert
@@ -1107,18 +1217,41 @@ fun MeteoTabloContent(
 
         // Main Instrument Board Container
         Column(
-          verticalArrangement = Arrangement.spacedBy(if (isCompactHeight) 5.dp else 10.dp),
+          verticalArrangement = Arrangement.spacedBy(if (isWideLayout) 4.dp else 8.dp),
           modifier = Modifier
             .fillMaxWidth()
             .background(palette.panelSurface)
             .border(1.dp, palette.border)
-            .padding(if (isCompactHeight) 6.dp else 10.dp),
+            .padding(if (isWideLayout) 5.dp else 8.dp),
         ) {
-          BoardStationHeaderStrip(
-            station = uiState.station,
-            weather = uiState.weather,
-            compactMode = isCompactHeight,
-          )
+          if (isWideLayout && uiState.recentSearches.isNotEmpty()) {
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(6.dp),
+              modifier = Modifier.fillMaxWidth(),
+            ) {
+              BoardStationHeaderStrip(
+                station = uiState.station,
+                weather = uiState.weather,
+                compactMode = true,
+                modifier = Modifier.weight(1f),
+              )
+              RecentSearchesStrip(
+                currentIcao = uiState.station.icao,
+                recentSearches = uiState.recentSearches,
+                onSelectStation = onSelectStation,
+                onClearRecentSearches = onClearRecentSearches,
+                compact = true,
+                modifier = Modifier.widthIn(max = 360.dp),
+              )
+            }
+          } else {
+            BoardStationHeaderStrip(
+              station = uiState.station,
+              weather = uiState.weather,
+              compactMode = isWideLayout,
+            )
+          }
 
           if (isWideLayout) {
             // 3-Column Classic Meteotablo (Landscape / Tablet) — large circles flanking center telemetry + compact UTC clock between circles
@@ -1138,6 +1271,7 @@ fun MeteoTabloContent(
                 onSelectRunwayPair = onSelectRunwayPair,
                 onSelectRunwayEnd = onSelectLeftRunwayEnd,
                 onOpenCrosswindBreakdown = { showCrosswindCalculator = true },
+                onOpenCustomRunwayDialog = { customRunwayDialogSideIsLeft = true },
                 onSelectStation = onSelectStation,
                 onOpenStationDialog = { showStationDialog = true },
                 onToggleUnit = onToggleWindUnit,
@@ -1179,6 +1313,7 @@ fun MeteoTabloContent(
                 onSelectRunwayPair = onSelectRunwayPair,
                 onSelectRunwayEnd = onSelectRightRunwayEnd,
                 onOpenCrosswindBreakdown = { showCrosswindCalculator = true },
+                onOpenCustomRunwayDialog = { customRunwayDialogSideIsLeft = false },
                 onSelectStation = onSelectStation,
                 onOpenStationDialog = { showStationDialog = true },
                 onToggleUnit = onToggleWindUnit,
@@ -1205,6 +1340,7 @@ fun MeteoTabloContent(
               onSelectRunwayPair = onSelectRunwayPair,
               onSelectRunwayEnd = onSelectLeftRunwayEnd,
               onOpenCrosswindBreakdown = { showCrosswindCalculator = true },
+              onOpenCustomRunwayDialog = { customRunwayDialogSideIsLeft = true },
               onSelectStation = onSelectStation,
               onOpenStationDialog = { showStationDialog = true },
               onToggleUnit = onToggleWindUnit,
@@ -1235,6 +1371,7 @@ fun MeteoTabloContent(
               onSelectRunwayPair = onSelectRunwayPair,
               onSelectRunwayEnd = onSelectRightRunwayEnd,
               onOpenCrosswindBreakdown = { showCrosswindCalculator = true },
+              onOpenCustomRunwayDialog = { customRunwayDialogSideIsLeft = false },
               onSelectStation = onSelectStation,
               onOpenStationDialog = { showStationDialog = true },
               onToggleUnit = onToggleWindUnit,
@@ -1405,7 +1542,36 @@ fun MeteoTabloContent(
       onToggleUnit = onToggleWindUnit,
       maxCrosswindKt = activeLimit,
       aircraftLabel = uiState.alertConfig.resolvedAircraftName(uiState.appLanguage),
+      onApplyRunwayToBoard = { hdg, des ->
+        onSelectCustomActiveRunwayHeading(true, hdg, des, false)
+      },
       onDismiss = { showCrosswindCalculator = false },
+    )
+  }
+
+  customRunwayDialogSideIsLeft?.let { isLeftSide ->
+    val activeCalc = if (isLeftSide) uiState.primaryRunwayCalc else uiState.reciprocalRunwayCalc
+    val activeLimit = if (uiState.alertConfig.crosswindWarningEnabled) uiState.alertConfig.maxCrosswindKt else null
+    CustomActiveRunwayDialog(
+      station = uiState.station,
+      wind = uiState.weather.wind,
+      currentDesignator = activeCalc.designator,
+      currentHeadingDeg = activeCalc.headingDeg,
+      isLeftSide = isLeftSide,
+      windUnit = uiState.windUnit,
+      onToggleUnit = onToggleWindUnit,
+      maxCrosswindKt = activeLimit,
+      onSelectPresetEnd = { endIdx ->
+        if (isLeftSide) {
+          onSelectLeftRunwayEnd(endIdx)
+        } else {
+          onSelectRightRunwayEnd(endIdx)
+        }
+      },
+      onApplyCustomHeading = { hdg, des, alsoSave ->
+        onSelectCustomActiveRunwayHeading(isLeftSide, hdg, des, alsoSave)
+      },
+      onDismiss = { customRunwayDialogSideIsLeft = null },
     )
   }
 

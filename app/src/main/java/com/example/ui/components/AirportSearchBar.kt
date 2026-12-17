@@ -86,6 +86,7 @@ fun AirportSearchBar(
   isLoading: Boolean,
   onSelectStation: (String) -> Unit,
   compactMode: Boolean = false,
+  showRecentRow: Boolean = true,
   isDetectingLocation: Boolean = false,
   detectedLocationSummary: String? = null,
   onDetectGpsLocation: () -> Unit = {},
@@ -405,49 +406,58 @@ fun AirportSearchBar(
     onFetchByCoordinates(parsedLat, parsedLon)
   }
 
+  val barMinHeight = if (compactMode) 36.dp else 42.dp
+  val btnMinHeight = if (compactMode) 34.dp else 40.dp
+  val btnHPad = if (compactMode) 7.dp else 9.dp
+  val btnVPad = if (compactMode) 4.dp else 6.dp
+
   Column(
-    verticalArrangement = Arrangement.spacedBy(4.dp),
+    verticalArrangement = Arrangement.spacedBy(if (compactMode) 2.dp else 4.dp),
     modifier = modifier
       .fillMaxWidth()
       .testTag("airport_icao_search_bar"),
   ) {
     Row(
       verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(6.dp),
+      horizontalArrangement = Arrangement.spacedBy(if (compactMode) 4.dp else 6.dp),
       modifier = Modifier
         .fillMaxWidth()
-        .heightIn(min = 48.dp)
+        .heightIn(min = barMinHeight)
         .background(palette.panelSurface)
         .border(
           width = 1.dp,
           color = if (isFocused) palette.borderStrong else palette.border,
         )
-        .padding(start = 10.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+        .padding(start = if (compactMode) 7.dp else 10.dp, end = if (compactMode) 4.dp else 6.dp, top = 3.dp, bottom = 3.dp),
     ) {
       Icon(
         imageVector = Icons.Filled.Search,
         contentDescription = tr("Поиск аэропорта по коду ICAO", "Search airport by ICAO code"),
         tint = if (isFocused || isValidIcao) palette.metarAmber else palette.textSecondary,
-        modifier = Modifier.size(18.dp),
+        modifier = Modifier.size(if (compactMode) 15.dp else 17.dp),
       )
 
       Box(
         contentAlignment = Alignment.CenterStart,
         modifier = Modifier
           .weight(1f)
-          .heightIn(min = 40.dp)
+          .heightIn(min = if (compactMode) 30.dp else 36.dp)
           .background(palette.fieldBackground, RoundedCornerShape(3.dp))
           .border(0.8.dp, palette.border, RoundedCornerShape(3.dp))
-          .padding(horizontal = 10.dp, vertical = 6.dp),
+          .padding(horizontal = if (compactMode) 7.dp else 10.dp, vertical = if (compactMode) 4.dp else 5.dp),
       ) {
         if (query.isEmpty()) {
           Text(
-            text = tr(
-              "Поиск по ICAO (напр. UTAA, OMDB, KJFK)… Сейчас: $currentIcao",
-              "Search by ICAO (e.g. UTAA, OMDB, KJFK)… Now: $currentIcao",
-            ),
+            text = if (compactMode) {
+              tr("ICAO (UTAA, KJFK)… $currentIcao", "ICAO (UTAA, KJFK)… $currentIcao")
+            } else {
+              tr(
+                "Поиск по ICAO (напр. UTAA, OMDB, KJFK)… Сейчас: $currentIcao",
+                "Search by ICAO (e.g. UTAA, OMDB, KJFK)… Now: $currentIcao",
+              )
+            },
             color = palette.textMuted,
-            fontSize = if (compactMode) 11.5.sp else 12.5.sp,
+            fontSize = if (compactMode) 11.sp else 12.sp,
             maxLines = 1,
           )
         }
@@ -459,7 +469,7 @@ fun AirportSearchBar(
           singleLine = true,
           textStyle = TextStyle(
             color = palette.textPrimary,
-            fontSize = if (compactMode) 12.5.sp else 13.5.sp,
+            fontSize = if (compactMode) 12.sp else 13.sp,
             fontFamily = FontFamily.Monospace,
             fontWeight = FontWeight.Bold,
           ),
@@ -479,17 +489,20 @@ fun AirportSearchBar(
       }
 
       if (query.isNotEmpty()) {
-        IconButton(
-          onClick = { query = "" },
+        Box(
+          contentAlignment = Alignment.Center,
           modifier = Modifier
-            .size(48.dp)
-            .testTag("airport_icao_search_clear"),
+            .heightIn(min = btnMinHeight)
+            .testTag("airport_icao_search_clear")
+            .clip(RoundedCornerShape(3.dp))
+            .clickable { query = "" }
+            .padding(horizontal = 6.dp, vertical = 4.dp),
         ) {
           Icon(
             imageVector = Icons.Filled.Close,
             contentDescription = tr("Очистить поиск ICAO", "Clear ICAO search"),
             tint = palette.textSecondary,
-            modifier = Modifier.size(16.dp),
+            modifier = Modifier.size(15.dp),
           )
         }
       }
@@ -498,9 +511,9 @@ fun AirportSearchBar(
         (query.isNotBlank() && VoiceAerodromeCommandParser.parse(query, favoriteIcaos).hasMatch)
       Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
         modifier = Modifier
-          .heightIn(min = 48.dp)
+          .heightIn(min = btnMinHeight)
           .testTag("airport_icao_search_submit")
           .clip(RoundedCornerShape(3.dp))
           .background(if (canSubmit) palette.buttonActiveBackground else palette.buttonBackground)
@@ -510,26 +523,26 @@ fun AirportSearchBar(
             RoundedCornerShape(3.dp),
           )
           .clickable(enabled = canSubmit) { submit() }
-          .padding(horizontal = 10.dp, vertical = 8.dp),
+          .padding(horizontal = btnHPad, vertical = btnVPad),
       ) {
         if (isLoading) {
           CircularProgressIndicator(
             strokeWidth = 2.dp,
             color = palette.metarAmber,
-            modifier = Modifier.size(14.dp),
+            modifier = Modifier.size(13.dp),
           )
         } else {
           Icon(
             imageVector = Icons.Filled.FlightTakeoff,
             contentDescription = tr("Загрузить погоду аэропорта", "Fetch airport weather"),
             tint = if (canSubmit) palette.metarAmber else palette.textMuted,
-            modifier = Modifier.size(15.dp),
+            modifier = Modifier.size(14.dp),
           )
         }
         Text(
           text = if (isValidIcao && query.trim().length <= 4) "METAR $normalizedLetters" else tr("Найти", "Search"),
           color = if (canSubmit) palette.textPrimary else palette.textMuted,
-          fontSize = 12.sp,
+          fontSize = if (compactMode) 11.sp else 11.5.sp,
           fontWeight = if (canSubmit) FontWeight.Bold else FontWeight.Medium,
           maxLines = 1,
         )
@@ -538,9 +551,9 @@ fun AirportSearchBar(
       // Hands-Free Voice-to-Text Microphone button for Controllers
       Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
         modifier = Modifier
-          .heightIn(min = 48.dp)
+          .heightIn(min = btnMinHeight)
           .testTag("airport_voice_search_mic_button")
           .clip(RoundedCornerShape(3.dp))
           .background(if (isVoiceListening) palette.tailwindNegative.copy(alpha = 0.2f) else palette.buttonBackground)
@@ -550,7 +563,7 @@ fun AirportSearchBar(
             shape = RoundedCornerShape(3.dp),
           )
           .clickable { toggleMicVoiceSearch() }
-          .padding(horizontal = 10.dp, vertical = 8.dp),
+          .padding(horizontal = btnHPad, vertical = btnVPad),
       ) {
         Icon(
           imageVector = if (isVoiceListening) Icons.Filled.Stop else Icons.Filled.Mic,
@@ -560,54 +573,54 @@ fun AirportSearchBar(
             "Elsiz ses bilen aerodrom gözlegi",
           ),
           tint = if (isVoiceListening) palette.tailwindNegative else palette.accentCyan,
-          modifier = Modifier.size(17.dp),
+          modifier = Modifier.size(15.dp),
         )
-        Text(
-          text = if (isVoiceListening) {
-            if (voiceRms > 0.3f) "● REC" else "○ REC"
-          } else if (compactMode) {
-            ""
-          } else {
-            pick("Голос", "Voice", "Ses")
-          },
-          color = if (isVoiceListening) palette.tailwindNegative else palette.accentCyan,
-          fontSize = 11.5.sp,
-          fontWeight = FontWeight.Bold,
-          maxLines = 1,
-        )
+        if (isVoiceListening || !compactMode) {
+          Text(
+            text = if (isVoiceListening) {
+              if (voiceRms > 0.3f) "● REC" else "○ REC"
+            } else {
+              pick("Голос", "Voice", "Ses")
+            },
+            color = if (isVoiceListening) palette.tailwindNegative else palette.accentCyan,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+          )
+        }
       }
 
       // GPS / Play Services Location button
       Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
         modifier = Modifier
-          .heightIn(min = 48.dp)
+          .heightIn(min = btnMinHeight)
           .testTag("location_gps_detect_button")
           .clip(RoundedCornerShape(3.dp))
           .background(if (isDetectingLocation) palette.buttonActiveBackground else palette.buttonBackground)
           .border(1.dp, if (isDetectingLocation) palette.metarAmber else palette.border, RoundedCornerShape(3.dp))
           .clickable(enabled = !isDetectingLocation) { requestGpsLocation() }
-          .padding(horizontal = 10.dp, vertical = 8.dp),
+          .padding(horizontal = btnHPad, vertical = btnVPad),
       ) {
         if (isDetectingLocation) {
           CircularProgressIndicator(
             strokeWidth = 2.dp,
             color = palette.metarAmber,
-            modifier = Modifier.size(14.dp),
+            modifier = Modifier.size(13.dp),
           )
         } else {
           Icon(
             imageVector = Icons.Filled.MyLocation,
             contentDescription = tr("Определить аэропорт по GPS", "Detect nearest airport by GPS"),
             tint = palette.metarAmber,
-            modifier = Modifier.size(16.dp),
+            modifier = Modifier.size(15.dp),
           )
         }
         Text(
-          text = if (compactMode) "GPS" else tr("Моё место", "My Location"),
+          text = if (compactMode) "GPS" else tr("GPS", "GPS"),
           color = palette.textPrimary,
-          fontSize = 11.5.sp,
+          fontSize = if (compactMode) 10.5.sp else 11.sp,
           fontWeight = FontWeight.Bold,
           maxLines = 1,
         )
@@ -616,26 +629,26 @@ fun AirportSearchBar(
       // Manual Coordinates Toggle button
       Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
         modifier = Modifier
-          .heightIn(min = 48.dp)
+          .heightIn(min = btnMinHeight)
           .testTag("coord_toggle_button")
           .clip(RoundedCornerShape(3.dp))
           .background(if (showCoordEntry) palette.buttonActiveBackground else palette.buttonBackground)
           .border(1.dp, if (showCoordEntry) palette.metarAmber else palette.border, RoundedCornerShape(3.dp))
           .clickable { showCoordEntry = !showCoordEntry }
-          .padding(horizontal = 10.dp, vertical = 8.dp),
+          .padding(horizontal = btnHPad, vertical = btnVPad),
       ) {
         Icon(
           imageVector = Icons.Filled.Explore,
           contentDescription = tr("Ввод широты и долготы", "Enter latitude and longitude"),
           tint = if (showCoordEntry) palette.metarAmber else palette.textSecondary,
-          modifier = Modifier.size(16.dp),
+          modifier = Modifier.size(15.dp),
         )
         Text(
           text = "Lat/Lon",
           color = palette.textPrimary,
-          fontSize = 11.5.sp,
+          fontSize = if (compactMode) 10.5.sp else 11.sp,
           fontWeight = FontWeight.Bold,
           maxLines = 1,
         )
@@ -735,82 +748,13 @@ fun AirportSearchBar(
       }
     }
 
-    AnimatedVisibility(visible = recentSearches.isNotEmpty()) {
-      Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        modifier = Modifier
-          .fillMaxWidth()
-          .background(palette.panelSurface)
-          .border(1.dp, palette.border)
-          .horizontalScroll(rememberScrollState())
-          .padding(horizontal = 8.dp, vertical = 4.dp)
-          .testTag("recent_searches_row"),
-      ) {
-        Icon(
-          imageVector = Icons.Filled.History,
-          contentDescription = tr("Недавние запросы ICAO", "Recent ICAO searches"),
-          tint = palette.metarAmber,
-          modifier = Modifier.size(15.dp),
-        )
-        Text(
-          text = tr("Недавние:", "Recent:"),
-          color = palette.textSecondary,
-          fontSize = 11.sp,
-          fontWeight = FontWeight.SemiBold,
-        )
-        recentSearches.take(5).forEach { recentIcao ->
-          val isCurrent = recentIcao.equals(currentIcao, ignoreCase = true)
-          val cityLabel = AirportCatalog.findKnown(recentIcao)?.city
-          Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-            modifier = Modifier
-              .heightIn(min = 48.dp)
-              .testTag("recent_search_chip_$recentIcao")
-              .clip(RoundedCornerShape(4.dp))
-              .background(
-                if (isCurrent) palette.buttonActiveBackground else palette.secondaryFieldBackground,
-              )
-              .border(
-                1.dp,
-                if (isCurrent) palette.metarAmber else palette.border,
-                RoundedCornerShape(4.dp),
-              )
-              .clickable { submit(recentIcao) }
-              .padding(horizontal = 10.dp, vertical = 6.dp),
-          ) {
-            Text(
-              text = recentIcao,
-              color = palette.metarAmber,
-              fontSize = 12.sp,
-              fontFamily = FontFamily.Monospace,
-              fontWeight = FontWeight.ExtraBold,
-            )
-            if (!cityLabel.isNullOrBlank()) {
-              Text(
-                text = cityLabel,
-                color = palette.textPrimary,
-                fontSize = 11.sp,
-                maxLines = 1,
-              )
-            }
-          }
-        }
-        IconButton(
-          onClick = onClearRecentSearches,
-          modifier = Modifier
-            .size(48.dp)
-            .testTag("recent_searches_clear"),
-        ) {
-          Icon(
-            imageVector = Icons.Filled.Close,
-            contentDescription = tr("Очистить недавние поиски", "Clear recent searches"),
-            tint = palette.textMuted,
-            modifier = Modifier.size(16.dp),
-          )
-        }
-      }
+    AnimatedVisibility(visible = showRecentRow && recentSearches.isNotEmpty()) {
+      RecentSearchesStrip(
+        currentIcao = currentIcao,
+        recentSearches = recentSearches,
+        onSelectStation = { submit(it) },
+        onClearRecentSearches = onClearRecentSearches,
+      )
     }
 
     if (locationPermissionDeniedHint) {
@@ -1036,5 +980,94 @@ private fun CoordinateField(
         .fillMaxWidth()
         .testTag(testTag),
     )
+  }
+}
+
+@Composable
+fun RecentSearchesStrip(
+  currentIcao: String,
+  recentSearches: List<String>,
+  onSelectStation: (String) -> Unit,
+  onClearRecentSearches: () -> Unit,
+  compact: Boolean = true,
+  modifier: Modifier = Modifier,
+) {
+  val palette = LocalMeteoPalette.current
+  Row(
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(5.dp),
+    modifier = modifier
+      .background(palette.panelSurface)
+      .border(1.dp, palette.border)
+      .horizontalScroll(rememberScrollState())
+      .padding(horizontal = 7.dp, vertical = if (compact) 2.dp else 4.dp)
+      .testTag("recent_searches_row"),
+  ) {
+    Icon(
+      imageVector = Icons.Filled.History,
+      contentDescription = tr("Недавние запросы ICAO", "Recent ICAO searches"),
+      tint = palette.metarAmber,
+      modifier = Modifier.size(13.dp),
+    )
+    Text(
+      text = tr("Недавние:", "Recent:"),
+      color = palette.textSecondary,
+      fontSize = 10.5.sp,
+      fontWeight = FontWeight.SemiBold,
+    )
+    recentSearches.take(5).forEach { recentIcao ->
+      val isCurrent = recentIcao.equals(currentIcao, ignoreCase = true)
+      val cityLabel = AirportCatalog.findKnown(recentIcao)?.city
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        modifier = Modifier
+          .heightIn(min = if (compact) 24.dp else 30.dp)
+          .testTag("recent_search_chip_$recentIcao")
+          .clip(RoundedCornerShape(3.dp))
+          .background(
+            if (isCurrent) palette.buttonActiveBackground else palette.secondaryFieldBackground,
+          )
+          .border(
+            0.9.dp,
+            if (isCurrent) palette.metarAmber else palette.border,
+            RoundedCornerShape(3.dp),
+          )
+          .clickable { onSelectStation(recentIcao) }
+          .padding(horizontal = 7.dp, vertical = 2.dp),
+      ) {
+        Text(
+          text = recentIcao,
+          color = palette.metarAmber,
+          fontSize = 11.sp,
+          fontFamily = FontFamily.Monospace,
+          fontWeight = FontWeight.ExtraBold,
+        )
+        if (!cityLabel.isNullOrBlank()) {
+          Text(
+            text = cityLabel,
+            color = palette.textPrimary,
+            fontSize = 10.5.sp,
+            maxLines = 1,
+          )
+        }
+      }
+    }
+    Box(
+      contentAlignment = Alignment.Center,
+      modifier = Modifier
+        .heightIn(min = if (compact) 24.dp else 30.dp)
+        .testTag("recent_searches_clear")
+        .clip(RoundedCornerShape(3.dp))
+        .clickable(onClick = onClearRecentSearches)
+        .padding(horizontal = 6.dp, vertical = 2.dp),
+    ) {
+      Icon(
+        imageVector = Icons.Filled.Close,
+        contentDescription = tr("Очистить недавние поиски", "Clear recent searches"),
+        tint = palette.textMuted,
+        modifier = Modifier.size(14.dp),
+      )
+    }
   }
 }

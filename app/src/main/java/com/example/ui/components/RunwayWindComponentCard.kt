@@ -29,10 +29,16 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Air
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -43,6 +49,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.runtime.Composable
@@ -938,6 +945,7 @@ fun CrosswindCalculatorDialog(
   onToggleUnit: () -> Unit,
   maxCrosswindKt: Int? = null,
   aircraftLabel: String? = null,
+  onApplyRunwayToBoard: ((headingDeg: Int, designator: String?) -> Unit)? = null,
   onDismiss: () -> Unit,
 ) {
   val palette = LocalMeteoPalette.current
@@ -952,6 +960,7 @@ fun CrosswindCalculatorDialog(
   var selectedHeadingDeg by remember(station, defaultHeadingDeg) {
     mutableStateOf(normalizeRunwayHeading(initialSelection?.headingDeg ?: defaultHeadingDeg))
   }
+  var activeDropdownExpanded by remember { mutableStateOf(false) }
 
   val breakdownRows = remember(runwayEnds, wind) {
     runwayEnds.map { endOpt ->
@@ -1040,6 +1049,133 @@ fun CrosswindCalculatorDialog(
             .verticalScroll(rememberScrollState())
             .padding(12.dp),
         ) {
+          // Quick Active Runway Dropdown Selector + Apply to Board
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Box(modifier = Modifier.weight(1f)) {
+              val selLabel = if (!selectedDesignator.isNullOrBlank()) {
+                String.format(Locale.US, "%s · %s (%03d°)", station.icao, selectedDesignator, selectedHeadingDeg)
+              } else {
+                String.format(Locale.US, "%s · %03d°", station.icao, selectedHeadingDeg)
+              }
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .heightIn(min = 48.dp)
+                  .testTag("crosswind_active_runway_dropdown")
+                  .clip(RoundedCornerShape(6.dp))
+                  .background(palette.fieldBackground)
+                  .border(1.dp, palette.accentCyan.copy(alpha = 0.7f), RoundedCornerShape(6.dp))
+                  .clickable { activeDropdownExpanded = true }
+                  .padding(horizontal = 12.dp, vertical = 8.dp),
+              ) {
+                Column(modifier = Modifier.weight(1f)) {
+                  Text(
+                    text = tr("Активная ВПП (выбор)", "Active Runway Selector", "Işjeň UGZ saýlawy"),
+                    color = palette.textSecondary,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.SemiBold,
+                  )
+                  Text(
+                    text = selLabel,
+                    color = palette.accentCyan,
+                    fontSize = 13.sp,
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.ExtraBold,
+                  )
+                }
+                Icon(
+                  imageVector = Icons.Filled.ArrowDropDown,
+                  contentDescription = tr("Выбрать активную ВПП", "Select active runway"),
+                  tint = palette.accentCyan,
+                )
+              }
+              DropdownMenu(
+                expanded = activeDropdownExpanded,
+                onDismissRequest = { activeDropdownExpanded = false },
+              ) {
+                breakdownRows.forEach { (endOpt, comp) ->
+                  val isCur = selectedDesignator == endOpt.designator &&
+                    normalizeRunwayHeading(selectedHeadingDeg) == normalizeRunwayHeading(endOpt.headingDeg)
+                  val hwStr = String.format(
+                    Locale.US,
+                    "%s%.1f",
+                    if (comp.isTailwind) "-" else "+",
+                    UnitConverter.convertWindFromKnots(abs(comp.headwindKt), windUnit),
+                  )
+                  val xwStr = String.format(
+                    Locale.US,
+                    "%.1f",
+                    UnitConverter.convertWindFromKnots(comp.crosswindKt, windUnit),
+                  )
+                  DropdownMenuItem(
+                    text = {
+                      Column {
+                        Text(
+                          text = String.format(
+                            Locale.US,
+                            "%s %s (%03d°)  ↔  %s (%03d°)",
+                            station.icao,
+                            endOpt.designator,
+                            endOpt.headingDeg,
+                            endOpt.oppositeDesignator,
+                            endOpt.oppositeHeadingDeg,
+                          ),
+                          fontWeight = if (isCur) FontWeight.Bold else FontWeight.Medium,
+                          color = if (isCur) palette.accentCyan else palette.textPrimary,
+                        )
+                        Text(
+                          text = "HW $hwStr ${windUnit.label} · XW $xwStr ${windUnit.label}",
+                          fontSize = 10.5.sp,
+                          fontFamily = FontFamily.Monospace,
+                          color = if (comp.crosswindKt > effectiveLimitKt + 0.05) palette.tailwindNegative else palette.textSecondary,
+                        )
+                      }
+                    },
+                    trailingIcon = {
+                      if (isCur) {
+                        Icon(
+                          imageVector = Icons.Filled.Check,
+                          contentDescription = null,
+                          tint = palette.accentCyan,
+                        )
+                      }
+                    },
+                    onClick = {
+                      activeDropdownExpanded = false
+                      selectedDesignator = endOpt.designator
+                      selectedHeadingDeg = normalizeRunwayHeading(endOpt.headingDeg)
+                    },
+                    modifier = Modifier.testTag("crosswind_dropdown_item_${endOpt.designator}"),
+                  )
+                }
+              }
+            }
+            if (onApplyRunwayToBoard != null) {
+              OutlinedButton(
+                onClick = {
+                  onApplyRunwayToBoard(selectedHeadingDeg, selectedDesignator)
+                  onDismiss()
+                },
+                modifier = Modifier
+                  .heightIn(min = 48.dp)
+                  .testTag("crosswind_apply_to_board_button"),
+              ) {
+                Text(
+                  text = tr("На табло", "Apply", "Tablo"),
+                  color = palette.metarAmber,
+                  fontWeight = FontWeight.Bold,
+                  fontSize = 12.sp,
+                )
+              }
+            }
+          }
+
           // Section 1: Configured Runways Component Breakdown
           Column(
             verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -1200,6 +1336,297 @@ fun CrosswindCalculatorDialog(
             aircraftLabel = aircraftLabel,
             runwayDesignator = selectedDesignator,
           )
+        }
+      }
+    }
+  }
+}
+
+@Composable
+fun CustomActiveRunwayDialog(
+  station: AirportStation,
+  wind: WindData,
+  currentDesignator: String,
+  currentHeadingDeg: Int,
+  isLeftSide: Boolean,
+  windUnit: WindSpeedUnit,
+  onToggleUnit: () -> Unit,
+  maxCrosswindKt: Int? = null,
+  onSelectPresetEnd: (Int) -> Unit,
+  onApplyCustomHeading: (headingDeg: Int, designator: String?, alsoSavePair: Boolean) -> Unit,
+  onDismiss: () -> Unit,
+) {
+  val palette = LocalMeteoPalette.current
+  val runwayEnds = remember(station) { station.allRunwayEnds() }
+  var presetDropdownExpanded by remember { mutableStateOf(false) }
+  var headingInput by remember(currentHeadingDeg) {
+    mutableStateOf(String.format(Locale.US, "%03d", normalizeRunwayHeading(currentHeadingDeg)))
+  }
+  var designatorInput by remember(currentDesignator) {
+    mutableStateOf(currentDesignator)
+  }
+  var designatorTouched by remember { mutableStateOf(false) }
+  var alsoSaveToStation by remember { mutableStateOf(false) }
+
+  val parsedHeading = headingInput.toIntOrNull()?.let { normalizeRunwayHeading(it) }
+  val activeHeading = parsedHeading ?: normalizeRunwayHeading(currentHeadingDeg)
+  val effectiveDesignator = designatorInput.trim().uppercase().ifBlank {
+    val num = ((activeHeading + 5) / 10).let { if (it <= 0 || it > 36) 36 else it }
+    String.format(Locale.US, "%02d", num)
+  }
+  val components = remember(activeHeading, wind) {
+    calculateRunwayWindComponents(activeHeading, wind)
+  }
+
+  Dialog(
+    onDismissRequest = onDismiss,
+    properties = DialogProperties(usePlatformDefaultWidth = false),
+  ) {
+    Surface(
+      shape = RoundedCornerShape(10.dp),
+      color = palette.panelSurface,
+      modifier = Modifier
+        .fillMaxWidth(0.94f)
+        .widthIn(max = 560.dp)
+        .border(1.5.dp, palette.borderStrong, RoundedCornerShape(10.dp))
+        .testTag("custom_active_runway_dialog"),
+    ) {
+      Column(
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+        modifier = Modifier
+          .fillMaxWidth()
+          .verticalScroll(rememberScrollState())
+          .padding(14.dp),
+      ) {
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.SpaceBetween,
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          Column(modifier = Modifier.weight(1f)) {
+            Text(
+              text = tr(
+                if (isLeftSide) "Активная ВПП (Левый круг) · ${station.icao}" else "Активная ВПП (Правый круг) · ${station.icao}",
+                if (isLeftSide) "Active Runway (Left Rose) · ${station.icao}" else "Active Runway (Right Rose) · ${station.icao}",
+                if (isLeftSide) "Işjeň UGZ (Çep tegelek) · ${station.icao}" else "Işjeň UGZ (Sag tegelek) · ${station.icao}",
+              ),
+              color = palette.textPrimary,
+              fontSize = 15.sp,
+              fontWeight = FontWeight.Bold,
+            )
+            Text(
+              text = tr(
+                "Выберите полосу из списка или введите точный курс ВПП (001°–360°)",
+                "Pick an active runway or enter any custom runway heading (001°–360°)",
+                "Sanawdan UGZ saýlaň ýa-da öz kursiňizi giriziň (001°–360°)",
+              ),
+              color = palette.textSecondary,
+              fontSize = 11.sp,
+            )
+          }
+          IconButton(
+            onClick = onDismiss,
+            modifier = Modifier.testTag("custom_active_runway_close_button"),
+          ) {
+            Icon(
+              imageVector = Icons.Filled.Close,
+              contentDescription = tr("Закрыть", "Close", "Ýap"),
+              tint = palette.textPrimary,
+            )
+          }
+        }
+
+        // Configured Active Runway Dropdown
+        Box(modifier = Modifier.fillMaxWidth()) {
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+            modifier = Modifier
+              .fillMaxWidth()
+              .heightIn(min = 48.dp)
+              .testTag("custom_active_runway_dropdown")
+              .clip(RoundedCornerShape(6.dp))
+              .background(palette.fieldBackground)
+              .border(1.dp, palette.borderStrong, RoundedCornerShape(6.dp))
+              .clickable { presetDropdownExpanded = true }
+              .padding(horizontal = 12.dp, vertical = 8.dp),
+          ) {
+            Text(
+              text = tr("Быстрый выбор ВПП аэродрома (${runwayEnds.size})", "Quick Select Station Runway (${runwayEnds.size})", "Aerodromyň UGZ sanawy (${runwayEnds.size})"),
+              color = palette.accentCyan,
+              fontSize = 12.5.sp,
+              fontWeight = FontWeight.Bold,
+            )
+            Icon(
+              imageVector = Icons.Filled.ArrowDropDown,
+              contentDescription = null,
+              tint = palette.accentCyan,
+            )
+          }
+          DropdownMenu(
+            expanded = presetDropdownExpanded,
+            onDismissRequest = { presetDropdownExpanded = false },
+          ) {
+            runwayEnds.forEachIndexed { idx, endOpt ->
+              val comp = calculateRunwayWindComponents(endOpt.headingDeg, wind)
+              val hwVal = UnitConverter.convertWindFromKnots(abs(comp.headwindKt), windUnit)
+              val xwVal = UnitConverter.convertWindFromKnots(comp.crosswindKt, windUnit)
+              val hwTag = if (comp.isTailwind) "TW -" else "HW +"
+              DropdownMenuItem(
+                text = {
+                  Column {
+                    Text(
+                      text = String.format(
+                        Locale.US,
+                        "%s %s (%03d°)  ↔  %s (%03d°)",
+                        station.icao,
+                        endOpt.designator,
+                        endOpt.headingDeg,
+                        endOpt.oppositeDesignator,
+                        endOpt.oppositeHeadingDeg,
+                      ),
+                      fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                      text = String.format(Locale.US, "%s%.1f %s · XW %.1f %s", hwTag, hwVal, windUnit.label, xwVal, windUnit.label),
+                      fontSize = 10.5.sp,
+                      fontFamily = FontFamily.Monospace,
+                      color = palette.textSecondary,
+                    )
+                  }
+                },
+                onClick = {
+                  presetDropdownExpanded = false
+                  onSelectPresetEnd(idx)
+                  onDismiss()
+                },
+                modifier = Modifier.testTag("custom_active_preset_${endOpt.designator}"),
+              )
+            }
+          }
+        }
+
+        // Custom Heading & Designator Inputs
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          OutlinedTextField(
+            value = headingInput,
+            onValueChange = { raw ->
+              val clean = raw.filter { it.isDigit() }.take(3)
+              headingInput = clean
+              if (!designatorTouched) {
+                clean.toIntOrNull()?.let { deg ->
+                  val h = normalizeRunwayHeading(deg)
+                  val num = ((h + 5) / 10).let { if (it <= 0 || it > 36) 36 else it }
+                  designatorInput = String.format(Locale.US, "%02d", num)
+                }
+              }
+            },
+            label = { Text(tr("Курс ВПП (°)", "RWY HDG (°)"), fontSize = 11.sp) },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            modifier = Modifier
+              .weight(1f)
+              .testTag("custom_active_runway_heading_input"),
+          )
+          OutlinedTextField(
+            value = designatorInput,
+            onValueChange = { raw ->
+              designatorTouched = true
+              designatorInput = raw.uppercase().filter { it.isLetterOrDigit() }.take(4)
+            },
+            label = { Text(tr("Обозн. (напр. 17R)", "RWY ID (e.g. 17R)"), fontSize = 11.sp) },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
+            modifier = Modifier
+              .weight(1f)
+              .testTag("custom_active_runway_designator_input"),
+          )
+          OutlinedButton(
+            onClick = {
+              val flipped = normalizeRunwayHeading(activeHeading + 180)
+              headingInput = String.format(Locale.US, "%03d", flipped)
+              if (!designatorTouched) {
+                val num = ((flipped + 5) / 10).let { if (it <= 0 || it > 36) 36 else it }
+                designatorInput = String.format(Locale.US, "%02d", num)
+              }
+            },
+            modifier = Modifier
+              .heightIn(min = 48.dp)
+              .testTag("custom_active_runway_flip_button"),
+          ) {
+            Icon(
+              imageVector = Icons.Filled.SwapVert,
+              contentDescription = tr("Обратный курс +180°", "Reciprocal +180°"),
+              tint = palette.metarAmber,
+            )
+          }
+        }
+
+        // Live Component Preview
+        Box(modifier = Modifier.testTag("custom_active_runway_preview")) {
+          RunwayWindComponentsDisplay(
+            runwayHeadingDeg = activeHeading,
+            wind = wind,
+            windUnit = windUnit,
+            runwayLabel = String.format(Locale.US, "%s · %03d°", effectiveDesignator, activeHeading),
+            maxCrosswindKt = maxCrosswindKt,
+            onToggleUnit = onToggleUnit,
+          )
+        }
+
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          modifier = Modifier
+            .fillMaxWidth()
+            .clickable { alsoSaveToStation = !alsoSaveToStation }
+            .padding(vertical = 2.dp),
+        ) {
+          Checkbox(
+            checked = alsoSaveToStation,
+            onCheckedChange = { alsoSaveToStation = it },
+          )
+          Text(
+            text = tr(
+              "Сохранить эту полосу в список ВПП ${station.icao}",
+              "Also save this runway to ${station.icao} runways",
+              "Bu zolagy ${station.icao} UGZ sanawynda ýatda sakla",
+            ),
+            color = palette.textSecondary,
+            fontSize = 12.sp,
+          )
+        }
+
+        Row(
+          horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          TextButton(
+            onClick = onDismiss,
+            modifier = Modifier.heightIn(min = 48.dp),
+          ) {
+            Text(tr("Отмена", "Cancel", "Ýatyr"), color = palette.textSecondary)
+          }
+          Button(
+            enabled = parsedHeading != null,
+            onClick = {
+              if (parsedHeading != null) {
+                onApplyCustomHeading(parsedHeading, effectiveDesignator, alsoSaveToStation)
+                onDismiss()
+              }
+            },
+            modifier = Modifier
+              .heightIn(min = 48.dp)
+              .testTag("custom_active_runway_apply_button"),
+          ) {
+            Text(
+              text = tr("Применить к табло", "Apply to Board", "Tablo ulan"),
+              fontWeight = FontWeight.Bold,
+            )
+          }
         }
       }
     }
