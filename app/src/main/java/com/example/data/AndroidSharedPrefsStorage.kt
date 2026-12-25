@@ -272,6 +272,9 @@ class SharedPreferencesUnitPreferencesStorage(
       keepScreenAwake = prefs.getBoolean(KEY_KEEP_SCREEN_AWAKE, false),
       lastRunwayEndByIcao = decodeIntMap(prefs.getString(KEY_LAST_RUNWAY_BY_ICAO, null)),
       lastSurfaceByIcao = decodeStringMap(prefs.getString(KEY_LAST_SURFACE_BY_ICAO, null)),
+      cockpitDimLevel = prefs.getFloat(KEY_COCKPIT_DIM_LEVEL, 0f).coerceIn(0f, 0.70f),
+      routeCruiseTasOverrideKt = prefs.getInt(KEY_ROUTE_CRUISE_TAS_OVERRIDE, 0)
+        .takeIf { it in com.example.model.SavedRoute.MIN_TAS_KT..com.example.model.SavedRoute.MAX_TAS_KT },
     )
   }
 
@@ -301,6 +304,14 @@ class SharedPreferencesUnitPreferencesStorage(
       .putBoolean(KEY_KEEP_SCREEN_AWAKE, preferences.keepScreenAwake)
       .putString(KEY_LAST_RUNWAY_BY_ICAO, encodeIntMap(preferences.lastRunwayEndByIcao))
       .putString(KEY_LAST_SURFACE_BY_ICAO, encodeStringMap(preferences.lastSurfaceByIcao))
+      .putFloat(KEY_COCKPIT_DIM_LEVEL, preferences.cockpitDimLevel.coerceIn(0f, 0.70f))
+      .putInt(
+        KEY_ROUTE_CRUISE_TAS_OVERRIDE,
+        preferences.routeCruiseTasOverrideKt?.coerceIn(
+          com.example.model.SavedRoute.MIN_TAS_KT,
+          com.example.model.SavedRoute.MAX_TAS_KT,
+        ) ?: 0,
+      )
       .apply()
   }
 
@@ -362,6 +373,8 @@ class SharedPreferencesUnitPreferencesStorage(
     const val KEY_KEEP_SCREEN_AWAKE = "keep_screen_awake"
     const val KEY_LAST_RUNWAY_BY_ICAO = "last_runway_end_by_icao"
     const val KEY_LAST_SURFACE_BY_ICAO = "last_surface_by_icao"
+    const val KEY_COCKPIT_DIM_LEVEL = "cockpit_dim_level"
+    const val KEY_ROUTE_CRUISE_TAS_OVERRIDE = "route_cruise_tas_override_kt"
   }
 }
 
@@ -499,3 +512,24 @@ class SharedPreferencesFavoriteRunwaysStorage(
   }
 }
 
+class SharedPreferencesSavedRoutesStorage(
+  context: Context,
+) : SavedRoutesStorage {
+
+  private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+  override fun loadRoutes(): List<com.example.model.SavedRoute> {
+    return SavedRouteSerializer.fromJson(prefs.getString(KEY_SAVED_ROUTES, null))
+  }
+
+  override fun saveRoutes(routes: List<com.example.model.SavedRoute>) {
+    prefs.edit()
+      .putString(KEY_SAVED_ROUTES, SavedRouteSerializer.toJson(routes))
+      .apply()
+  }
+
+  private companion object {
+    const val PREFS_NAME = "meteotablo_prefs"
+    const val KEY_SAVED_ROUTES = "saved_multi_leg_routes_json"
+  }
+}

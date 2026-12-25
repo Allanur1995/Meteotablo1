@@ -36,7 +36,7 @@ import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Bookmarks
 import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.CompareArrows
+import androidx.compose.material.icons.automirrored.filled.CompareArrows
 import androidx.compose.material.icons.filled.Compress
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.FlightLand
@@ -474,7 +474,7 @@ fun SectionsHubDialog(
     HubTileSpec(
       title = pick("Сравнение аэродромов", "Compare Airports", "Aerodromlary deňeşdir"),
       subtitle = pick("Запасные и маршрут рядом", "Alternates side-by-side", "Ätiýaçlyk aeroportlar"),
-      icon = Icons.Filled.CompareArrows,
+      icon = Icons.AutoMirrored.Filled.CompareArrows,
       accentColor = palette.accentCyan,
       category = HubCategory.WEATHER_MAPS,
       testTag = "toolbar_compare_button",

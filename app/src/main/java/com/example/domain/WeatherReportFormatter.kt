@@ -8,6 +8,7 @@ import com.example.model.DecodedWeather
 import com.example.model.PressureUnit
 import com.example.model.QnhTrendSummary
 import com.example.model.RunwayCalculation
+import com.example.model.RunwaySurfaceCondition
 import com.example.model.WeatherHistoryEntry
 import com.example.model.WindSpeedUnit
 import com.example.model.WindTrendDirection
@@ -29,9 +30,37 @@ data class WeatherExportPayload(
   val windTrend: WindTrendSummary,
   val qnhTrend24h: QnhTrendSummary,
   val weatherHistory24h: List<WeatherHistoryEntry>,
+  val surfaceCondition: RunwaySurfaceCondition = RunwaySurfaceCondition.DRY,
 )
 
 object WeatherReportFormatter {
+
+  private val motneTokenRegex = Regex("^R\\d{2}[LRC]?/(?:CLRD|[\\d/]{4})(?:\\d{2}|//)$")
+  private val rwyccTokenRegex = Regex("^[0-6]/[0-6]/[0-6]$")
+
+  fun extractRunwayBrakingSummary(
+    rawMetar: String,
+    surfaceCondition: RunwaySurfaceCondition = RunwaySurfaceCondition.DRY,
+    language: AppLanguage = AppLanguage.RU,
+  ): String {
+    val tokens = rawMetar.uppercase(Locale.US).split(Regex("\\s+")).filter { it.isNotBlank() }
+    val brakingCodes = buildList {
+      tokens.forEach { t ->
+        if (motneTokenRegex.matches(t) || rwyccTokenRegex.matches(t) || t == "SNOCLO") {
+          add(t)
+        }
+      }
+    }.distinct()
+
+    val surfText = surfaceCondition.localizedLabel(language)
+
+    return if (brakingCodes.isNotEmpty()) {
+      "${brakingCodes.joinToString(", ")} · $surfText"
+    } else {
+      val noCode = pick(language, "код не передан", "no code reported", "kod berilmedi")
+      "$noCode · $surfText"
+    }
+  }
 
   fun suggestedFileBaseName(
     station: AirportStation,
@@ -156,6 +185,8 @@ object WeatherReportFormatter {
       appendLine("--- ${pick(language, "РАСЧЁТ ВЕТРА НА ВПП", "RUNWAY WIND COMPONENTS", "UGZ ŞEMAL HASABY")} ($windUnitLbl) ---")
       appendLine(formatRunwayLine(payload.primaryRunwayCalc, windUnit, language))
       appendLine(formatRunwayLine(payload.reciprocalRunwayCalc, windUnit, language))
+      val brakingSummary = extractRunwayBrakingSummary(weather.rawMetar, payload.surfaceCondition, language)
+      appendLine("${pick(language, "Сцепл. / ВПП  :", "Braking / SFC :", "Tormoz / UGZ  :")} $brakingSummary")
       appendLine()
       appendLine("--- ${pick(language, "ТРЕНДЫ ВЕТРА, ДАВЛЕНИЯ QNH И ТЕМПЕРАТУРЫ (24Ч)", "WIND, QNH & TEMPERATURE TRENDS (24H)", "ŞEMAL, QNH WE TEMPERATURA TRENDLERI (24 SAG)")} ---")
       appendLine("${pick(language, "Тренд ветра   :", "Wind trend    :", "Şemal trendi  :")} $windTrendLine")

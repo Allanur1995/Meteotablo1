@@ -11,10 +11,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.AltRoute
+import androidx.compose.material.icons.automirrored.filled.AltRoute
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Campaign
-import androidx.compose.material.icons.filled.CompareArrows
+import androidx.compose.material.icons.automirrored.filled.CompareArrows
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.FlightLand
 import androidx.compose.material.icons.filled.GraphicEq
@@ -168,7 +168,7 @@ fun FlightOpsHubScreen(
       val tabs = listOf(
         Triple(OpsHubCategory.ALL, LocalizationManager.pick(lang, "Все", "All", "Ählisi"), Icons.Filled.AutoAwesome),
         Triple(OpsHubCategory.BRIEFING_ATIS, LocalizationManager.pick(lang, "AI и АТИС", "AI & ATIS", "AI we ATIS"), Icons.Filled.GraphicEq),
-        Triple(OpsHubCategory.ROUTE, LocalizationManager.pick(lang, "Маршрут", "Route", "Ugur"), Icons.Filled.AltRoute),
+        Triple(OpsHubCategory.ROUTE, LocalizationManager.pick(lang, "Маршрут", "Route", "Ugur"), Icons.AutoMirrored.Filled.AltRoute),
         Triple(OpsHubCategory.RUNWAY_BRAKING, LocalizationManager.pick(lang, "ВПП и сцепление", "Braking", "Tormozlanma"), Icons.Filled.FlightLand),
         Triple(OpsHubCategory.WIND_PRESSURE, LocalizationManager.pick(lang, "Ветер и QNH/QFE", "Wind & QNH", "Şemal we QNH"), Icons.Filled.Explore),
       )
@@ -186,7 +186,7 @@ fun FlightOpsHubScreen(
         onClick = onOpenComparison,
         leadingIcon = {
           Icon(
-            Icons.Filled.CompareArrows,
+            Icons.AutoMirrored.Filled.CompareArrows,
             contentDescription = null,
             tint = palette.accentCyan,
             modifier = Modifier.size(16.dp),

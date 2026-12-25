@@ -24,6 +24,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.FlightLand
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.ViewInAr
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
@@ -64,6 +65,8 @@ fun BestRunwayRecommendationStrip(
   windUnit: WindSpeedUnit,
   onApplyRunwayEnd: (Int) -> Unit,
   onOpenMatrix: () -> Unit,
+  onCycleSurfaceCondition: ((RunwaySurfaceCondition) -> Unit)? = null,
+  onOpen3dPreview: (() -> Unit)? = null,
   compactMode: Boolean = false,
   modifier: Modifier = Modifier,
 ) {
@@ -79,6 +82,13 @@ fun BestRunwayRecommendationStrip(
     RunwaySafetyStatus.CAUTION -> palette.metarAmber
     RunwaySafetyStatus.EXCEEDED -> palette.tailwindNegative
   }
+  val activeSurface = alertConfig.resolvedSurfaceCondition()
+  val surfaceColor = when (activeSurface) {
+    RunwaySurfaceCondition.DRY -> palette.textSecondary
+    RunwaySurfaceCondition.WET -> palette.accentCyan
+    RunwaySurfaceCondition.SLUSH_SNOW -> palette.metarAmber
+    RunwaySurfaceCondition.ICE -> palette.tailwindNegative
+  }
   val xwDisp = UnitConverter.convertWindFromKnots(best.crosswindKt, windUnit)
   val marginDisp = UnitConverter.convertWindFromKnots(best.safetyMarginKt, windUnit)
   val marginSign = if (marginDisp >= 0.0) "+" else ""
@@ -86,7 +96,7 @@ fun BestRunwayRecommendationStrip(
 
   Row(
     verticalAlignment = Alignment.CenterVertically,
-    horizontalArrangement = Arrangement.spacedBy(6.dp),
+    horizontalArrangement = Arrangement.spacedBy(5.dp),
     modifier = modifier.fillMaxWidth(),
   ) {
     Row(
@@ -108,19 +118,13 @@ fun BestRunwayRecommendationStrip(
         tint = statusColor,
         modifier = Modifier.size(if (compactMode) 12.dp else 14.dp),
       )
-      val surface = alertConfig.resolvedSurfaceCondition()
-      val surfaceSuffix = if (surface != RunwaySurfaceCondition.DRY) {
-        " · ${surface.localizedShortLabel(lang)} ${(surface.factor * 100).toInt()}%"
-      } else {
-        ""
-      }
       Text(
         text = String.format(
           Locale.US,
           tr(
-            "Лучш.: %s (%03d°) · Бок. %.1f %s · Запас %s%.1f%s",
-            "Best: %s (%03d°) · XW %.1f %s · Margin %s%.1f%s",
-            "Iň gowy: %s (%03d°) · Gap. %.1f %s · Gorag %s%.1f%s",
+            "Лучш.: %s (%03d°) · Бок. %.1f %s · Запас %s%.1f",
+            "Best: %s (%03d°) · XW %.1f %s · Margin %s%.1f",
+            "Iň gowy: %s (%03d°) · Gap. %.1f %s · Gorag %s%.1f",
           ),
           best.option.designator,
           best.option.headingDeg,
@@ -128,7 +132,6 @@ fun BestRunwayRecommendationStrip(
           wUnit,
           marginSign,
           marginDisp,
-          surfaceSuffix,
         ),
         color = palette.textPrimary,
         fontSize = if (compactMode) 9.5.sp else 11.sp,
@@ -145,6 +148,49 @@ fun BestRunwayRecommendationStrip(
           fontSize = if (compactMode) 9.sp else 10.sp,
           fontWeight = FontWeight.ExtraBold,
           maxLines = 1,
+        )
+      }
+    }
+
+    if (onCycleSurfaceCondition != null) {
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
+        modifier = Modifier
+          .heightIn(min = if (compactMode) 30.dp else 36.dp)
+          .testTag("quick_runway_surface_pill")
+          .clip(RoundedCornerShape(4.dp))
+          .background(
+            if (activeSurface == RunwaySurfaceCondition.DRY) {
+              palette.secondaryFieldBackground
+            } else {
+              surfaceColor.copy(alpha = 0.18f)
+            },
+          )
+          .border(
+            width = if (activeSurface == RunwaySurfaceCondition.DRY) 1.dp else 1.3.dp,
+            color = if (activeSurface == RunwaySurfaceCondition.DRY) palette.borderStrong else surfaceColor,
+            shape = RoundedCornerShape(4.dp),
+          )
+          .clickable {
+            val next = when (activeSurface) {
+              RunwaySurfaceCondition.DRY -> RunwaySurfaceCondition.WET
+              RunwaySurfaceCondition.WET -> RunwaySurfaceCondition.SLUSH_SNOW
+              RunwaySurfaceCondition.SLUSH_SNOW -> RunwaySurfaceCondition.ICE
+              RunwaySurfaceCondition.ICE -> RunwaySurfaceCondition.DRY
+            }
+            onCycleSurfaceCondition(next)
+          }
+          .padding(horizontal = 7.dp, vertical = if (compactMode) 2.dp else 4.dp),
+      ) {
+        Text(
+          text = "${activeSurface.localizedShortLabel(lang)} ${(activeSurface.factor * 100).toInt()}%",
+          color = if (activeSurface == RunwaySurfaceCondition.DRY) palette.textPrimary else surfaceColor,
+          fontSize = if (compactMode) 9.sp else 10.sp,
+          fontFamily = FontFamily.Monospace,
+          fontWeight = FontWeight.ExtraBold,
+          maxLines = 1,
+          softWrap = false,
         )
       }
     }
@@ -180,6 +226,37 @@ fun BestRunwayRecommendationStrip(
         softWrap = false,
       )
     }
+
+    if (onOpen3dPreview != null) {
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
+        modifier = Modifier
+          .heightIn(min = if (compactMode) 30.dp else 36.dp)
+          .testTag("open_3d_runway_preview_button")
+          .clip(RoundedCornerShape(4.dp))
+          .background(palette.accentCyan.copy(alpha = 0.14f))
+          .border(1.dp, palette.accentCyan, RoundedCornerShape(4.dp))
+          .clickable(onClick = onOpen3dPreview)
+          .padding(horizontal = 7.dp, vertical = if (compactMode) 2.dp else 4.dp),
+      ) {
+        Icon(
+          imageVector = Icons.Filled.ViewInAr,
+          contentDescription = tr("3D огни ВПП и снос", "3D runway lighting & drift", "3D UGZ çyralary"),
+          tint = palette.accentCyan,
+          modifier = Modifier.size(if (compactMode) 12.dp else 14.dp),
+        )
+        Text(
+          text = "3D",
+          color = palette.accentCyan,
+          fontSize = if (compactMode) 9.5.sp else 10.5.sp,
+          fontFamily = FontFamily.Monospace,
+          fontWeight = FontWeight.ExtraBold,
+          maxLines = 1,
+          softWrap = false,
+        )
+      }
+    }
   }
 }
 
@@ -192,6 +269,7 @@ fun RunwaySafetyMatrixDialog(
   windUnit: WindSpeedUnit,
   onSelectRunwayEnd: (Int) -> Unit,
   onSelectSurfaceCondition: (RunwaySurfaceCondition) -> Unit = {},
+  onOpen3dPreview: (() -> Unit)? = null,
   onDismiss: () -> Unit,
 ) {
   val palette = LocalMeteoPalette.current
@@ -261,6 +339,18 @@ fun RunwaySafetyMatrixDialog(
               color = if (activeSurface != RunwaySurfaceCondition.DRY) palette.metarAmber else palette.textSecondary,
               fontSize = 11.sp,
               fontFamily = FontFamily.Monospace,
+            )
+          }
+        }
+        if (onOpen3dPreview != null) {
+          IconButton(
+            onClick = onOpen3dPreview,
+            modifier = Modifier.testTag("matrix_open_3d_preview_button"),
+          ) {
+            Icon(
+              imageVector = Icons.Filled.ViewInAr,
+              contentDescription = tr("3D огни ВПП и снос", "3D runway lighting & drift", "3D UGZ çyralary"),
+              tint = palette.accentCyan,
             )
           }
         }

@@ -14,6 +14,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
@@ -25,6 +26,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.delay
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -36,6 +39,7 @@ import com.example.data.SharedPreferencesAirportRunwaysStorage
 import com.example.data.SharedPreferencesFavoriteRunwaysStorage
 import com.example.data.SharedPreferencesFavoriteStorage
 import com.example.data.SharedPreferencesRecentSearchesStorage
+import com.example.data.SharedPreferencesSavedRoutesStorage
 import com.example.data.SharedPreferencesSchemaMigrator
 import com.example.data.SharedPreferencesServerConfigStorage
 import com.example.data.SharedPreferencesUnitPreferencesStorage
@@ -90,6 +94,7 @@ class MainActivity : ComponentActivity() {
               airportRunwaysStorage = SharedPreferencesAirportRunwaysStorage(applicationContext),
               clearV1Caches = clearV1Caches,
               favoriteRunwaysStorage = SharedPreferencesFavoriteRunwaysStorage(applicationContext),
+              savedRoutesStorage = SharedPreferencesSavedRoutesStorage(applicationContext),
             ) as T
           }
         },
@@ -208,6 +213,7 @@ class MainActivity : ComponentActivity() {
         MeteotabloAppHost(
           viewModel = meteotabloViewModel,
           showSplash = showSplash,
+          cockpitDimLevel = uiState.cockpitDimLevel,
           onSplashFinished = {
             showSplash = false
             CrashReporter.setLaunchStage("dashboard_active")
@@ -233,6 +239,7 @@ fun MeteotabloAppHost(
   showSplash: Boolean,
   onSplashFinished: () -> Unit,
   splashDurationMillis: Long = 1450L,
+  cockpitDimLevel: Float = 0f,
 ) {
   var boardPrewarmed by rememberSaveable { mutableStateOf(!showSplash) }
   LaunchedEffect(showSplash) {
@@ -260,6 +267,16 @@ fun MeteotabloAppHost(
       MeteotabloSplashScreen(
         durationMillis = splashDurationMillis,
         onFinished = onSplashFinished,
+      )
+    }
+
+    val clampedDim = cockpitDimLevel.coerceIn(0f, 0.70f)
+    if (clampedDim > 0.005f) {
+      Box(
+        modifier = Modifier
+          .fillMaxSize()
+          .testTag("cockpit_dimmer_overlay")
+          .background(Color.Black.copy(alpha = clampedDim)),
       )
     }
   }

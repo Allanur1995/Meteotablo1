@@ -79,9 +79,10 @@ class AndroidWeatherNotifier(
         WeatherAlertSeverity.INFO -> NotificationCompat.PRIORITY_LOW
       }
 
+      val appLang = SharedPreferencesUnitPreferencesStorage(appContext).loadPreferences().appLanguage
       val notification = NotificationCompat.Builder(appContext, CHANNEL_ID)
         .setSmallIcon(R.drawable.ic_stat_weather_alert)
-        .setContentTitle("${alert.icao} · ${alert.observationTimeUtc} (${alert.severity.label})")
+        .setContentTitle("${alert.icao} · ${alert.observationTimeUtc} (${alert.severity.localizedLabel(appLang)})")
         .setContentText(alert.summary)
         .setStyle(
           NotificationCompat.BigTextStyle()
@@ -170,6 +171,43 @@ class AndroidWeatherNotifier(
         }
       }
     }
+    fun isJobScheduled(context: Context): Boolean {
+      return runCatching {
+        val scheduler = context.getSystemService(Context.JOB_SCHEDULER_SERVICE) as? JobScheduler ?: return false
+        scheduler.allPendingJobs.any { it.id == JOB_ID }
+      }.getOrDefault(false)
+    }
+  }
+}
+
+object BackgroundCheckStatusStore {
+  private const val PREFS_NAME = "meteotablo_prefs"
+  private const val KEY_LAST_CHECK_MS = "bg_weather_last_check_ms"
+  private const val KEY_LAST_CHECK_COUNT = "bg_weather_last_check_airports"
+  private const val KEY_LAST_CHECK_ALERTS = "bg_weather_last_check_alerts"
+
+  data class Status(
+    val lastCheckMillis: Long = 0L,
+    val checkedAirportsCount: Int = 0,
+    val newAlertsCount: Int = 0,
+  )
+
+  fun load(context: Context): Status {
+    val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    return Status(
+      lastCheckMillis = prefs.getLong(KEY_LAST_CHECK_MS, 0L),
+      checkedAirportsCount = prefs.getInt(KEY_LAST_CHECK_COUNT, 0),
+      newAlertsCount = prefs.getInt(KEY_LAST_CHECK_ALERTS, 0),
+    )
+  }
+
+  fun record(context: Context, checkedAirports: Int, newAlerts: Int, nowMillis: Long = System.currentTimeMillis()) {
+    val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    prefs.edit()
+      .putLong(KEY_LAST_CHECK_MS, nowMillis)
+      .putInt(KEY_LAST_CHECK_COUNT, checkedAirports)
+      .putInt(KEY_LAST_CHECK_ALERTS, newAlerts)
+      .apply()
   }
 }
 
@@ -204,9 +242,12 @@ class FavoriteWeatherJobService : JobService() {
         val alerts = alertStorage.loadAlerts().toMutableList()
         val activeWidgetIcao = WidgetSnapshotStore.load(applicationContext)?.icao ?: monitoredIcaos.firstOrNull()
 
+        var checkedOkCount = 0
+        var newAlertsCount = 0
         monitoredIcaos.forEach { icao ->
           val station = AirportCatalog.findOrDefault(icao)
           repository.fetchLiveWeather(station, serverConfig, unitPrefs.appLanguage).onSuccess { fetched ->
+            checkedOkCount++
             val result = WeatherChangeDetector.evaluate(
               station = fetched.resolvedStation,
               previous = snapshots[icao],
@@ -219,6 +260,7 @@ class FavoriteWeatherJobService : JobService() {
             result.alert?.let { alert ->
               if (alerts.none { it.id == alert.id }) {
                 alerts.add(0, alert)
+                newAlertsCount++
                 notifier.notify(alert)
               }
             }
@@ -242,6 +284,7 @@ class FavoriteWeatherJobService : JobService() {
 
         alertStorage.saveSnapshots(snapshots)
         alertStorage.saveAlerts(alerts.take(40))
+        BackgroundCheckStatusStore.record(applicationContext, checkedOkCount, newAlertsCount)
       } catch (ce: CancellationException) {
         throw ce
       } catch (e: Exception) {

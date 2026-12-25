@@ -27,7 +27,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Stop
-import androidx.compose.material.icons.filled.VolumeUp
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -257,7 +257,7 @@ fun VoiceWeatherDictationBar(
         modifier = Modifier.weight(1f),
       ) {
         Icon(
-          imageVector = if (isListening) Icons.Filled.VolumeUp else Icons.Filled.Mic,
+          imageVector = if (isListening) Icons.AutoMirrored.Filled.VolumeUp else Icons.Filled.Mic,
           contentDescription = pick("Голосовой ввод METAR", "Voice METAR Dictation", "Sesli METAR girizmek"),
           tint = if (isListening) palette.tailwindNegative else palette.accentCyan,
           modifier = Modifier.size(18.dp),

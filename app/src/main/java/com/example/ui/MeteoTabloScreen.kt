@@ -30,13 +30,18 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Dashboard
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -60,6 +65,9 @@ import com.example.domain.WeatherExportPayload
 import com.example.domain.WeatherReportFormatter
 import com.example.export.AndroidWeatherReportExporter
 import com.example.notifications.AlertFeedbackHelper
+import com.example.notifications.AlertSpeechFormatter
+import com.example.notifications.AlertSpeechReader
+import com.example.model.AircraftTypePreset
 import com.example.model.AppLanguage
 import com.example.model.CloudAltitudeUnit
 import com.example.model.CockpitThemeMode
@@ -183,6 +191,10 @@ fun MeteoTabloScreen(
     onImportBackupJson = viewModel::importBackupJson,
     onToggleAutoThemeBySun = viewModel::setAutoThemeBySun,
     onToggleKeepScreenAwake = viewModel::setKeepScreenAwake,
+    onCockpitDimLevelChange = viewModel::setCockpitDimLevel,
+    onTasOverrideChange = viewModel::setRouteCruiseTasOverride,
+    onSaveRoute = viewModel::saveRoute,
+    onDeleteSavedRoute = viewModel::deleteSavedRoute,
     onAddShiftNote = { note -> viewModel.addShiftNote(note) },
     onClearShiftLogs = viewModel::clearShiftLogs,
     modifier = modifier,
@@ -258,17 +270,28 @@ fun MeteoTabloContent(
   onImportBackupJson: (String) -> Result<BackupRestoreSummary> = { Result.failure(IllegalStateException("Unavailable")) },
   onToggleAutoThemeBySun: (Boolean) -> Unit = {},
   onToggleKeepScreenAwake: (Boolean) -> Unit = {},
+  onCockpitDimLevelChange: (Float) -> Unit = {},
+  onTasOverrideChange: (Int?) -> Unit = {},
+  onSaveRoute: (String, List<String>, Int?) -> Unit = { _, _, _ -> },
+  onDeleteSavedRoute: (String) -> Unit = {},
   onAddShiftNote: (String) -> Unit = {},
   onClearShiftLogs: () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   val palette = LocalMeteoPalette.current
   val context = LocalContext.current
+  val bannerSpeechReader = remember(context) { AlertSpeechReader(context) }
+  val isBannerSpeaking by bannerSpeechReader.isSpeaking.collectAsState()
+  val activeBannerUtteranceId by bannerSpeechReader.activeUtteranceId.collectAsState()
+  DisposableEffect(bannerSpeechReader) {
+    onDispose { bannerSpeechReader.shutdown() }
+  }
   val boardScrollState = rememberScrollState()
   var showStationDialog by remember { mutableStateOf(false) }
   var stationDialogInitialTab by remember { mutableIntStateOf(0) }
   var showLogDialog by remember { mutableStateOf(false) }
   var showAlertsDialog by remember { mutableStateOf(false) }
+  var showRunway3dPreview by remember { mutableStateOf(false) }
   var showMetarTable by remember { mutableStateOf(false) }
   var showSettings by remember { mutableStateOf(false) }
   var showMapScreen by remember { mutableStateOf(false) }
@@ -303,6 +326,7 @@ fun MeteoTabloContent(
     windTrend = uiState.windTrend,
     qnhTrend24h = uiState.qnhTrend24h,
     weatherHistory24h = uiState.weatherHistory24h,
+    surfaceCondition = uiState.alertConfig.resolvedSurfaceCondition(),
   )
 
   fun launchWeatherShareSheet() {
@@ -462,6 +486,8 @@ fun MeteoTabloContent(
       keepScreenAwake = uiState.keepScreenAwake,
       onToggleAutoThemeBySun = onToggleAutoThemeBySun,
       onToggleKeepScreenAwake = onToggleKeepScreenAwake,
+      cockpitDimLevel = uiState.cockpitDimLevel,
+      onCockpitDimLevelChange = onCockpitDimLevelChange,
       modifier = modifier,
     )
     if (showStationDialog) {
@@ -614,6 +640,13 @@ fun MeteoTabloContent(
       onRefreshAll = onRefreshMapWeather,
       onRefreshStation = onRefreshMapStation,
       onToggleFavorite = onToggleFavorite,
+      aircraftName = uiState.alertConfig.resolvedAircraftName(uiState.appLanguage),
+      aircraftDefaultTasKt = AircraftTypePreset.fromId(uiState.alertConfig.aircraftTypeId).defaultCruiseTasKt,
+      routeCruiseTasOverrideKt = uiState.routeCruiseTasOverrideKt,
+      savedRoutes = uiState.savedRoutes,
+      onTasOverrideChange = onTasOverrideChange,
+      onSaveRoute = onSaveRoute,
+      onDeleteSavedRoute = onDeleteSavedRoute,
       modifier = modifier,
     )
   } else if (showRadarScreen) {
@@ -630,6 +663,14 @@ fun MeteoTabloContent(
       activeSigmets = uiState.activeSigmets,
       windUnit = uiState.windUnit,
       pressureUnit = uiState.pressureUnit,
+      weatherByIcao = uiState.mapWeatherByIcao,
+      aircraftName = uiState.alertConfig.resolvedAircraftName(uiState.appLanguage),
+      aircraftDefaultTasKt = AircraftTypePreset.fromId(uiState.alertConfig.aircraftTypeId).defaultCruiseTasKt,
+      routeCruiseTasOverrideKt = uiState.routeCruiseTasOverrideKt,
+      savedRoutes = uiState.savedRoutes,
+      onTasOverrideChange = onTasOverrideChange,
+      onSaveRoute = onSaveRoute,
+      onDeleteSavedRoute = onDeleteSavedRoute,
       modifier = modifier,
     )
   } else if (showMyAirportsScreen) {
@@ -1370,8 +1411,18 @@ fun MeteoTabloContent(
         }
 
         // Wind Direction Shift, Variable Sector & Gust Spread Warning Banner
-        val windShiftAlert = remember(uiState.weather, uiState.windTrend) {
-          com.example.domain.WindShiftAnalyzer.evaluate(uiState.weather, uiState.windTrend)
+        val windShiftAlert = remember(
+          uiState.weather,
+          uiState.windTrend,
+          uiState.alertConfig.windShiftThresholdDeg,
+          uiState.alertConfig.gustSpreadThresholdKt,
+        ) {
+          com.example.domain.WindShiftAnalyzer.evaluate(
+            weather = uiState.weather,
+            windTrend = uiState.windTrend,
+            minShiftDeg = uiState.alertConfig.windShiftThresholdDeg,
+            minGustSpreadKt = uiState.alertConfig.gustSpreadThresholdKt,
+          )
         }
         AnimatedVisibility(visible = windShiftAlert.isAlert) {
           Row(
@@ -1396,6 +1447,87 @@ fun MeteoTabloContent(
               fontWeight = FontWeight.Bold,
               modifier = Modifier.weight(1f),
             )
+            val readingWindShift = isBannerSpeaking && activeBannerUtteranceId == "wind_shift_banner"
+            IconButton(
+              onClick = {
+                val spoken = AlertSpeechFormatter.formatBanner(
+                  icao = uiState.station.icao,
+                  text = windShiftAlert.formatSummary(uiState.appLanguage, uiState.windUnit),
+                  language = uiState.appLanguage,
+                )
+                bannerSpeechReader.toggleSpeak(spoken, "wind_shift_banner", uiState.appLanguage)
+              },
+              modifier = Modifier
+                .size(48.dp)
+                .testTag("wind_shift_speak_button"),
+            ) {
+              Icon(
+                imageVector = if (readingWindShift) Icons.Filled.Stop else Icons.AutoMirrored.Filled.VolumeUp,
+                contentDescription = tr("Озвучить предупреждение", "Read warning aloud", "Duýduryşy oka"),
+                tint = if (readingWindShift) palette.tailwindNegative else palette.metarAmber,
+                modifier = Modifier.size(18.dp),
+              )
+            }
+          }
+        }
+
+        // Rapid QNH Drop & Dewpoint Fog Risk Warning Banner
+        val pressureFogAlert = remember(
+          uiState.weather,
+          uiState.qnhTrend24h,
+          uiState.alertConfig.qnhDropThresholdHpa,
+        ) {
+          com.example.domain.PressureFogAlertAnalyzer.evaluate(
+            weather = uiState.weather,
+            qnhTrend = uiState.qnhTrend24h,
+            qnhDropThresholdHpa = uiState.alertConfig.qnhDropThresholdHpa,
+          )
+        }
+        AnimatedVisibility(visible = pressureFogAlert.isAlert) {
+          val pfColor = if (pressureFogAlert.isCritical) palette.tailwindNegative else palette.metarAmber
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier
+              .fillMaxWidth()
+              .testTag("pressure_fog_warning_banner")
+              .background(pfColor.copy(alpha = if (pressureFogAlert.isCritical) pulseFraction else 0.14f), RoundedCornerShape(4.dp))
+              .border(1.2.dp, pfColor, RoundedCornerShape(4.dp))
+              .padding(horizontal = 10.dp, vertical = 5.dp),
+          ) {
+            Icon(
+              imageVector = Icons.Filled.Warning,
+              contentDescription = tr("Падение QNH / риск тумана", "QNH drop / fog risk", "QNH peselmesi / duman howpy"),
+              tint = pfColor,
+            )
+            Text(
+              text = pressureFogAlert.formatSummary(uiState.appLanguage, uiState.pressureUnit),
+              color = pfColor,
+              fontSize = 11.sp,
+              fontWeight = FontWeight.Bold,
+              modifier = Modifier.weight(1f),
+            )
+            val readingPf = isBannerSpeaking && activeBannerUtteranceId == "pressure_fog_banner"
+            IconButton(
+              onClick = {
+                val spoken = AlertSpeechFormatter.formatBanner(
+                  icao = uiState.station.icao,
+                  text = pressureFogAlert.formatSummary(uiState.appLanguage, uiState.pressureUnit),
+                  language = uiState.appLanguage,
+                )
+                bannerSpeechReader.toggleSpeak(spoken, "pressure_fog_banner", uiState.appLanguage)
+              },
+              modifier = Modifier
+                .size(48.dp)
+                .testTag("pressure_fog_speak_button"),
+            ) {
+              Icon(
+                imageVector = if (readingPf) Icons.Filled.Stop else Icons.AutoMirrored.Filled.VolumeUp,
+                contentDescription = tr("Озвучить предупреждение", "Read warning aloud", "Duýduryşy oka"),
+                tint = if (readingPf) palette.tailwindNegative else pfColor,
+                modifier = Modifier.size(18.dp),
+              )
+            }
           }
         }
 
@@ -1456,6 +1588,10 @@ fun MeteoTabloContent(
             windUnit = uiState.windUnit,
             onApplyRunwayEnd = { endIdx -> onSelectLeftRunwayEnd(endIdx) },
             onOpenMatrix = { showRunwayMatrixDialog = true },
+            onCycleSurfaceCondition = { nextSurface ->
+              onUpdateAlertConfig(uiState.alertConfig.copy(runwaySurfaceConditionId = nextSurface.id))
+            },
+            onOpen3dPreview = { showRunway3dPreview = true },
             compactMode = isWideLayout,
           )
 
@@ -1668,7 +1804,27 @@ fun MeteoTabloContent(
       onSelectSurfaceCondition = { surface ->
         onUpdateAlertConfig(uiState.alertConfig.copy(runwaySurfaceConditionId = surface.id))
       },
+      onOpen3dPreview = {
+        showRunwayMatrixDialog = false
+        showRunway3dPreview = true
+      },
       onDismiss = { showRunwayMatrixDialog = false },
+    )
+  }
+
+  if (showRunway3dPreview) {
+    com.example.ui.components.Runway3dLightingPreviewDialog(
+      station = uiState.station,
+      weather = uiState.weather,
+      runwayDesignator = uiState.primaryRunwayCalc.designator,
+      runwayHeadingDeg = uiState.primaryRunwayCalc.headingDeg,
+      alertConfig = uiState.alertConfig,
+      windUnit = uiState.windUnit,
+      isNightMode = uiState.isNightMode,
+      onSelectSurfaceCondition = { surface ->
+        onUpdateAlertConfig(uiState.alertConfig.copy(runwaySurfaceConditionId = surface.id))
+      },
+      onDismiss = { showRunway3dPreview = false },
     )
   }
 
@@ -1739,6 +1895,7 @@ fun MeteoTabloContent(
       uiState.windTrend,
       uiState.qnhTrend24h,
       uiState.weatherHistory24h,
+      uiState.alertConfig.runwaySurfaceConditionId,
     ) {
       WeatherExportPayload(
         station = uiState.station,
@@ -1750,6 +1907,7 @@ fun MeteoTabloContent(
         windTrend = uiState.windTrend,
         qnhTrend24h = uiState.qnhTrend24h,
         weatherHistory24h = uiState.weatherHistory24h,
+        surfaceCondition = uiState.alertConfig.resolvedSurfaceCondition(),
       )
     }
     ExportWeatherDialog(

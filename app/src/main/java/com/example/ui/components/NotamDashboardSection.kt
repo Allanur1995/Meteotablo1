@@ -23,7 +23,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.Input
+import androidx.compose.material.icons.automirrored.filled.Input
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
@@ -175,7 +175,7 @@ fun NotamDashboardSection(
             .testTag("notam_import_button"),
         ) {
           Icon(
-            imageVector = Icons.Filled.Input,
+            imageVector = Icons.AutoMirrored.Filled.Input,
             contentDescription = pick("Вставить бюллетень NOTAM", "Paste NOTAM bulletin", "NOTAM býulleten giriz"),
             tint = palette.accentCyan,
             modifier = Modifier.size(19.dp),

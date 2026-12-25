@@ -29,7 +29,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.CompareArrows
+import androidx.compose.material.icons.automirrored.filled.CompareArrows
 import androidx.compose.material.icons.filled.FlightLand
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Button
@@ -196,7 +196,7 @@ fun MultiAirportComparisonScreen(
           )
         }
         Icon(
-          imageVector = Icons.Filled.CompareArrows,
+          imageVector = Icons.AutoMirrored.Filled.CompareArrows,
           contentDescription = null,
           tint = palette.accentCyan,
           modifier = Modifier.size(20.dp),

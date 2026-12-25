@@ -32,7 +32,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.ListAlt
+import androidx.compose.material.icons.automirrored.filled.ListAlt
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.Icon
@@ -445,7 +445,7 @@ fun ShiftLogbookScreen(
             modifier = Modifier.padding(16.dp),
           ) {
             Icon(
-              imageVector = Icons.Filled.ListAlt,
+              imageVector = Icons.AutoMirrored.Filled.ListAlt,
               contentDescription = null,
               tint = palette.textSecondary,
               modifier = Modifier.size(48.dp),

@@ -18,6 +18,7 @@ import com.example.data.FavoriteRunwaysStorage
 import com.example.data.InMemoryAirportRunwaysStorage
 import com.example.data.InMemoryFavoriteRunwaysStorage
 import com.example.data.InMemoryFavoriteStorage
+import com.example.data.InMemorySavedRoutesStorage
 import com.example.data.InMemoryServerConfigStorage
 import com.example.data.InMemoryUnitPreferencesStorage
 import com.example.data.InMemoryWeatherAlertStorage
@@ -28,6 +29,7 @@ import com.example.data.InMemoryWindHistoryStorage
 import com.example.data.InMemoryRecentSearchesStorage
 import com.example.data.RecentSearchSerializer
 import com.example.data.RecentSearchesStorage
+import com.example.data.SavedRoutesStorage
 import com.example.data.ServerConfig
 import com.example.data.ServerConfigStorage
 import com.example.data.UnitPreferences
@@ -61,6 +63,7 @@ import com.example.model.PressureUnit
 import com.example.model.QnhTrendSummary
 import com.example.model.RunwayCalculation
 import com.example.model.RunwayPair
+import com.example.model.SavedRoute
 import com.example.model.SavedWeatherPreset
 import com.example.model.ShiftLogEntry
 import com.example.model.SigmetAlert
@@ -107,6 +110,8 @@ data class MeteoUiState(
   val preferredNightTheme: CockpitThemeMode = CockpitThemeMode.NIGHT_RED,
   val autoThemeBySun: Boolean = false,
   val keepScreenAwake: Boolean = false,
+  val cockpitDimLevel: Float = 0f,
+  val routeCruiseTasOverrideKt: Int? = null,
   val appLanguage: AppLanguage = AppLanguage.RU,
   val isFullscreen: Boolean = false,
   val windUnit: WindSpeedUnit = WindSpeedUnit.KT,
@@ -120,6 +125,7 @@ data class MeteoUiState(
   val lastAutoRefreshUtc: String? = null,
   val favoriteIcaos: List<String> = emptyList(),
   val favoriteRunways: List<FavoriteRunway> = emptyList(),
+  val savedRoutes: List<SavedRoute> = emptyList(),
   val recentSearches: List<String> = emptyList(),
   val savedPresets: List<SavedWeatherPreset> = emptyList(),
   val serverConfig: ServerConfig = ServerConfig(),
@@ -194,6 +200,7 @@ class MeteoViewModel(
   private val repository: AviationWeatherRepository = AviationWeatherRepository(),
   private val clearV1Caches: Boolean = false,
   private val favoriteRunwaysStorage: FavoriteRunwaysStorage = InMemoryFavoriteRunwaysStorage(),
+  private val savedRoutesStorage: SavedRoutesStorage = InMemorySavedRoutesStorage(),
 ) : ViewModel() {
   private val weatherSnapshots: MutableMap<String, FavoriteWeatherSnapshot> =
     alertStorage.loadSnapshots().toMutableMap()
@@ -222,6 +229,7 @@ class MeteoViewModel(
   init {
     val initialFavorites = favoriteStorage.loadFavorites()
     val initialFavoriteRunways = favoriteRunwaysStorage.loadFavoriteRunways()
+    val initialSavedRoutes = savedRoutesStorage.loadRoutes()
     val initialRecentSearches = RecentSearchSerializer.normalizeIcaos(recentSearchesStorage.loadRecentSearches())
     val initialPresets = presetStorage.loadPresets()
     val initialServerConfig = serverConfigStorage.loadConfig()
@@ -284,6 +292,8 @@ class MeteoViewModel(
         preferredNightTheme = initialUnitPrefs.preferredNightTheme.let { if (it.isNight) it else CockpitThemeMode.NIGHT_RED },
         autoThemeBySun = initialUnitPrefs.autoThemeBySun,
         keepScreenAwake = initialUnitPrefs.keepScreenAwake,
+        cockpitDimLevel = initialUnitPrefs.cockpitDimLevel.coerceIn(0f, 0.70f),
+        routeCruiseTasOverrideKt = initialUnitPrefs.routeCruiseTasOverrideKt,
         appLanguage = initialUnitPrefs.appLanguage,
         windUnit = initialUnitPrefs.windUnit,
         pressureUnit = initialUnitPrefs.pressureUnit,
@@ -294,6 +304,7 @@ class MeteoViewModel(
         autoRefreshIntervalSeconds = initialRefreshInterval.seconds,
         favoriteIcaos = initialFavorites,
         favoriteRunways = initialFavoriteRunways,
+        savedRoutes = initialSavedRoutes,
         recentSearches = initialRecentSearches,
         savedPresets = initialPresets,
         serverConfig = initialServerConfig,
@@ -588,6 +599,86 @@ class MeteoViewModel(
     }
   }
 
+  fun setCockpitDimLevel(level: Float) {
+    val clamped = level.coerceIn(0f, 0.70f)
+    _uiState.update { state ->
+      if (kotlin.math.abs(state.cockpitDimLevel - clamped) < 0.005f) return@update state
+      persistPreferences(
+        windUnit = state.windUnit,
+        pressureUnit = state.pressureUnit,
+        autoRefreshEnabled = state.autoRefreshEnabled,
+        autoRefreshIntervalMinutes = state.autoRefreshIntervalMinutes,
+        isNightMode = state.isNightMode,
+        cloudAltitudeUnit = state.cloudAltitudeUnit,
+        visibilityUnit = state.visibilityUnit,
+        themeMode = state.themeMode,
+        preferredNightTheme = state.preferredNightTheme,
+        appLanguage = state.appLanguage,
+        autoRefreshIntervalSeconds = state.autoRefreshIntervalSeconds,
+        autoThemeBySun = state.autoThemeBySun,
+        keepScreenAwake = state.keepScreenAwake,
+        cockpitDimLevel = clamped,
+      )
+      state.copy(cockpitDimLevel = clamped)
+    }
+  }
+
+  fun setRouteCruiseTasOverride(tasKt: Int?) {
+    val sanitized = tasKt?.coerceIn(SavedRoute.MIN_TAS_KT, SavedRoute.MAX_TAS_KT)
+    _uiState.update { state ->
+      if (state.routeCruiseTasOverrideKt == sanitized) return@update state
+      persistPreferences(
+        windUnit = state.windUnit,
+        pressureUnit = state.pressureUnit,
+        autoRefreshEnabled = state.autoRefreshEnabled,
+        autoRefreshIntervalMinutes = state.autoRefreshIntervalMinutes,
+        routeCruiseTasOverrideKt = sanitized,
+      )
+      state.copy(routeCruiseTasOverrideKt = sanitized)
+    }
+  }
+
+  fun saveRoute(name: String, waypoints: List<String>, cruiseTasKt: Int? = _uiState.value.routeCruiseTasOverrideKt) {
+    val cleanWaypoints = SavedRoute.normalizeWaypoints(waypoints)
+    if (cleanWaypoints.size < 2) return
+    val sanitizedTas = cruiseTasKt?.coerceIn(SavedRoute.MIN_TAS_KT, SavedRoute.MAX_TAS_KT)
+    val cleanName = name.trim().ifBlank { cleanWaypoints.joinToString(" → ") }
+    val id = SavedRoute.buildId(cleanWaypoints, sanitizedTas)
+    val newRoute = SavedRoute(
+      id = id,
+      name = cleanName,
+      waypoints = cleanWaypoints,
+      cruiseTasKt = sanitizedTas,
+      createdAtMillis = System.currentTimeMillis(),
+    )
+    _uiState.update { state ->
+      val updated = (listOf(newRoute) + state.savedRoutes.filterNot { it.id == id }).take(25)
+      savedRoutesStorage.saveRoutes(updated)
+      state.copy(
+        savedRoutes = updated,
+        logs = appendLog(
+          state.logs,
+          "INFO",
+          LocalizationManager.pick(
+            state.appLanguage,
+            "Сохранён маршрут: $cleanName",
+            "Saved route: $cleanName",
+            "Ýatda saklanan ugur: $cleanName",
+          ),
+        ),
+      )
+    }
+  }
+
+  fun deleteSavedRoute(routeId: String) {
+    _uiState.update { state ->
+      val updated = state.savedRoutes.filterNot { it.id == routeId }
+      if (updated.size == state.savedRoutes.size) return@update state
+      savedRoutesStorage.saveRoutes(updated)
+      state.copy(savedRoutes = updated)
+    }
+  }
+
   fun setAppLanguage(language: AppLanguage) {
     _uiState.update { state ->
       if (state.appLanguage == language) return@update state
@@ -682,6 +773,8 @@ class MeteoViewModel(
     autoRefreshIntervalSeconds: Int = _uiState.value.autoRefreshIntervalSeconds,
     autoThemeBySun: Boolean = _uiState.value.autoThemeBySun,
     keepScreenAwake: Boolean = _uiState.value.keepScreenAwake,
+    cockpitDimLevel: Float = _uiState.value.cockpitDimLevel,
+    routeCruiseTasOverrideKt: Int? = _uiState.value.routeCruiseTasOverrideKt,
   ) {
     val resolvedInterval = AutoRefreshInterval.resolve(autoRefreshIntervalSeconds, autoRefreshIntervalMinutes)
     unitPreferencesStorage.savePreferences(
@@ -701,6 +794,8 @@ class MeteoViewModel(
         keepScreenAwake = keepScreenAwake,
         lastRunwayEndByIcao = perAirportRunwayEnd.toMap(),
         lastSurfaceByIcao = perAirportSurfaceCondition.toMap(),
+        cockpitDimLevel = cockpitDimLevel.coerceIn(0f, 0.70f),
+        routeCruiseTasOverrideKt = routeCruiseTasOverrideKt?.coerceIn(SavedRoute.MIN_TAS_KT, SavedRoute.MAX_TAS_KT),
       ),
     )
   }
@@ -2152,13 +2247,17 @@ class MeteoViewModel(
 
   fun updateAlertConfig(config: WeatherAlertConfig) {
     val previousConfig = _uiState.value.alertConfig
-    if (config.runwaySurfaceConditionId != previousConfig.runwaySurfaceConditionId) {
-      perAirportSurfaceCondition[_uiState.value.station.icao] = config.runwaySurfaceConditionId
+    val aircraftChanged = config.aircraftTypeId != previousConfig.aircraftTypeId
+    if (config.runwaySurfaceConditionId != previousConfig.runwaySurfaceConditionId || aircraftChanged) {
+      if (config.runwaySurfaceConditionId != previousConfig.runwaySurfaceConditionId) {
+        perAirportSurfaceCondition[_uiState.value.station.icao] = config.runwaySurfaceConditionId
+      }
       persistPreferences(
         windUnit = _uiState.value.windUnit,
         pressureUnit = _uiState.value.pressureUnit,
         autoRefreshEnabled = _uiState.value.autoRefreshEnabled,
         autoRefreshIntervalMinutes = _uiState.value.autoRefreshIntervalMinutes,
+        routeCruiseTasOverrideKt = if (aircraftChanged) null else _uiState.value.routeCruiseTasOverrideKt,
       )
     }
     alertStorage.saveConfig(config)
@@ -2178,6 +2277,7 @@ class MeteoViewModel(
       )
       state.copy(
         alertConfig = config,
+        routeCruiseTasOverrideKt = if (aircraftChanged) null else state.routeCruiseTasOverrideKt,
         logs = appendLog(
           state.logs,
           "INFO",
@@ -3227,10 +3327,13 @@ class MeteoViewModel(
         autoRefreshIntervalSeconds = state.autoRefreshIntervalSeconds,
         autoThemeBySun = state.autoThemeBySun,
         keepScreenAwake = state.keepScreenAwake,
+        cockpitDimLevel = state.cockpitDimLevel.coerceIn(0f, 0.70f),
+        routeCruiseTasOverrideKt = state.routeCruiseTasOverrideKt,
       ),
       savedPresets = state.savedPresets,
       favoriteRunways = state.favoriteRunways,
       customRunwaysByIcao = customRunwaysByIcao.toMap(),
+      savedRoutes = state.savedRoutes,
     )
     return BackupManager.exportToJson(payload)
   }
@@ -3242,6 +3345,7 @@ class MeteoViewModel(
     favoriteStorage.saveFavorites(payload.favorites)
     presetStorage.savePresets(payload.savedPresets)
     favoriteRunwaysStorage.saveFavoriteRunways(payload.favoriteRunways)
+    savedRoutesStorage.saveRoutes(payload.savedRoutes)
     alertStorage.saveConfig(payload.alertConfig)
     unitPreferencesStorage.savePreferences(payload.unitPreferences)
 
@@ -3288,6 +3392,7 @@ class MeteoViewModel(
         reciprocalRunwayCalc = rCalc,
         favoriteIcaos = payload.favorites,
         favoriteRunways = payload.favoriteRunways,
+        savedRoutes = payload.savedRoutes,
         savedPresets = payload.savedPresets,
         alertConfig = payload.alertConfig,
         windUnit = payload.unitPreferences.windUnit,
@@ -3302,6 +3407,8 @@ class MeteoViewModel(
         preferredNightTheme = resolvedPrefNight,
         autoThemeBySun = payload.unitPreferences.autoThemeBySun,
         keepScreenAwake = payload.unitPreferences.keepScreenAwake,
+        cockpitDimLevel = payload.unitPreferences.cockpitDimLevel.coerceIn(0f, 0.70f),
+        routeCruiseTasOverrideKt = payload.unitPreferences.routeCruiseTasOverrideKt,
         appLanguage = payload.unitPreferences.appLanguage,
         mapStations = buildMapStationList(updatedStation, payload.favorites),
         logs = appendLog(

@@ -26,10 +26,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -43,6 +46,8 @@ import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -82,7 +87,11 @@ import com.example.model.WeatherAlertConfig
 import com.example.model.WeatherAlertSeverity
 import com.example.model.WeatherChangeAlert
 import com.example.model.WindSpeedUnit
+import com.example.notifications.AlertSpeechFormatter
+import com.example.notifications.AlertSpeechReader
 import com.example.notifications.AndroidWeatherNotifier
+import com.example.notifications.BackgroundCheckStatusStore
+import com.example.notifications.formatBackgroundCheckAgo
 import com.example.ui.theme.LocalAppLanguage
 import com.example.ui.theme.LocalMeteoPalette
 import com.example.ui.theme.tr
@@ -1104,7 +1113,20 @@ fun WeatherAlertsDialog(
   onCheckVfrNow: () -> Unit = {},
 ) {
   val palette = LocalMeteoPalette.current
+  val lang = LocalAppLanguage.current
   val context = LocalContext.current
+  val speechReader = remember(context) { AlertSpeechReader(context) }
+  val isSpeaking by speechReader.isSpeaking.collectAsState()
+  val activeUtteranceId by speechReader.activeUtteranceId.collectAsState()
+  DisposableEffect(speechReader) {
+    onDispose { speechReader.shutdown() }
+  }
+  val bgStatus = remember(context, alertConfig.enabled, alertConfig.checkIntervalMinutes) {
+    BackgroundCheckStatusStore.load(context)
+  }
+  val bgScheduled = remember(context, alertConfig.enabled, alertConfig.checkIntervalMinutes, favoriteIcaos.size) {
+    AndroidWeatherNotifier.isJobScheduled(context)
+  }
   var hasPermission by remember {
     mutableStateOf(AndroidWeatherNotifier.hasNotificationPermission(context))
   }
@@ -1198,8 +1220,83 @@ fun WeatherAlertsDialog(
           }
         }
 
+        // Periodic background check interval & live status
+        Column(
+          verticalArrangement = Arrangement.spacedBy(5.dp),
+          modifier = Modifier
+            .fillMaxWidth()
+            .background(palette.secondaryFieldBackground, RoundedCornerShape(4.dp))
+            .border(1.dp, palette.border, RoundedCornerShape(4.dp))
+            .padding(8.dp)
+            .testTag("background_check_schedule_section"),
+        ) {
+          val lastAgo = formatBackgroundCheckAgo(bgStatus.lastCheckMillis, System.currentTimeMillis(), lang)
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Icon(
+              imageVector = Icons.Filled.Schedule,
+              contentDescription = null,
+              tint = if (alertConfig.enabled && bgScheduled) palette.headwindPositive else palette.textSecondary,
+              modifier = Modifier.size(15.dp),
+            )
+            Column(modifier = Modifier.weight(1f)) {
+              Text(
+                text = if (alertConfig.enabled) {
+                  tr(
+                    "Фоновая проверка: каждые ${alertConfig.checkIntervalMinutes} мин",
+                    "Background check: every ${alertConfig.checkIntervalMinutes} min",
+                    "Arka barlagy: her ${alertConfig.checkIntervalMinutes} min",
+                  )
+                } else {
+                  tr("Фоновая проверка выключена", "Background check paused", "Arka barlagy öçürilen")
+                },
+                color = palette.textPrimary,
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.Bold,
+              )
+              Text(
+                text = tr(
+                  "Последняя: $lastAgo · аэроп.: ${bgStatus.checkedAirportsCount}",
+                  "Last run: $lastAgo · airports: ${bgStatus.checkedAirportsCount}",
+                  "Soňky: $lastAgo · aeroport: ${bgStatus.checkedAirportsCount}",
+                ),
+                color = palette.textSecondary,
+                fontSize = 10.sp,
+              )
+            }
+          }
+          FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf(15, 30, 60, 120).forEach { mins ->
+              val selected = alertConfig.checkIntervalMinutes == mins
+              val label = if (mins >= 60) "${mins / 60}${tr("ч", "h", "s")}" else "${mins}${tr("м", "m", "m")}"
+              Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                  .heightIn(min = 48.dp)
+                  .testTag("alert_bg_interval_$mins")
+                  .clip(RoundedCornerShape(4.dp))
+                  .background(if (selected) palette.buttonActiveBackground else palette.fieldBackground)
+                  .border(1.dp, if (selected) palette.metarAmber else palette.border, RoundedCornerShape(4.dp))
+                  .clickable { onUpdateConfig(alertConfig.copy(checkIntervalMinutes = mins)) }
+                  .padding(horizontal = 12.dp, vertical = 6.dp),
+              ) {
+                Text(
+                  text = label,
+                  color = if (selected) palette.metarAmber else palette.textPrimary,
+                  fontSize = 11.sp,
+                  fontFamily = FontFamily.Monospace,
+                  fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                )
+              }
+            }
+          }
+        }
+
         Text(
-          text = tr("Порог по ветру (сдвиг/порывы):", "Wind shift / gust threshold:"),
+          text = tr("Порог по ветру (сдвиг/порывы):", "Wind shift / gust threshold:", "Şemal üýtgemesi / güýçl. çägi:"),
           color = palette.textSecondary,
           fontSize = 11.sp,
           fontWeight = FontWeight.Bold,
@@ -1447,11 +1544,33 @@ fun WeatherAlertsDialog(
             )
           }
           if (alerts.isNotEmpty()) {
+            val latestAlert = alerts.first()
+            val latestUtterance = "latest_${latestAlert.id}"
+            val readingLatest = isSpeaking && activeUtteranceId == latestUtterance
+            IconButton(
+              onClick = {
+                val spoken = AlertSpeechFormatter.formatAlert(latestAlert, lang)
+                speechReader.toggleSpeak(spoken, latestUtterance, lang)
+              },
+              modifier = Modifier
+                .size(48.dp)
+                .testTag("read_latest_alert_button"),
+            ) {
+              Icon(
+                imageVector = if (readingLatest) Icons.Filled.Stop else Icons.AutoMirrored.Filled.VolumeUp,
+                contentDescription = tr("Озвучить последнюю тревогу", "Read latest alert aloud", "Soňky duýduryşy oka"),
+                tint = if (readingLatest) palette.tailwindNegative else palette.metarAmber,
+                modifier = Modifier.size(20.dp),
+              )
+            }
             OutlinedButton(
-              onClick = onClearAlerts,
+              onClick = {
+                speechReader.stop()
+                onClearAlerts()
+              },
               modifier = Modifier.testTag("clear_alerts_button"),
             ) {
-              Text(tr("Очистить", "Clear"), fontSize = 11.sp)
+              Text(tr("Очистить", "Clear", "Arassala"), fontSize = 11.sp)
             }
           }
         }
@@ -1461,6 +1580,7 @@ fun WeatherAlertsDialog(
             text = tr(
               "Пока нет зафиксированных изменений погоды для избранных аэродромов.",
               "No weather change alerts recorded for favorite aerodromes yet.",
+              "Saýlanan aerodromlar üçin howa üýtgemeleri entek ýazylmady.",
             ),
             color = palette.textSecondary,
             fontSize = 12.sp,
@@ -1473,6 +1593,7 @@ fun WeatherAlertsDialog(
               WeatherAlertSeverity.WARNING -> palette.metarAmber
               WeatherAlertSeverity.INFO -> palette.borderStrong
             }
+            val readingThis = isSpeaking && activeUtteranceId == alert.id
             Column(
               verticalArrangement = Arrangement.spacedBy(3.dp),
               modifier = Modifier
@@ -1493,17 +1614,34 @@ fun WeatherAlertsDialog(
                 modifier = Modifier.fillMaxWidth(),
               ) {
                 Text(
-                  text = "${alert.icao} (${alert.airportName}) · ${alert.severity.label}",
+                  text = "${alert.icao} (${alert.airportName}) · ${alert.severity.localizedLabel(lang)}",
                   color = borderColor,
                   fontSize = 12.sp,
                   fontWeight = FontWeight.Bold,
+                  modifier = Modifier.weight(1f),
                 )
-                Text(
-                  text = "${alert.observationTimeUtc} (${alert.timestampLocal})",
-                  color = palette.textMuted,
-                  fontSize = 10.sp,
-                )
+                IconButton(
+                  onClick = {
+                    val spoken = AlertSpeechFormatter.formatAlert(alert, lang)
+                    speechReader.toggleSpeak(spoken, alert.id, lang)
+                  },
+                  modifier = Modifier
+                    .size(48.dp)
+                    .testTag("alert_speak_button_${alert.id}"),
+                ) {
+                  Icon(
+                    imageVector = if (readingThis) Icons.Filled.Stop else Icons.AutoMirrored.Filled.VolumeUp,
+                    contentDescription = tr("Озвучить оповещение", "Read alert aloud", "Duýduryşy sesli oka"),
+                    tint = if (readingThis) palette.tailwindNegative else palette.accentCyan,
+                    modifier = Modifier.size(18.dp),
+                  )
+                }
               }
+              Text(
+                text = "${alert.observationTimeUtc} (${alert.timestampLocal})",
+                color = palette.textMuted,
+                fontSize = 10.sp,
+              )
               Text(
                 text = alert.summary,
                 color = palette.textPrimary,

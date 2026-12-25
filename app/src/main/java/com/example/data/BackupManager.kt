@@ -6,6 +6,7 @@ import com.example.model.CockpitThemeMode
 import com.example.model.FavoriteRunway
 import com.example.model.PressureUnit
 import com.example.model.RunwayPair
+import com.example.model.SavedRoute
 import com.example.model.SavedWeatherPreset
 import com.example.model.VisibilityUnit
 import com.example.model.WeatherAlertConfig
@@ -22,6 +23,7 @@ data class MeteotabloBackupPayload(
   val savedPresets: List<SavedWeatherPreset>,
   val favoriteRunways: List<FavoriteRunway>,
   val customRunwaysByIcao: Map<String, List<RunwayPair>>,
+  val savedRoutes: List<SavedRoute> = emptyList(),
 )
 
 data class BackupRestoreSummary(
@@ -67,11 +69,16 @@ object BackupManager {
           put("appLanguage", unitPrefs.appLanguage.code)
           put("autoThemeBySun", unitPrefs.autoThemeBySun)
           put("keepScreenAwake", unitPrefs.keepScreenAwake)
+          put("cockpitDimLevel", unitPrefs.cockpitDimLevel.coerceIn(0f, 0.70f).toDouble())
+          if (unitPrefs.routeCruiseTasOverrideKt != null) {
+            put("routeCruiseTasOverrideKt", unitPrefs.routeCruiseTasOverrideKt.coerceIn(SavedRoute.MIN_TAS_KT, SavedRoute.MAX_TAS_KT))
+          }
         },
       )
       put("savedPresets", JSONArray(WeatherPresetSerializer.toJson(payload.savedPresets)))
       put("favoriteRunways", JSONArray(FavoriteRunwaysSerializer.toJson(payload.favoriteRunways)))
       put("customRunwaysByIcao", JSONObject(AirportRunwaysSerializer.toJson(payload.customRunwaysByIcao)))
+      put("savedRoutes", JSONArray(SavedRouteSerializer.toJson(payload.savedRoutes)))
     }
     return root.toString(2)
   }
@@ -137,6 +144,12 @@ object BackupManager {
           autoRefreshIntervalSeconds = interval.seconds,
           autoThemeBySun = obj.optBoolean("autoThemeBySun", false),
           keepScreenAwake = obj.optBoolean("keepScreenAwake", false),
+          cockpitDimLevel = obj.optDouble("cockpitDimLevel", 0.0).toFloat().coerceIn(0f, 0.70f),
+          routeCruiseTasOverrideKt = if (obj.has("routeCruiseTasOverrideKt") && !obj.isNull("routeCruiseTasOverrideKt")) {
+            obj.optInt("routeCruiseTasOverrideKt").coerceIn(SavedRoute.MIN_TAS_KT, SavedRoute.MAX_TAS_KT)
+          } else {
+            null
+          },
         )
       } ?: UnitPreferences()
 
@@ -152,6 +165,10 @@ object BackupManager {
         ?.let { AirportRunwaysSerializer.fromJson(it.toString()) }
         ?: emptyMap()
 
+      val savedRoutes = root.optJSONArray("savedRoutes")
+        ?.let { SavedRouteSerializer.fromJson(it.toString()) }
+        ?: emptyList()
+
       MeteotabloBackupPayload(
         version = version,
         exportedAtMillis = root.optLong("exportedAtMillis", System.currentTimeMillis()),
@@ -161,6 +178,7 @@ object BackupManager {
         savedPresets = savedPresets,
         favoriteRunways = favoriteRunways,
         customRunwaysByIcao = customRunways,
+        savedRoutes = savedRoutes,
       )
     }
   }

@@ -187,13 +187,13 @@ fun ThresholdConfigScreen(
           ) {
             Icon(
               imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-              contentDescription = tr("Назад", "Back"),
+              contentDescription = tr("Назад", "Back", "Yza"),
               tint = palette.textPrimary,
             )
           }
           Column {
             Text(
-              text = tr("Пороги тревоги METAR / TAF", "METAR / TAF Alert Thresholds"),
+              text = tr("Пороги тревоги METAR / TAF", "METAR / TAF Alert Thresholds", "METAR / TAF duýduryş çäkleri"),
               color = palette.textPrimary,
               fontSize = 15.5.sp,
               fontWeight = FontWeight.Bold,
@@ -202,6 +202,7 @@ fun ThresholdConfigScreen(
               text = tr(
                 "Визуальное выделение опасного ветра и видимости в таблице",
                 "Highlight critical wind and visibility conditions in the table",
+                "Tablisada howply şemaly we görşi tapawutlandyrmak",
               ),
               color = palette.textSecondary,
               fontSize = 11.sp,
@@ -218,9 +219,9 @@ fun ThresholdConfigScreen(
         ) {
           Text(
             text = if (alertConfig.tableAlertsEnabled) {
-              "≥$windThresholdDisplay ${windUnit.label} · ≤${alertConfig.tableVisibilityAlertMeters} ${tr("м", "m")}"
+              "≥$windThresholdDisplay ${windUnit.label} · ≤${alertConfig.tableVisibilityAlertMeters} ${tr("м", "m", "m")}"
             } else {
-              tr("ОТКЛ", "OFF")
+              tr("ОТКЛ", "OFF", "ÖÇÜK")
             },
             color = if (alertConfig.tableAlertsEnabled) palette.metarAmber else palette.textMuted,
             fontSize = 11.sp,
@@ -249,7 +250,7 @@ fun ThresholdConfigScreen(
         ) {
           Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
             Text(
-              text = tr("Подсветка порогов в таблице METAR/TAF", "Table Threshold Highlighting (METAR/TAF)"),
+              text = tr("Подсветка порогов в таблице METAR/TAF", "Table Threshold Highlighting (METAR/TAF)", "METAR/TAF tablisasynda çäkleri görkez"),
               color = palette.textPrimary,
               fontSize = 14.sp,
               fontWeight = FontWeight.Bold,
@@ -258,6 +259,7 @@ fun ThresholdConfigScreen(
               text = tr(
                 "Выделяет строки красной рамкой и меткой ⚠ при превышении заданных значений.",
                 "Highlights rows with a red border and ⚠ badge when configured thresholds are exceeded.",
+                "Bellenen çäkler geçilende setirleri gyzyl çarçuwa we ⚠ belligi bilen görkezýär.",
               ),
               color = palette.textSecondary,
               fontSize = 11.5.sp,
@@ -293,19 +295,19 @@ fun ThresholdConfigScreen(
             ) {
               Icon(
                 imageVector = Icons.Filled.Air,
-                contentDescription = tr("Порог скорости ветра", "Wind speed threshold"),
+                contentDescription = tr("Порог скорости ветра", "Wind speed threshold", "Şemal tizliginiň çägi"),
                 tint = palette.metarAmber,
                 modifier = Modifier.size(20.dp),
               )
               Column {
                 Text(
-                  text = tr("Порог сильного ветра / порывов", "High Wind / Gust Threshold"),
+                  text = tr("Порог сильного ветра / порывов", "High Wind / Gust Threshold", "Güýçli şemal / güýçlenme çägi"),
                   color = palette.textPrimary,
                   fontSize = 14.sp,
                   fontWeight = FontWeight.Bold,
                 )
                 Text(
-                  text = tr("Срабатывает при ветре или порыве ≥ порога", "Triggers when wind or gust ≥ threshold"),
+                  text = tr("Срабатывает при ветре или порыве ≥ порога", "Triggers when wind or gust ≥ threshold", "Şemal ýa-da güýçlenme ≥ çäk bolanda işleýär"),
                   color = palette.textSecondary,
                   fontSize = 11.sp,
                 )
@@ -352,7 +354,7 @@ fun ThresholdConfigScreen(
             ) {
               Icon(
                 imageVector = Icons.Filled.Remove,
-                contentDescription = tr("Уменьшить порог ветра", "Decrease wind threshold"),
+                contentDescription = tr("Уменьшить порог ветра", "Decrease wind threshold", "Şemal çägini azalt"),
                 tint = palette.textPrimary,
               )
             }
@@ -376,7 +378,7 @@ fun ThresholdConfigScreen(
             ) {
               Icon(
                 imageVector = Icons.Filled.Add,
-                contentDescription = tr("Увеличить порог ветра", "Increase wind threshold"),
+                contentDescription = tr("Увеличить порог ветра", "Increase wind threshold", "Şemal çägini köpelt"),
                 tint = palette.textPrimary,
               )
             }
@@ -390,7 +392,7 @@ fun ThresholdConfigScreen(
             OutlinedTextField(
               value = windInputText,
               onValueChange = { txt -> windInputText = txt.filter { it.isDigit() }.take(3) },
-              label = { Text(tr("Точный порог (${windUnit.label})", "Exact threshold (${windUnit.label})")) },
+              label = { Text(tr("Точный порог (${windUnit.label})", "Exact threshold (${windUnit.label})", "Takyk çäk (${windUnit.label})")) },
               singleLine = true,
               keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
               modifier = Modifier
@@ -408,7 +410,7 @@ fun ThresholdConfigScreen(
                 .heightIn(min = 48.dp)
                 .testTag("threshold_wind_apply"),
             ) {
-              Text(tr("Применить", "Apply"))
+              Text(tr("Применить", "Apply", "Ulan"))
             }
           }
         }
@@ -434,26 +436,26 @@ fun ThresholdConfigScreen(
             ) {
               Icon(
                 imageVector = Icons.Filled.Visibility,
-                contentDescription = tr("Порог видимости", "Visibility threshold"),
+                contentDescription = tr("Порог видимости", "Visibility threshold", "Görüş çägi"),
                 tint = palette.metarAmber,
                 modifier = Modifier.size(20.dp),
               )
               Column {
                 Text(
-                  text = tr("Порог ограниченной видимости (MOR)", "Low Visibility Threshold (MOR)"),
+                  text = tr("Порог ограниченной видимости (MOR)", "Low Visibility Threshold (MOR)", "Çäkli görüş çägi (MOR)"),
                   color = palette.textPrimary,
                   fontSize = 14.sp,
                   fontWeight = FontWeight.Bold,
                 )
                 Text(
-                  text = tr("Срабатывает при видимости ≤ порога (м)", "Triggers when visibility ≤ threshold (m)"),
+                  text = tr("Срабатывает при видимости ≤ порога (м)", "Triggers when visibility ≤ threshold (m)", "Görüş ≤ çäk bolanda işleýär (m)"),
                   color = palette.textSecondary,
                   fontSize = 11.sp,
                 )
               }
             }
             Text(
-              text = "≤ ${alertConfig.tableVisibilityAlertMeters} ${tr("м", "m")}",
+              text = "≤ ${alertConfig.tableVisibilityAlertMeters} ${tr("м", "m", "m")}",
               color = palette.metarAmber,
               fontSize = 13.sp,
               fontFamily = FontFamily.Monospace,
@@ -469,7 +471,7 @@ fun ThresholdConfigScreen(
             listOf(800, 1500, 3000, 5000, 8000).forEach { presetMeters ->
               val selected = alertConfig.tableVisibilityAlertMeters == presetMeters
               ThresholdPresetChip(
-                text = "$presetMeters ${tr("м", "m")}",
+                text = "$presetMeters ${tr("м", "m", "m")}",
                 selected = selected,
                 testTag = "threshold_vis_chip_$presetMeters",
                 onClick = { updateVisibilityMeters(presetMeters) },
@@ -492,7 +494,7 @@ fun ThresholdConfigScreen(
             ) {
               Icon(
                 imageVector = Icons.Filled.Remove,
-                contentDescription = tr("Уменьшить порог видимости", "Decrease visibility threshold"),
+                contentDescription = tr("Уменьшить порог видимости", "Decrease visibility threshold", "Görüş çägini azalt"),
                 tint = palette.textPrimary,
               )
             }
@@ -519,7 +521,7 @@ fun ThresholdConfigScreen(
             ) {
               Icon(
                 imageVector = Icons.Filled.Add,
-                contentDescription = tr("Увеличить порог видимости", "Increase visibility threshold"),
+                contentDescription = tr("Увеличить порог видимости", "Increase visibility threshold", "Görüş çägini köpelt"),
                 tint = palette.textPrimary,
               )
             }
@@ -533,7 +535,7 @@ fun ThresholdConfigScreen(
             OutlinedTextField(
               value = visInputText,
               onValueChange = { txt -> visInputText = txt.filter { it.isDigit() }.take(4) },
-              label = { Text(tr("Точный порог видимости (м)", "Exact visibility threshold (m)")) },
+              label = { Text(tr("Точный порог видимости (м)", "Exact visibility threshold (m)", "Takyk görüş çägi (m)")) },
               singleLine = true,
               keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
               modifier = Modifier
@@ -551,7 +553,7 @@ fun ThresholdConfigScreen(
                 .heightIn(min = 48.dp)
                 .testTag("threshold_vis_apply"),
             ) {
-              Text(tr("Применить", "Apply"))
+              Text(tr("Применить", "Apply", "Ulan"))
             }
           }
         }
@@ -669,7 +671,7 @@ fun ThresholdConfigScreen(
             ) {
               Icon(
                 imageVector = Icons.Filled.Remove,
-                contentDescription = tr("Уменьшить лимит бокового ветра", "Decrease crosswind limit"),
+                contentDescription = tr("Уменьшить лимит бокового ветра", "Decrease crosswind limit", "Gapdal şemal çägini azalt"),
                 tint = palette.textPrimary,
               )
             }
@@ -697,7 +699,7 @@ fun ThresholdConfigScreen(
             ) {
               Icon(
                 imageVector = Icons.Filled.Add,
-                contentDescription = tr("Увеличить лимит бокового ветра", "Increase crosswind limit"),
+                contentDescription = tr("Увеличить лимит бокового ветра", "Increase crosswind limit", "Gapdal şemal çägini köpelt"),
                 tint = palette.textPrimary,
               )
             }
@@ -761,7 +763,7 @@ fun ThresholdConfigScreen(
               fontWeight = FontWeight.SemiBold,
             )
             Text(
-              text = "RVR ≤ ${alertConfig.rvrAlertMeters} ${tr("м", "m")} · RWYCC ≤ ${alertConfig.minRwyccAlert}",
+              text = "RVR ≤ ${alertConfig.rvrAlertMeters} ${tr("м", "m", "m")} · RWYCC ≤ ${alertConfig.minRwyccAlert}",
               color = palette.metarAmber,
               fontSize = 12.5.sp,
               fontFamily = FontFamily.Monospace,
@@ -776,7 +778,7 @@ fun ThresholdConfigScreen(
           ) {
             listOf(300, 550, 800, 1200).forEach { presetRvr ->
               ThresholdPresetChip(
-                text = "RVR ≤ $presetRvr ${tr("м", "m")}",
+                text = "RVR ≤ $presetRvr ${tr("м", "m", "m")}",
                 selected = alertConfig.rvrAlertMeters == presetRvr,
                 testTag = "threshold_rvr_chip_$presetRvr",
                 onClick = { onUpdateAlertConfig(alertConfig.copy(rvrAlertMeters = presetRvr)) },
@@ -799,6 +801,98 @@ fun ThresholdConfigScreen(
           }
         }
 
+        // Configurable QNH Drop, Wind Shift & Gust Spread Thresholds Card
+        Column(
+          verticalArrangement = Arrangement.spacedBy(10.dp),
+          modifier = Modifier
+            .fillMaxWidth()
+            .testTag("threshold_qnh_windshift_card")
+            .background(palette.panelSurface)
+            .border(1.dp, palette.border)
+            .padding(12.dp),
+        ) {
+          Column {
+            Text(
+              text = tr(
+                "Пороги падения QNH, сдвига ветра и порывов",
+                "QNH Drop, Wind Shift & Gust Spread Limits",
+                "QNH peselmesi, şemal üýtgemesi we güýçlenme çäkleri",
+              ),
+              color = palette.textPrimary,
+              fontSize = 14.sp,
+              fontWeight = FontWeight.Bold,
+            )
+            Text(
+              text = tr(
+                "Настраивает баннеры предупреждений на основном табло",
+                "Controls active warning banners on the main weather board",
+                "Esasy tagtodaky duýduryş zolaklaryny sazlaýar",
+              ),
+              color = palette.textSecondary,
+              fontSize = 11.sp,
+            )
+          }
+
+          ThresholdStepperRow(
+            label = tr("Падение QNH (за 3ч)", "QNH Drop (3h)", "QNH peselmesi (3s)"),
+            valueText = "≥ ${alertConfig.qnhDropThresholdHpa} ${tr("гПа", "hPa", "gPa")}",
+            minusTestTag = "threshold_qnh_drop_minus",
+            plusTestTag = "threshold_qnh_drop_plus",
+            valueTestTag = "threshold_qnh_drop_value",
+            onMinus = {
+              onUpdateAlertConfig(
+                alertConfig.copy(qnhDropThresholdHpa = (alertConfig.qnhDropThresholdHpa - 1).coerceIn(2, 8)),
+              )
+            },
+            onPlus = {
+              onUpdateAlertConfig(
+                alertConfig.copy(qnhDropThresholdHpa = (alertConfig.qnhDropThresholdHpa + 1).coerceIn(2, 8)),
+              )
+            },
+          )
+
+          HorizontalDivider(color = palette.border)
+
+          ThresholdStepperRow(
+            label = tr("Сдвиг направления ветра", "Wind Direction Shift", "Şemal ugrunyň üýtgemesi"),
+            valueText = "≥ ${alertConfig.windShiftThresholdDeg}°",
+            minusTestTag = "threshold_wind_shift_minus",
+            plusTestTag = "threshold_wind_shift_plus",
+            valueTestTag = "threshold_wind_shift_value",
+            onMinus = {
+              onUpdateAlertConfig(
+                alertConfig.copy(windShiftThresholdDeg = (alertConfig.windShiftThresholdDeg - 5).coerceIn(20, 90)),
+              )
+            },
+            onPlus = {
+              onUpdateAlertConfig(
+                alertConfig.copy(windShiftThresholdDeg = (alertConfig.windShiftThresholdDeg + 5).coerceIn(20, 90)),
+              )
+            },
+          )
+
+          HorizontalDivider(color = palette.border)
+
+          val gustSpreadDisp = UnitConverter.formatWindSpeedValue(alertConfig.gustSpreadThresholdKt, windUnit)
+          ThresholdStepperRow(
+            label = tr("Разброс порывов (G−V)", "Gust Spread (G−V)", "Güýçlenme tapawudy (G−V)"),
+            valueText = "≥ $gustSpreadDisp ${windUnit.label} (${alertConfig.gustSpreadThresholdKt} kt)",
+            minusTestTag = "threshold_gust_spread_minus",
+            plusTestTag = "threshold_gust_spread_plus",
+            valueTestTag = "threshold_gust_spread_value",
+            onMinus = {
+              onUpdateAlertConfig(
+                alertConfig.copy(gustSpreadThresholdKt = (alertConfig.gustSpreadThresholdKt - 1).coerceIn(5, 25)),
+              )
+            },
+            onPlus = {
+              onUpdateAlertConfig(
+                alertConfig.copy(gustSpreadThresholdKt = (alertConfig.gustSpreadThresholdKt + 1).coerceIn(5, 25)),
+              )
+            },
+          )
+        }
+
         // Live Preview Card against current station's METAR & TAF
         Column(
           verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -810,7 +904,11 @@ fun ThresholdConfigScreen(
             .padding(12.dp),
         ) {
           Text(
-            text = tr("ПРОВЕРКА ПО ТЕКУЩЕЙ ПОГОДЕ · ${station.icao}", "LIVE WEATHER CHECK · ${station.icao}"),
+            text = tr(
+              "ПРОВЕРКА ПО ТЕКУЩЕЙ ПОГОДЕ · ${station.icao}",
+              "LIVE WEATHER CHECK · ${station.icao}",
+              "HÄZIRKI HOWA BOÝUNÇA BARLAG · ${station.icao}",
+            ),
             color = palette.textSecondary,
             fontSize = 11.sp,
             fontWeight = FontWeight.Bold,
@@ -818,15 +916,15 @@ fun ThresholdConfigScreen(
           )
           val curWindDisp = UnitConverter.formatWindSpeedValue(currentPeakWindKt, windUnit)
           val curVisText = when {
-            weather.isCavok -> tr("CAVOK (≥ 10 км)", "CAVOK (≥ 10 km)")
-            weather.visibilityMeters != null -> "${weather.visibilityMeters} ${tr("м", "m")}"
-            else -> tr("нет данных", "no data")
+            weather.isCavok -> tr("CAVOK (≥ 10 км)", "CAVOK (≥ 10 km)", "CAVOK (≥ 10 km)")
+            weather.visibilityMeters != null -> "${weather.visibilityMeters} ${tr("м", "m", "m")}"
+            else -> tr("нет данных", "no data", "maglumat ýok")
           }
           PreviewStatusRow(
-            label = tr("METAR Ветер ($curWindDisp ${windUnit.label})", "METAR Wind ($curWindDisp ${windUnit.label})"),
+            label = tr("METAR Ветер ($curWindDisp ${windUnit.label})", "METAR Wind ($curWindDisp ${windUnit.label})", "METAR şemal ($curWindDisp ${windUnit.label})"),
             triggered = metarWindTriggered,
-            triggerText = tr("ТРЕВОГА (≥ $windThresholdDisplay ${windUnit.label})", "ALERT (≥ $windThresholdDisplay ${windUnit.label})"),
-            okText = tr("В норме", "Normal"),
+            triggerText = tr("ТРЕВОГА (≥ $windThresholdDisplay ${windUnit.label})", "ALERT (≥ $windThresholdDisplay ${windUnit.label})", "DUÝDURYŞ (≥ $windThresholdDisplay ${windUnit.label})"),
+            okText = tr("В норме", "Normal", "Kadaly"),
           )
           HorizontalDivider(color = palette.border)
           val curXwText = primaryWindComp?.let {
@@ -835,32 +933,32 @@ fun ThresholdConfigScreen(
           } ?: "--"
           val xwLimitDisp2 = UnitConverter.formatWindSpeedValue(alertConfig.maxCrosswindKt, windUnit)
           PreviewStatusRow(
-            label = tr("Боковой ветер ${primaryPair?.primaryDesignator ?: ""} ($curXwText)", "Crosswind ${primaryPair?.primaryDesignator ?: ""} ($curXwText)"),
+            label = tr("Боковой ветер ${primaryPair?.primaryDesignator ?: ""} ($curXwText)", "Crosswind ${primaryPair?.primaryDesignator ?: ""} ($curXwText)", "Gapdal şemal ${primaryPair?.primaryDesignator ?: ""} ($curXwText)"),
             triggered = metarCrosswindTriggered,
-            triggerText = tr("ПРЕВЫШЕНИЕ (> $xwLimitDisp2 ${windUnit.label})", "EXCEEDED (> $xwLimitDisp2 ${windUnit.label})"),
-            okText = tr("В норме", "Normal"),
+            triggerText = tr("ПРЕВЫШЕНИЕ (> $xwLimitDisp2 ${windUnit.label})", "EXCEEDED (> $xwLimitDisp2 ${windUnit.label})", "ÇÄKDEN GEÇDI (> $xwLimitDisp2 ${windUnit.label})"),
+            okText = tr("В норме", "Normal", "Kadaly"),
           )
           HorizontalDivider(color = palette.border)
           PreviewStatusRow(
-            label = tr("METAR Видимость ($curVisText)", "METAR Visibility ($curVisText)"),
+            label = tr("METAR Видимость ($curVisText)", "METAR Visibility ($curVisText)", "METAR görüş ($curVisText)"),
             triggered = metarVisTriggered,
-            triggerText = tr("ТРЕВОГА (≤ ${alertConfig.tableVisibilityAlertMeters} м)", "ALERT (≤ ${alertConfig.tableVisibilityAlertMeters} m)"),
-            okText = tr("В норме", "Normal"),
+            triggerText = tr("ТРЕВОГА (≤ ${alertConfig.tableVisibilityAlertMeters} м)", "ALERT (≤ ${alertConfig.tableVisibilityAlertMeters} m)", "DUÝDURYŞ (≤ ${alertConfig.tableVisibilityAlertMeters} m)"),
+            okText = tr("В норме", "Normal", "Kadaly"),
           )
           HorizontalDivider(color = palette.border)
           PreviewStatusRow(
-            label = tr("SNOWTAM / Сцепление и RVR", "SNOWTAM / Braking & RVR"),
+            label = tr("SNOWTAM / Сцепление и RVR", "SNOWTAM / Braking & RVR", "SNOWTAM / Tormoz we RVR"),
             triggered = brakingAlert.isAlert,
             triggerText = brakingAlert.reasons.firstOrNull() ?: brakingAlert.severityLabel,
-            okText = tr("ВПП и RVR в норме", "RWY & RVR normal"),
+            okText = tr("ВПП и RVR в норме", "RWY & RVR normal", "UGZ we RVR kadaly"),
           )
           HorizontalDivider(color = palette.border)
           val tafAlertTotal = tafWindTriggeredCount + tafVisTriggeredCount
           PreviewStatusRow(
-            label = tr("TAF Прогноз (${decodedTafPreview.periods.size} пер.)", "TAF Forecast (${decodedTafPreview.periods.size} per.)"),
+            label = tr("TAF Прогноз (${decodedTafPreview.periods.size} пер.)", "TAF Forecast (${decodedTafPreview.periods.size} per.)", "TAF çaklamasy (${decodedTafPreview.periods.size} döw.)"),
             triggered = alertConfig.tableAlertsEnabled && tafAlertTotal > 0,
-            triggerText = tr("Срабатываний в TAF: $tafAlertTotal", "TAF triggers: $tafAlertTotal"),
-            okText = tr("Опасных периодов нет", "No critical periods"),
+            triggerText = tr("Срабатываний в TAF: $tafAlertTotal", "TAF triggers: $tafAlertTotal", "TAF duýduryşlary: $tafAlertTotal"),
+            okText = tr("Опасных периодов нет", "No critical periods", "Howply döwür ýok"),
           )
         }
 
@@ -881,6 +979,9 @@ fun ThresholdConfigScreen(
                   rvrAlertMeters = 550,
                   minRwyccAlert = 3,
                   snowtamAlertsEnabled = true,
+                  qnhDropThresholdHpa = 3,
+                  windShiftThresholdDeg = 45,
+                  gustSpreadThresholdKt = 10,
                 ),
               )
             },
@@ -904,7 +1005,7 @@ fun ThresholdConfigScreen(
               .heightIn(min = 48.dp)
               .testTag("thresholds_done_button"),
           ) {
-            Text(tr("Готово", "Done"))
+            Text(tr("Готово", "Done", "Taýýar"))
           }
         }
         Spacer(modifier = Modifier.height(6.dp))
@@ -982,6 +1083,69 @@ private fun PreviewStatusRow(
         color = statusColor,
         fontSize = 11.5.sp,
         fontWeight = FontWeight.Bold,
+      )
+    }
+  }
+}
+
+@Composable
+private fun ThresholdStepperRow(
+  label: String,
+  valueText: String,
+  minusTestTag: String,
+  plusTestTag: String,
+  valueTestTag: String,
+  onMinus: () -> Unit,
+  onPlus: () -> Unit,
+) {
+  val palette = LocalMeteoPalette.current
+  Row(
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(8.dp),
+    modifier = Modifier.fillMaxWidth(),
+  ) {
+    Column(modifier = Modifier.weight(1f)) {
+      Text(
+        text = label,
+        color = palette.textPrimary,
+        fontSize = 12.5.sp,
+        fontWeight = FontWeight.SemiBold,
+      )
+      Text(
+        text = valueText,
+        color = palette.metarAmber,
+        fontSize = 12.sp,
+        fontFamily = FontFamily.Monospace,
+        fontWeight = FontWeight.Bold,
+        modifier = Modifier.testTag(valueTestTag),
+      )
+    }
+    IconButton(
+      onClick = onMinus,
+      modifier = Modifier
+        .size(48.dp)
+        .testTag(minusTestTag)
+        .background(palette.buttonBackground, RoundedCornerShape(4.dp))
+        .border(1.dp, palette.border, RoundedCornerShape(4.dp)),
+    ) {
+      Icon(
+        imageVector = Icons.Filled.Remove,
+        contentDescription = tr("Уменьшить $label", "Decrease $label", "Azalt: $label"),
+        tint = palette.textPrimary,
+      )
+    }
+    IconButton(
+      onClick = onPlus,
+      modifier = Modifier
+        .size(48.dp)
+        .testTag(plusTestTag)
+        .background(palette.buttonBackground, RoundedCornerShape(4.dp))
+        .border(1.dp, palette.border, RoundedCornerShape(4.dp)),
+    ) {
+      Icon(
+        imageVector = Icons.Filled.Add,
+        contentDescription = tr("Увеличить $label", "Increase $label", "Köpelt: $label"),
+        tint = palette.textPrimary,
       )
     }
   }

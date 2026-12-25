@@ -58,7 +58,11 @@ object WindShiftAnalyzer {
   fun evaluate(
     weather: DecodedWeather,
     windTrend: WindTrendSummary,
+    minShiftDeg: Int = MIN_SHIFT_DEG,
+    minGustSpreadKt: Int = MIN_GUST_SPREAD_KT,
   ): WindShiftAlert {
+    val safeMinShift = minShiftDeg.coerceIn(20, 90)
+    val safeMinGustSpread = minGustSpreadKt.coerceIn(5, 25)
     val wind = weather.wind
     var hasShift = false
     var shiftDeg: Int? = null
@@ -73,7 +77,7 @@ object WindShiftAnalyzer {
       val d2 = cur.directionDeg
       if (d1 != null && d2 != null && maxOf(prev.speedKt, cur.speedKt) >= MIN_WIND_KT_FOR_DIR_ALERT) {
         val delta = circularAngleDiffDeg(d1, d2)
-        if (delta >= MIN_SHIFT_DEG) {
+        if (delta >= safeMinShift) {
           hasShift = true
           shiftDeg = delta
           prevDir = d1
@@ -96,7 +100,7 @@ object WindShiftAnalyzer {
     }
 
     val gustSpreadKt = wind.gustKt?.let { (it - wind.speedKt).coerceAtLeast(0) }
-    val hasGustSpread = gustSpreadKt != null && gustSpreadKt >= MIN_GUST_SPREAD_KT
+    val hasGustSpread = gustSpreadKt != null && gustSpreadKt >= safeMinGustSpread
 
     return WindShiftAlert(
       isAlert = hasShift || hasWideSector || hasGustSpread,

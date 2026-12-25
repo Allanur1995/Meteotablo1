@@ -70,6 +70,9 @@ object WeatherAlertSerializer {
       put("minRwyccAlert", config.minRwyccAlert)
       put("snowtamAlertsEnabled", config.snowtamAlertsEnabled)
       put("alertSoundEnabled", config.alertSoundEnabled)
+      put("qnhDropThresholdHpa", config.qnhDropThresholdHpa.coerceIn(2, 8))
+      put("windShiftThresholdDeg", config.windShiftThresholdDeg.coerceIn(20, 90))
+      put("gustSpreadThresholdKt", config.gustSpreadThresholdKt.coerceIn(5, 25))
     }.toString()
   }
 
@@ -113,6 +116,9 @@ object WeatherAlertSerializer {
         minRwyccAlert = obj.optInt("minRwyccAlert", 3).coerceIn(0, 5),
         snowtamAlertsEnabled = obj.optBoolean("snowtamAlertsEnabled", true),
         alertSoundEnabled = obj.optBoolean("alertSoundEnabled", false),
+        qnhDropThresholdHpa = obj.optInt("qnhDropThresholdHpa", 3).coerceIn(2, 8),
+        windShiftThresholdDeg = obj.optInt("windShiftThresholdDeg", 45).coerceIn(20, 90),
+        gustSpreadThresholdKt = obj.optInt("gustSpreadThresholdKt", 10).coerceIn(5, 25),
       )
     }.getOrDefault(WeatherAlertConfig())
   }

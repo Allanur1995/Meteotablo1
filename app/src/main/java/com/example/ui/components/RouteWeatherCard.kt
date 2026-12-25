@@ -11,7 +11,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AltRoute
+import androidx.compose.material.icons.automirrored.filled.AltRoute
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.FlightTakeoff
@@ -154,7 +154,7 @@ fun RouteWeatherCard(
               .background(palette.accentCyan.copy(alpha = 0.14f)),
           ) {
             Icon(
-              imageVector = Icons.Filled.AltRoute,
+              imageVector = Icons.AutoMirrored.Filled.AltRoute,
               contentDescription = null,
               tint = palette.accentCyan,
               modifier = Modifier.size(19.dp),

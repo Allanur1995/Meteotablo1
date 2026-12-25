@@ -1,5 +1,6 @@
 package com.example.ui
 
+import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -33,8 +34,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.CenterFocusStrong
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.FlightTakeoff
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.Layers
@@ -42,8 +45,10 @@ import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Straighten
+import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -86,10 +91,12 @@ import com.example.model.AirportStation
 import com.example.model.AppLanguage
 import com.example.model.DecodedWeather
 import com.example.model.PressureUnit
+import com.example.model.SavedRoute
 import com.example.model.WindSpeedUnit
 import com.example.ui.components.AirportMapSummaryCard
 import com.example.ui.components.AndroidMapTileLoader
 import com.example.ui.components.MyAirportsCoordinatePlot
+import com.example.ui.components.RoutePlannerTasAndSavedBar
 import com.example.ui.components.flightCategoryColor
 import com.example.ui.components.rememberMapTileSnapshot
 import com.example.ui.theme.LocalAppLanguage
@@ -118,14 +125,23 @@ fun AirportMapScreen(
   onRefreshAll: () -> Unit,
   onRefreshStation: (String) -> Unit,
   onToggleFavorite: (String) -> Unit,
+  aircraftName: String = "ATR 72 / An-24",
+  aircraftDefaultTasKt: Int = 250,
+  routeCruiseTasOverrideKt: Int? = null,
+  savedRoutes: List<SavedRoute> = emptyList(),
+  onTasOverrideChange: (Int?) -> Unit = {},
+  onSaveRoute: (name: String, waypoints: List<String>, tasKt: Int?) -> Unit = { _, _, _ -> },
+  onDeleteSavedRoute: (String) -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   var isMapFullscreen by remember { mutableStateOf(false) }
   var rulerEnabled by remember { mutableStateOf(false) }
-  var rulerStartIcao by remember { mutableStateOf<String?>(null) }
-  var rulerEndIcao by remember { mutableStateOf<String?>(null) }
+  var routeWaypoints by remember { mutableStateOf<List<String>>(emptyList()) }
+  var showRouteExtras by remember { mutableStateOf(false) }
+  var showFullscreenMetarPopup by remember { mutableStateOf(false) }
   BackHandler(enabled = !isMapFullscreen, onBack = onBack)
-  BackHandler(enabled = isMapFullscreen) { isMapFullscreen = false }
+  BackHandler(enabled = isMapFullscreen && showFullscreenMetarPopup) { showFullscreenMetarPopup = false }
+  BackHandler(enabled = isMapFullscreen && !showFullscreenMetarPopup) { isMapFullscreen = false }
 
   val palette = LocalMeteoPalette.current
   var selectedIcao by remember(activeStationIcao) { mutableStateOf(activeStationIcao) }
@@ -170,28 +186,33 @@ fun AirportMapScreen(
   fun handleToggleRuler() {
     if (rulerEnabled) {
       rulerEnabled = false
-      rulerStartIcao = null
-      rulerEndIcao = null
+      routeWaypoints = emptyList()
     } else {
       rulerEnabled = true
-      rulerStartIcao = selectedIcao
-      rulerEndIcao = null
+      showFullscreenMetarPopup = false
+      routeWaypoints = listOf(selectedIcao)
+    }
+  }
+
+  fun handleUndoWaypoint() {
+    if (routeWaypoints.size > 1) {
+      routeWaypoints = routeWaypoints.dropLast(1)
+    } else {
+      routeWaypoints = emptyList()
     }
   }
 
   fun selectPin(icao: String, centerIfNeeded: Boolean = false) {
     if (rulerEnabled) {
-      when {
-        rulerStartIcao == null -> rulerStartIcao = icao
-        rulerEndIcao == null && icao != rulerStartIcao -> rulerEndIcao = icao
-        else -> {
-          rulerStartIcao = icao
-          rulerEndIcao = null
-        }
+      if (routeWaypoints.lastOrNull() != icao) {
+        routeWaypoints = routeWaypoints + icao
       }
       return
     }
     selectedIcao = icao
+    if (isMapFullscreen) {
+      showFullscreenMetarPopup = true
+    }
     val target = stations.firstOrNull { it.icao == icao }
     if (centerIfNeeded && target != null) {
       val pt = AirportMapProjection.projectMercator(
@@ -491,10 +512,35 @@ fun AirportMapScreen(
           isNightMode = isNightMode,
           isMapFullscreen = true,
           rulerEnabled = rulerEnabled,
-          rulerStartIcao = rulerStartIcao,
-          rulerEndIcao = rulerEndIcao,
+          routeWaypoints = routeWaypoints,
+          showFullscreenMetarPopup = showFullscreenMetarPopup,
+          selectedWeather = selectedWeather,
+          selectedStation = selectedStation,
+          pressureUnit = pressureUnit,
+          isLoadingPin = loadingMapIcao == selectedStation.icao,
+          aircraftName = aircraftName,
+          aircraftDefaultTasKt = aircraftDefaultTasKt,
+          routeCruiseTasOverrideKt = routeCruiseTasOverrideKt,
+          savedRoutes = savedRoutes,
+          showRouteExtras = showRouteExtras,
+          onToggleRouteExtras = { showRouteExtras = !showRouteExtras },
+          onTasOverrideChange = onTasOverrideChange,
+          onSaveRoute = onSaveRoute,
+          onLoadRoute = { saved ->
+            routeWaypoints = saved.waypoints
+            onTasOverrideChange(saved.cruiseTasKt)
+          },
+          onDeleteSavedRoute = onDeleteSavedRoute,
           onToggleRuler = ::handleToggleRuler,
-          onToggleFullscreen = { isMapFullscreen = false },
+          onUndoWaypoint = ::handleUndoWaypoint,
+          onDismissPopup = { showFullscreenMetarPopup = false },
+          onRefreshPin = { onRefreshStation(selectedStation.icao) },
+          onToggleFavorite = { onToggleFavorite(selectedStation.icao) },
+          onOpenOnBoard = { onSelectStationOnBoard(selectedStation.icao) },
+          onToggleFullscreen = {
+            isMapFullscreen = false
+            showFullscreenMetarPopup = false
+          },
           onViewportMeasured = { size ->
             if (viewportPx == IntSize.Zero && size.width > 0 && size.height > 0) {
               camera = AirportMapProjection.cameraForRegion(
@@ -554,9 +600,22 @@ fun AirportMapScreen(
               isNightMode = isNightMode,
               isMapFullscreen = false,
               rulerEnabled = rulerEnabled,
-              rulerStartIcao = rulerStartIcao,
-              rulerEndIcao = rulerEndIcao,
+              routeWaypoints = routeWaypoints,
+              aircraftName = aircraftName,
+              aircraftDefaultTasKt = aircraftDefaultTasKt,
+              routeCruiseTasOverrideKt = routeCruiseTasOverrideKt,
+              savedRoutes = savedRoutes,
+              showRouteExtras = showRouteExtras,
+              onToggleRouteExtras = { showRouteExtras = !showRouteExtras },
+              onTasOverrideChange = onTasOverrideChange,
+              onSaveRoute = onSaveRoute,
+              onLoadRoute = { saved ->
+                routeWaypoints = saved.waypoints
+                onTasOverrideChange(saved.cruiseTasKt)
+              },
+              onDeleteSavedRoute = onDeleteSavedRoute,
               onToggleRuler = ::handleToggleRuler,
+              onUndoWaypoint = ::handleUndoWaypoint,
               onToggleFullscreen = { isMapFullscreen = true },
               onViewportMeasured = { size ->
                 if (viewportPx == IntSize.Zero && size.width > 0 && size.height > 0) {
@@ -641,9 +700,22 @@ fun AirportMapScreen(
               isNightMode = isNightMode,
               isMapFullscreen = false,
               rulerEnabled = rulerEnabled,
-              rulerStartIcao = rulerStartIcao,
-              rulerEndIcao = rulerEndIcao,
+              routeWaypoints = routeWaypoints,
+              aircraftName = aircraftName,
+              aircraftDefaultTasKt = aircraftDefaultTasKt,
+              routeCruiseTasOverrideKt = routeCruiseTasOverrideKt,
+              savedRoutes = savedRoutes,
+              showRouteExtras = showRouteExtras,
+              onToggleRouteExtras = { showRouteExtras = !showRouteExtras },
+              onTasOverrideChange = onTasOverrideChange,
+              onSaveRoute = onSaveRoute,
+              onLoadRoute = { saved ->
+                routeWaypoints = saved.waypoints
+                onTasOverrideChange(saved.cruiseTasKt)
+              },
+              onDeleteSavedRoute = onDeleteSavedRoute,
               onToggleRuler = ::handleToggleRuler,
+              onUndoWaypoint = ::handleUndoWaypoint,
               onToggleFullscreen = { isMapFullscreen = true },
               onViewportMeasured = { size ->
                 if (viewportPx == IntSize.Zero && size.width > 0 && size.height > 0) {
@@ -710,9 +782,28 @@ private fun AviationTileMapViewport(
   isNightMode: Boolean,
   isMapFullscreen: Boolean = false,
   rulerEnabled: Boolean = false,
-  rulerStartIcao: String? = null,
-  rulerEndIcao: String? = null,
+  routeWaypoints: List<String> = emptyList(),
+  showFullscreenMetarPopup: Boolean = false,
+  selectedWeather: DecodedWeather? = null,
+  selectedStation: AirportStation? = null,
+  pressureUnit: PressureUnit = PressureUnit.HPA,
+  isLoadingPin: Boolean = false,
+  aircraftName: String = "ATR 72 / An-24",
+  aircraftDefaultTasKt: Int = 250,
+  routeCruiseTasOverrideKt: Int? = null,
+  savedRoutes: List<SavedRoute> = emptyList(),
+  showRouteExtras: Boolean = false,
+  onToggleRouteExtras: () -> Unit = {},
+  onTasOverrideChange: (Int?) -> Unit = {},
+  onSaveRoute: (name: String, waypoints: List<String>, tasKt: Int?) -> Unit = { _, _, _ -> },
+  onLoadRoute: (SavedRoute) -> Unit = {},
+  onDeleteSavedRoute: (String) -> Unit = {},
   onToggleRuler: () -> Unit = {},
+  onUndoWaypoint: () -> Unit = {},
+  onDismissPopup: () -> Unit = {},
+  onRefreshPin: () -> Unit = {},
+  onToggleFavorite: () -> Unit = {},
+  onOpenOnBoard: () -> Unit = {},
   onToggleFullscreen: () -> Unit = {},
   onViewportMeasured: (IntSize) -> Unit,
   onTransform: (zoomDelta: Float, panDelta: Offset) -> Unit,
@@ -859,11 +950,11 @@ private fun AviationTileMapViewport(
         }
       }
 
-      // Great-circle Distance & Bearing Ruler Line
-      if (rulerEnabled && rulerStartIcao != null && rulerEndIcao != null) {
-        val stA = stations.firstOrNull { it.icao == rulerStartIcao }
-        val stB = stations.firstOrNull { it.icao == rulerEndIcao }
-        if (stA != null && stB != null) {
+      // Multi-leg Route Planner Great-Circle Lines
+      if (rulerEnabled && routeWaypoints.isNotEmpty()) {
+        val wpStations = routeWaypoints.mapNotNull { code -> stations.firstOrNull { it.icao == code } }
+        val routeDash = PathEffect.dashPathEffect(floatArrayOf(14f, 8f), 0f)
+        wpStations.zipWithNext().forEach { (stA, stB) ->
           val pA = AirportMapProjection.projectMercator(stA.latitude, stA.longitude, camera, size.width, size.height)
           val pB = AirportMapProjection.projectMercator(stB.latitude, stB.longitude, camera, size.width, size.height)
           drawLine(
@@ -871,34 +962,40 @@ private fun AviationTileMapViewport(
             start = Offset(pA.x, pA.y),
             end = Offset(pB.x, pB.y),
             strokeWidth = 4.2f,
-            pathEffect = PathEffect.dashPathEffect(floatArrayOf(14f, 8f), 0f),
+            pathEffect = routeDash,
           )
-          drawCircle(color = palette.accentCyan, radius = 14f, center = Offset(pA.x, pA.y), style = Stroke(width = 3f))
-          drawCircle(color = palette.accentCyan, radius = 14f, center = Offset(pB.x, pB.y), style = Stroke(width = 3f))
+        }
+        wpStations.forEach { st ->
+          val pt = AirportMapProjection.projectMercator(st.latitude, st.longitude, camera, size.width, size.height)
+          drawCircle(color = palette.accentCyan, radius = 15f, center = Offset(pt.x, pt.y), style = Stroke(width = 3f))
         }
       }
     }
 
-    // Floating Ruler Measurement Pill
+    // Floating Multi-Leg Route Planner Pill
     if (rulerEnabled) {
-      val stA = rulerStartIcao?.let { code -> stations.firstOrNull { it.icao == code } }
-      val stB = rulerEndIcao?.let { code -> stations.firstOrNull { it.icao == code } }
-      val rulerText = when {
-        stA == null -> tr(
-          "Линейка: выберите 1-й аэродром",
-          "Ruler: tap 1st airport",
-          "Çyzgyç: 1-nji aeroporty saýlaň",
-        )
-        stB == null -> tr(
-          "Линейка: от ${stA.icao} → выберите 2-й аэродром",
-          "Ruler: from ${stA.icao} → tap 2nd airport",
-          "Çyzgyç: ${stA.icao} → 2-nji aeroporty saýlaň",
-        )
-        else -> MapRulerHelper.measure(stA, stB).formatCompact()
+      val wpStations = routeWaypoints.mapNotNull { code -> stations.firstOrNull { it.icao == code } }
+      val activeTasKt = (routeCruiseTasOverrideKt ?: aircraftDefaultTasKt)
+        .coerceIn(SavedRoute.MIN_TAS_KT, SavedRoute.MAX_TAS_KT)
+      val route = remember(wpStations, weatherByIcao, activeTasKt) {
+        MapRulerHelper.measureRouteWithWind(wpStations, weatherByIcao, activeTasKt.toDouble())
       }
-      Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+      val lang = com.example.ui.theme.LocalAppLanguage.current
+      val rulerText = when {
+        wpStations.isEmpty() -> tr(
+          "Маршрут: выберите 1-й аэродром",
+          "Route: tap 1st airport",
+          "Ugur: 1-nji aeroporty saýlaň",
+        )
+        wpStations.size == 1 -> tr(
+          "Маршрут: ${wpStations.first().icao} → добавьте точки",
+          "Route: ${wpStations.first().icao} → tap next waypoints",
+          "Ugur: ${wpStations.first().icao} → indiki nokatlary saýlaň",
+        )
+        else -> route.formatCompactWithWind(windUnit)
+      }
+      Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier
           .align(Alignment.TopCenter)
           .then(if (isMapFullscreen) Modifier.windowInsetsPadding(WindowInsets.safeDrawing) else Modifier)
@@ -909,28 +1006,122 @@ private fun AviationTileMapViewport(
           .border(1.4.dp, palette.accentCyan, RoundedCornerShape(8.dp))
           .padding(start = 10.dp, end = 2.dp),
       ) {
-        Icon(
-          imageVector = Icons.Filled.Straighten,
-          contentDescription = null,
-          tint = palette.accentCyan,
-          modifier = Modifier.size(16.dp),
-        )
-        Text(
-          text = rulerText,
-          color = palette.textPrimary,
-          fontSize = 11.sp,
-          fontFamily = FontFamily.Monospace,
-          fontWeight = FontWeight.Bold,
-        )
-        IconButton(
-          onClick = onToggleRuler,
-          modifier = Modifier.size(48.dp),
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(2.dp),
         ) {
           Icon(
-            imageVector = Icons.Filled.Close,
-            contentDescription = tr("Закрыть линейку", "Close ruler", "Çyzgyjy ýap"),
-            tint = palette.textSecondary,
+            imageVector = Icons.Filled.Straighten,
+            contentDescription = null,
+            tint = palette.accentCyan,
             modifier = Modifier.size(16.dp),
+          )
+          Text(
+            text = rulerText,
+            color = palette.textPrimary,
+            fontSize = 11.sp,
+            fontFamily = FontFamily.Monospace,
+            fontWeight = FontWeight.Bold,
+            maxLines = 2,
+          )
+          if (route.legs.isNotEmpty()) {
+            IconButton(
+              onClick = {
+                val planText = route.formatShareableFlightPlan(lang, windUnit)
+                if (planText.isNotBlank()) {
+                  runCatching {
+                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                      type = "text/plain"
+                      putExtra(Intent.EXTRA_SUBJECT, wpStations.joinToString(" → ") { it.icao })
+                      putExtra(Intent.EXTRA_TEXT, planText)
+                    }
+                    val chooser = Intent.createChooser(
+                      shareIntent,
+                      com.example.domain.LocalizationManager.pick(
+                        lang,
+                        "Поделиться маршрутом",
+                        "Share Flight Plan",
+                        "Ugur meýilnamasyny paýlaş",
+                      ),
+                    ).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+                    context.startActivity(chooser)
+                  }
+                }
+              },
+              modifier = Modifier
+                .size(48.dp)
+                .testTag("map_route_share_button"),
+            ) {
+              Icon(
+                imageVector = Icons.Filled.Share,
+                contentDescription = tr("Поделиться маршрутом", "Share route plan", "Ugry paýlaş"),
+                tint = palette.accentCyan,
+                modifier = Modifier.size(17.dp),
+              )
+            }
+          }
+          if (wpStations.isNotEmpty()) {
+            IconButton(
+              onClick = onUndoWaypoint,
+              modifier = Modifier
+                .size(48.dp)
+                .testTag("map_route_undo_button"),
+            ) {
+              Icon(
+                imageVector = Icons.AutoMirrored.Filled.Undo,
+                contentDescription = tr("Удалить последнюю точку", "Undo last waypoint", "Soňky nokady poz"),
+                tint = palette.metarAmber,
+                modifier = Modifier.size(18.dp),
+              )
+            }
+          }
+          Text(
+            text = "${activeTasKt}kt",
+            color = if (routeCruiseTasOverrideKt == null) palette.metarAmber else palette.accentCyan,
+            fontSize = 10.sp,
+            fontFamily = FontFamily.Monospace,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier
+              .heightIn(min = 48.dp)
+              .testTag("map_route_tas_toggle")
+              .clip(RoundedCornerShape(4.dp))
+              .background(if (showRouteExtras) palette.buttonActiveBackground else Color.Transparent)
+              .clickable(onClick = onToggleRouteExtras)
+              .padding(horizontal = 6.dp, vertical = 14.dp),
+          )
+          IconButton(
+            onClick = onToggleRuler,
+            modifier = Modifier.size(48.dp),
+          ) {
+            Icon(
+              imageVector = Icons.Filled.Close,
+              contentDescription = tr("Закрыть маршрут", "Close route planner", "Ugry ýap"),
+              tint = palette.textSecondary,
+              modifier = Modifier.size(16.dp),
+            )
+          }
+        }
+        if (route.legs.size >= 2) {
+          Text(
+            text = route.formatLegsSummaryWithWind(),
+            color = palette.accentCyan,
+            fontSize = 9.5.sp,
+            fontFamily = FontFamily.Monospace,
+            modifier = Modifier.padding(bottom = 4.dp, end = 8.dp),
+          )
+        }
+        if (showRouteExtras) {
+          RoutePlannerTasAndSavedBar(
+            aircraftName = aircraftName,
+            aircraftDefaultTasKt = aircraftDefaultTasKt,
+            customTasOverrideKt = routeCruiseTasOverrideKt,
+            activeWaypoints = routeWaypoints,
+            savedRoutes = savedRoutes,
+            onTasOverrideChange = onTasOverrideChange,
+            onSaveRoute = onSaveRoute,
+            onLoadRoute = onLoadRoute,
+            onDeleteRoute = onDeleteSavedRoute,
+            tagPrefix = "map",
           )
         }
       }
@@ -1124,6 +1315,136 @@ private fun AviationTileMapViewport(
         testTag = "map_reset_view_button",
         onClick = onResetView,
       )
+    }
+
+    // Floating Live METAR Popup Card in Fullscreen Mode
+    if (isMapFullscreen && showFullscreenMetarPopup && selectedStation != null) {
+      val lang = LocalAppLanguage.current
+      val cat = AirportMapProjection.evaluateFlightCategory(selectedWeather)
+      val catColor = flightCategoryColor(cat)
+      val isFav = selectedStation.icao in favoriteIcaos
+      Column(
+        verticalArrangement = Arrangement.spacedBy(5.dp),
+        modifier = Modifier
+          .align(Alignment.BottomStart)
+          .windowInsetsPadding(WindowInsets.safeDrawing)
+          .padding(start = 8.dp, bottom = 28.dp, end = 64.dp)
+          .testTag("map_fullscreen_metar_popup")
+          .clip(RoundedCornerShape(8.dp))
+          .background(palette.panelSurface.copy(alpha = 0.96f))
+          .border(1.4.dp, catColor, RoundedCornerShape(8.dp))
+          .padding(10.dp),
+      ) {
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          Text(
+            text = selectedStation.icao,
+            color = palette.metarAmber,
+            fontSize = 15.sp,
+            fontFamily = FontFamily.Monospace,
+            fontWeight = FontWeight.ExtraBold,
+          )
+          Text(
+            text = cat.localizedCode(lang),
+            color = catColor,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.ExtraBold,
+            modifier = Modifier
+              .background(catColor.copy(alpha = 0.16f), RoundedCornerShape(3.dp))
+              .border(0.8.dp, catColor, RoundedCornerShape(3.dp))
+              .padding(horizontal = 5.dp, vertical = 1.dp),
+          )
+          Text(
+            text = selectedStation.localizedCity(lang),
+            color = palette.textSecondary,
+            fontSize = 11.5.sp,
+            maxLines = 1,
+            modifier = Modifier.weight(1f),
+          )
+          IconButton(
+            onClick = onRefreshPin,
+            enabled = !isLoadingPin,
+            modifier = Modifier.size(48.dp),
+          ) {
+            if (isLoadingPin) {
+              CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(16.dp), color = palette.metarAmber)
+            } else {
+              Icon(Icons.Filled.Refresh, contentDescription = tr("Обновить METAR", "Refresh METAR", "METAR täzele"), tint = palette.textSecondary, modifier = Modifier.size(18.dp))
+            }
+          }
+          IconButton(
+            onClick = onToggleFavorite,
+            modifier = Modifier.size(48.dp),
+          ) {
+            Icon(
+              imageVector = if (isFav) Icons.Filled.Star else Icons.Outlined.StarBorder,
+              contentDescription = tr("Избранное", "Favorite", "Halananlar"),
+              tint = if (isFav) palette.metarAmber else palette.textMuted,
+              modifier = Modifier.size(18.dp),
+            )
+          }
+          IconButton(
+            onClick = onDismissPopup,
+            modifier = Modifier
+              .size(48.dp)
+              .testTag("map_fullscreen_popup_close"),
+          ) {
+            Icon(Icons.Filled.Close, contentDescription = tr("Закрыть", "Close", "Ýap"), tint = palette.textSecondary, modifier = Modifier.size(18.dp))
+          }
+        }
+        val wxSummary = if (selectedWeather != null && selectedWeather.observationTimeUtc != "--:--Z") {
+          val wDir = selectedWeather.wind.directionDeg?.let { String.format(java.util.Locale.US, "%03d°", it) } ?: "VRB"
+          val wSpd = UnitConverter.formatWindSpeedValue(selectedWeather.wind.speedKt, windUnit)
+          val wU = windUnit.localizedLabel(lang)
+          val tStr = selectedWeather.temperatureC?.let { "$it°C" } ?: "—"
+          val qStr = selectedWeather.qnhHpa?.let {
+            val (pVal, pLbl) = UnitConverter.formatPressurePrimary(it, selectedWeather.qnhInHg, pressureUnit)
+            "$pVal $pLbl"
+          } ?: "—"
+          "${selectedWeather.observationTimeUtc} · $wDir $wSpd $wU · $tStr · QNH $qStr"
+        } else {
+          tr("METAR не загружен", "No METAR loaded", "METAR ýüklenmedi")
+        }
+        Text(
+          text = wxSummary,
+          color = palette.textPrimary,
+          fontSize = 11.5.sp,
+          fontFamily = FontFamily.Monospace,
+          fontWeight = FontWeight.Bold,
+        )
+        if (selectedWeather != null && selectedWeather.rawMetar.isNotBlank()) {
+          Text(
+            text = selectedWeather.rawMetar,
+            color = palette.metarAmber,
+            fontSize = 10.5.sp,
+            fontFamily = FontFamily.Monospace,
+            lineHeight = 14.sp,
+            maxLines = 3,
+          )
+        }
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+          modifier = Modifier
+            .heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(4.dp))
+            .background(palette.buttonActiveBackground)
+            .border(1.dp, palette.metarAmber, RoundedCornerShape(4.dp))
+            .clickable(onClick = onOpenOnBoard)
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+        ) {
+          Icon(Icons.Filled.FlightTakeoff, contentDescription = null, tint = palette.metarAmber, modifier = Modifier.size(16.dp))
+          Text(
+            text = tr("Открыть ${selectedStation.icao} на табло", "Open ${selectedStation.icao} on Board", "${selectedStation.icao} tagtada aç"),
+            color = palette.metarAmber,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Bold,
+          )
+        }
+      }
     }
   }
 }

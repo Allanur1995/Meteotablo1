@@ -1,6 +1,7 @@
 package com.example.ui
 
 import android.content.Context
+import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -29,9 +30,11 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.CenterFocusStrong
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudQueue
+import androidx.compose.material.icons.filled.FlightTakeoff
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.Key
@@ -40,7 +43,10 @@ import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Straighten
+import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -96,10 +102,14 @@ import com.example.domain.MapRulerHelper
 import com.example.domain.UnitConverter
 import com.example.model.AirportStation
 import com.example.model.AppLanguage
+import com.example.model.DecodedWeather
 import com.example.model.PressureUnit
+import com.example.model.SavedRoute
 import com.example.model.SigmetAlert
 import com.example.model.WindSpeedUnit
 import com.example.ui.components.AndroidMapTileLoader
+import com.example.ui.components.RoutePlannerTasAndSavedBar
+import com.example.ui.components.flightCategoryColor
 import com.example.ui.components.rememberMapTileSnapshot
 import com.example.ui.components.rememberRadarTileSnapshot
 import com.example.ui.theme.LocalAppLanguage
@@ -130,14 +140,26 @@ fun WeatherRadarScreen(
   windUnit: WindSpeedUnit = WindSpeedUnit.KT,
   pressureUnit: PressureUnit = PressureUnit.HPA,
   initialPhenomenaGrid: List<RadarWeatherGridPoint> = emptyList(),
+  weatherByIcao: Map<String, DecodedWeather> = emptyMap(),
+  aircraftName: String = "ATR 72 / An-24",
+  aircraftDefaultTasKt: Int = 250,
+  routeCruiseTasOverrideKt: Int? = null,
+  savedRoutes: List<SavedRoute> = emptyList(),
+  onTasOverrideChange: (Int?) -> Unit = {},
+  onSaveRoute: (name: String, waypoints: List<String>, tasKt: Int?) -> Unit = { _, _, _ -> },
+  onDeleteSavedRoute: (String) -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   var isMapFullscreen by remember { mutableStateOf(false) }
   var rulerEnabled by remember { mutableStateOf(false) }
-  var rulerStartIcao by remember { mutableStateOf<String?>(null) }
-  var rulerEndIcao by remember { mutableStateOf<String?>(null) }
-  BackHandler(enabled = !isMapFullscreen, onBack = onBack)
-  BackHandler(enabled = isMapFullscreen) { isMapFullscreen = false }
+  var routeWaypoints by remember { mutableStateOf<List<String>>(emptyList()) }
+  var showRouteExtras by remember { mutableStateOf(false) }
+  val activeCruiseTasKt = (routeCruiseTasOverrideKt ?: aircraftDefaultTasKt)
+    .coerceIn(SavedRoute.MIN_TAS_KT, SavedRoute.MAX_TAS_KT)
+  var popupStationIcao by remember { mutableStateOf<String?>(null) }
+  BackHandler(enabled = !isMapFullscreen && popupStationIcao == null, onBack = onBack)
+  BackHandler(enabled = popupStationIcao != null) { popupStationIcao = null }
+  BackHandler(enabled = isMapFullscreen && popupStationIcao == null) { isMapFullscreen = false }
 
   val palette = LocalMeteoPalette.current
   val appLanguage = LocalAppLanguage.current
@@ -974,11 +996,12 @@ fun WeatherRadarScreen(
           )
         }
 
-        // 7. Distance & Bearing Ruler Overlay
-        if (rulerEnabled && rulerStartIcao != null && rulerEndIcao != null) {
-          val stA = stations.firstOrNull { it.icao == rulerStartIcao }
-          val stB = stations.firstOrNull { it.icao == rulerEndIcao }
-          if (stA != null && stB != null) {
+        // 7. Multi-leg Route Planner Overlay
+        if (rulerEnabled && routeWaypoints.isNotEmpty()) {
+          val wpStations = routeWaypoints.mapNotNull { code -> stations.firstOrNull { it.icao == code } }
+          val routeDash = PathEffect.dashPathEffect(floatArrayOf(14f, 8f), 0f)
+          val wpRoute = MapRulerHelper.measureRouteWithWind(wpStations, weatherByIcao, activeCruiseTasKt.toDouble())
+          wpStations.zipWithNext().forEachIndexed { idx, (stA, stB) ->
             val pA = AirportMapProjection.projectMercator(stA.latitude, stA.longitude, camera, size.width, size.height)
             val pB = AirportMapProjection.projectMercator(stB.latitude, stB.longitude, camera, size.width, size.height)
             drawLine(
@@ -986,19 +1009,60 @@ fun WeatherRadarScreen(
               start = Offset(pA.x, pA.y),
               end = Offset(pB.x, pB.y),
               strokeWidth = 4.2f,
-              pathEffect = PathEffect.dashPathEffect(floatArrayOf(14f, 8f), 0f),
+              pathEffect = routeDash,
             )
-            drawCircle(color = palette.accentCyan, radius = 14f, center = Offset(pA.x, pA.y), style = Stroke(width = 3f))
-            drawCircle(color = palette.accentCyan, radius = 14f, center = Offset(pB.x, pB.y), style = Stroke(width = 3f))
-            val measurement = MapRulerHelper.measure(stA, stB)
-            drawRadarBadge(
-              textMeasurer = textMeasurer,
-              text = String.format(Locale.US, "%.0f NM · %03d°", measurement.distanceNm, measurement.bearingTrueDeg),
-              center = Offset((pA.x + pB.x) / 2f, (pA.y + pB.y) / 2f - 14f),
-              bgColor = Color(0xE60B192C),
-              textColor = Color(0xFF38BDF8),
-            )
+            val leg = wpRoute.legs.getOrNull(idx)
+            if (leg != null) {
+              drawRadarBadge(
+                textMeasurer = textMeasurer,
+                text = String.format(
+                  Locale.US,
+                  "%.0fNM %03d° GS%d %dm",
+                  leg.base.distanceNm,
+                  leg.base.bearingTrueDeg,
+                  kotlin.math.round(leg.groundspeedKt).toInt(),
+                  leg.windAdjustedEteMinutes,
+                ),
+                center = Offset((pA.x + pB.x) / 2f, (pA.y + pB.y) / 2f - 14f),
+                bgColor = Color(0xE60B192C),
+                textColor = Color(0xFF38BDF8),
+              )
+            }
           }
+          wpStations.forEach { st ->
+            val pt = AirportMapProjection.projectMercator(st.latitude, st.longitude, camera, size.width, size.height)
+            drawCircle(color = palette.accentCyan, radius = 15f, center = Offset(pt.x, pt.y), style = Stroke(width = 3f))
+          }
+        }
+      }
+
+      // Interactive 48dp hit targets over visible airport pins on the radar canvas
+      val radarDensity = LocalDensity.current
+      val pinHalfPx = with(radarDensity) { 24.dp.toPx() }
+      stations.forEach { st ->
+        val pt = AirportMapProjection.projectMercator(
+          lat = st.latitude,
+          lon = st.longitude,
+          camera = camera,
+          widthPx = widthPx,
+          heightPx = heightPx,
+        )
+        if (pt.x in -pinHalfPx..(widthPx + pinHalfPx) && pt.y in -pinHalfPx..(heightPx + pinHalfPx)) {
+          Box(
+            modifier = Modifier
+              .offset { IntOffset((pt.x - pinHalfPx).roundToInt(), (pt.y - pinHalfPx).roundToInt()) }
+              .size(48.dp)
+              .testTag("radar_pin_${st.icao}")
+              .clickable {
+                if (rulerEnabled) {
+                  if (routeWaypoints.lastOrNull() != st.icao) {
+                    routeWaypoints = routeWaypoints + st.icao
+                  }
+                } else {
+                  popupStationIcao = st.icao
+                }
+              },
+          )
         }
       }
 
@@ -1016,7 +1080,7 @@ fun WeatherRadarScreen(
             modifier = Modifier.horizontalScroll(rememberScrollState()),
           ) {
             stations.take(10).forEach { st ->
-              val isRulerSelected = rulerEnabled && (st.icao == rulerStartIcao || st.icao == rulerEndIcao)
+              val isRulerSelected = rulerEnabled && st.icao in routeWaypoints
               val isCur = st.icao == activeStation.icao
               Box(
                 contentAlignment = Alignment.Center,
@@ -1041,16 +1105,11 @@ fun WeatherRadarScreen(
                   )
                   .clickable {
                     if (rulerEnabled) {
-                      when {
-                        rulerStartIcao == null -> rulerStartIcao = st.icao
-                        rulerEndIcao == null && st.icao != rulerStartIcao -> rulerEndIcao = st.icao
-                        else -> {
-                          rulerStartIcao = st.icao
-                          rulerEndIcao = null
-                        }
+                      if (routeWaypoints.lastOrNull() != st.icao) {
+                        routeWaypoints = routeWaypoints + st.icao
                       }
                     } else {
-                      onSelectStationOnBoard(st.icao)
+                      popupStationIcao = st.icao
                       camera = camera.copy(centerLat = st.latitude, centerLon = st.longitude)
                     }
                   }
@@ -1073,24 +1132,26 @@ fun WeatherRadarScreen(
         }
 
         if (rulerEnabled) {
-          val stA = rulerStartIcao?.let { code -> stations.firstOrNull { it.icao == code } }
-          val stB = rulerEndIcao?.let { code -> stations.firstOrNull { it.icao == code } }
-          val rulerText = when {
-            stA == null -> tr(
-              "Линейка: выберите 1-й аэродром",
-              "Ruler: select 1st airport",
-              "Çyzgyç: 1-nji aeroporty saýlaň",
-            )
-            stB == null -> tr(
-              "Линейка: от ${stA.icao} → выберите 2-й",
-              "Ruler: from ${stA.icao} → select 2nd",
-              "Çyzgyç: ${stA.icao} → 2-njini saýlaň",
-            )
-            else -> MapRulerHelper.measure(stA, stB).formatCompact()
+          val wpStations = routeWaypoints.mapNotNull { code -> stations.firstOrNull { it.icao == code } }
+          val route = remember(wpStations, weatherByIcao, activeCruiseTasKt) {
+            MapRulerHelper.measureRouteWithWind(wpStations, weatherByIcao, activeCruiseTasKt.toDouble())
           }
-          Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+          val lang = com.example.ui.theme.LocalAppLanguage.current
+          val rulerText = when {
+            wpStations.isEmpty() -> tr(
+              "Маршрут: выберите 1-й аэродром",
+              "Route: select 1st airport",
+              "Ugur: 1-nji aeroporty saýlaň",
+            )
+            wpStations.size == 1 -> tr(
+              "Маршрут: ${wpStations.first().icao} → добавьте точки",
+              "Route: ${wpStations.first().icao} → add waypoints",
+              "Ugur: ${wpStations.first().icao} → nokat goşuň",
+            )
+            else -> route.formatCompactWithWind(windUnit)
+          }
+          Column(
+            horizontalAlignment = Alignment.Start,
             modifier = Modifier
               .testTag("radar_ruler_readout")
               .clip(RoundedCornerShape(6.dp))
@@ -1098,23 +1159,121 @@ fun WeatherRadarScreen(
               .border(1.3.dp, palette.accentCyan, RoundedCornerShape(6.dp))
               .padding(start = 10.dp, end = 2.dp),
           ) {
-            Icon(Icons.Filled.Straighten, contentDescription = null, tint = palette.accentCyan, modifier = Modifier.size(16.dp))
-            Text(
-              text = rulerText,
-              color = palette.textPrimary,
-              fontSize = 11.sp,
-              fontFamily = FontFamily.Monospace,
-              fontWeight = FontWeight.Bold,
-            )
-            IconButton(
-              onClick = {
-                rulerEnabled = false
-                rulerStartIcao = null
-                rulerEndIcao = null
-              },
-              modifier = Modifier.size(48.dp),
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-              Icon(Icons.Filled.Close, contentDescription = tr("Закрыть линейку", "Close ruler", "Çyzgyjy ýap"), tint = palette.textSecondary, modifier = Modifier.size(16.dp))
+              Icon(Icons.Filled.Straighten, contentDescription = null, tint = palette.accentCyan, modifier = Modifier.size(16.dp))
+              Text(
+                text = rulerText,
+                color = palette.textPrimary,
+                fontSize = 11.sp,
+                fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.Bold,
+                maxLines = 2,
+              )
+              if (route.legs.isNotEmpty()) {
+                IconButton(
+                  onClick = {
+                    val planText = route.formatShareableFlightPlan(lang, windUnit)
+                    if (planText.isNotBlank()) {
+                      runCatching {
+                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                          type = "text/plain"
+                          putExtra(Intent.EXTRA_SUBJECT, wpStations.joinToString(" → ") { it.icao })
+                          putExtra(Intent.EXTRA_TEXT, planText)
+                        }
+                        val chooser = Intent.createChooser(
+                          shareIntent,
+                          com.example.domain.LocalizationManager.pick(
+                            lang,
+                            "Поделиться маршрутом",
+                            "Share Flight Plan",
+                            "Ugur meýilnamasyny paýlaş",
+                          ),
+                        ).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+                        context.startActivity(chooser)
+                      }
+                    }
+                  },
+                  modifier = Modifier
+                    .size(48.dp)
+                    .testTag("radar_route_share_button"),
+                ) {
+                  Icon(
+                    imageVector = Icons.Filled.Share,
+                    contentDescription = tr("Поделиться маршрутом", "Share route plan", "Ugry paýlaş"),
+                    tint = palette.accentCyan,
+                    modifier = Modifier.size(17.dp),
+                  )
+                }
+              }
+              if (wpStations.isNotEmpty()) {
+                IconButton(
+                  onClick = {
+                    routeWaypoints = if (routeWaypoints.size > 1) routeWaypoints.dropLast(1) else emptyList()
+                  },
+                  modifier = Modifier
+                    .size(48.dp)
+                    .testTag("radar_route_undo_button"),
+                ) {
+                  Icon(
+                    imageVector = Icons.AutoMirrored.Filled.Undo,
+                    contentDescription = tr("Удалить последнюю точку", "Undo last waypoint", "Soňky nokady poz"),
+                    tint = palette.metarAmber,
+                    modifier = Modifier.size(18.dp),
+                  )
+                }
+              }
+              Text(
+                text = "${activeCruiseTasKt}kt",
+                color = if (routeCruiseTasOverrideKt == null) palette.metarAmber else palette.accentCyan,
+                fontSize = 10.sp,
+                fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier
+                  .heightIn(min = 48.dp)
+                  .testTag("radar_route_tas_toggle")
+                  .clip(RoundedCornerShape(4.dp))
+                  .background(if (showRouteExtras) palette.buttonActiveBackground else Color.Transparent)
+                  .clickable { showRouteExtras = !showRouteExtras }
+                  .padding(horizontal = 6.dp, vertical = 14.dp),
+              )
+              IconButton(
+                onClick = {
+                  rulerEnabled = false
+                  routeWaypoints = emptyList()
+                },
+                modifier = Modifier.size(48.dp),
+              ) {
+                Icon(Icons.Filled.Close, contentDescription = tr("Закрыть маршрут", "Close route planner", "Ugry ýap"), tint = palette.textSecondary, modifier = Modifier.size(16.dp))
+              }
+            }
+            if (route.legs.size >= 2) {
+              Text(
+                text = route.formatLegsSummaryWithWind(),
+                color = palette.accentCyan,
+                fontSize = 9.5.sp,
+                fontFamily = FontFamily.Monospace,
+                modifier = Modifier.padding(bottom = 4.dp, end = 8.dp),
+              )
+            }
+            if (showRouteExtras) {
+              RoutePlannerTasAndSavedBar(
+                aircraftName = aircraftName,
+                aircraftDefaultTasKt = aircraftDefaultTasKt,
+                customTasOverrideKt = routeCruiseTasOverrideKt,
+                activeWaypoints = routeWaypoints,
+                savedRoutes = savedRoutes,
+                onTasOverrideChange = onTasOverrideChange,
+                onSaveRoute = onSaveRoute,
+                onLoadRoute = { saved ->
+                  routeWaypoints = saved.waypoints
+                  onTasOverrideChange(saved.cruiseTasKt)
+                },
+                onDeleteRoute = onDeleteSavedRoute,
+                tagPrefix = "radar",
+              )
             }
           }
         }
@@ -1149,12 +1308,11 @@ fun WeatherRadarScreen(
           onClick = {
             if (rulerEnabled) {
               rulerEnabled = false
-              rulerStartIcao = null
-              rulerEndIcao = null
+              routeWaypoints = emptyList()
             } else {
               rulerEnabled = true
-              rulerStartIcao = activeStation.icao
-              rulerEndIcao = null
+              popupStationIcao = null
+              routeWaypoints = listOf(activeStation.icao)
             }
           },
           modifier = Modifier
@@ -1293,6 +1451,117 @@ fun WeatherRadarScreen(
             fontFamily = FontFamily.Monospace,
             fontWeight = FontWeight.Bold,
           )
+        }
+      }
+
+      // Live METAR Popup Card when tapping any airport pin on Radar
+      val popupStation = popupStationIcao?.let { code -> stations.firstOrNull { it.icao == code } }
+      if (popupStation != null) {
+        val popupWx = weatherByIcao[popupStation.icao]
+        val cat = AirportMapProjection.evaluateFlightCategory(popupWx)
+        val catColor = flightCategoryColor(cat)
+        Column(
+          verticalArrangement = Arrangement.spacedBy(4.dp),
+          modifier = Modifier
+            .align(Alignment.BottomCenter)
+            .then(if (isMapFullscreen) Modifier.windowInsetsPadding(WindowInsets.safeDrawing) else Modifier)
+            .padding(start = 8.dp, end = 8.dp, bottom = if (isMapFullscreen) 64.dp else 54.dp)
+            .fillMaxWidth()
+            .testTag("radar_metar_popup")
+            .clip(RoundedCornerShape(8.dp))
+            .background(palette.panelSurface.copy(alpha = 0.96f))
+            .border(1.4.dp, catColor, RoundedCornerShape(8.dp))
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        ) {
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Text(
+              text = popupStation.icao,
+              color = palette.metarAmber,
+              fontSize = 14.5.sp,
+              fontFamily = FontFamily.Monospace,
+              fontWeight = FontWeight.ExtraBold,
+            )
+            Text(
+              text = cat.localizedCode(appLanguage),
+              color = catColor,
+              fontSize = 10.sp,
+              fontWeight = FontWeight.ExtraBold,
+              modifier = Modifier
+                .background(catColor.copy(alpha = 0.16f), RoundedCornerShape(3.dp))
+                .border(0.8.dp, catColor, RoundedCornerShape(3.dp))
+                .padding(horizontal = 5.dp, vertical = 1.dp),
+            )
+            Text(
+              text = popupStation.localizedCity(appLanguage),
+              color = palette.textSecondary,
+              fontSize = 11.5.sp,
+              maxLines = 1,
+              modifier = Modifier.weight(1f),
+            )
+            IconButton(
+              onClick = { popupStationIcao = null },
+              modifier = Modifier
+                .size(48.dp)
+                .testTag("radar_metar_popup_close"),
+            ) {
+              Icon(Icons.Filled.Close, contentDescription = tr("Закрыть", "Close", "Ýap"), tint = palette.textSecondary, modifier = Modifier.size(18.dp))
+            }
+          }
+          val wxLine = if (popupWx != null && popupWx.observationTimeUtc != "--:--Z") {
+            val wDir = popupWx.wind.directionDeg?.let { String.format(Locale.US, "%03d°", it) } ?: "VRB"
+            val wSpd = UnitConverter.formatWindSpeedValue(popupWx.wind.speedKt, windUnit)
+            val wU = windUnit.localizedLabel(appLanguage)
+            val tStr = popupWx.temperatureC?.let { "$it°C" } ?: "—"
+            val qStr = popupWx.qnhHpa?.let {
+              val (pVal, pLbl) = UnitConverter.formatPressurePrimary(it, popupWx.qnhInHg, pressureUnit)
+              "$pVal $pLbl"
+            } ?: "—"
+            "${popupWx.observationTimeUtc} · $wDir $wSpd $wU · $tStr · QNH $qStr"
+          } else {
+            tr("METAR не загружен", "No METAR loaded", "METAR ýüklenmedi")
+          }
+          Text(
+            text = wxLine,
+            color = palette.textPrimary,
+            fontSize = 11.5.sp,
+            fontFamily = FontFamily.Monospace,
+            fontWeight = FontWeight.Bold,
+          )
+          if (popupWx != null && popupWx.rawMetar.isNotBlank()) {
+            Text(
+              text = popupWx.rawMetar,
+              color = palette.metarAmber,
+              fontSize = 10.5.sp,
+              fontFamily = FontFamily.Monospace,
+              maxLines = 2,
+            )
+          }
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier
+              .heightIn(min = 48.dp)
+              .clip(RoundedCornerShape(4.dp))
+              .background(palette.buttonActiveBackground)
+              .border(1.dp, palette.metarAmber, RoundedCornerShape(4.dp))
+              .clickable {
+                popupStationIcao = null
+                onSelectStationOnBoard(popupStation.icao)
+              }
+              .padding(horizontal = 12.dp, vertical = 6.dp),
+          ) {
+            Icon(Icons.Filled.FlightTakeoff, contentDescription = null, tint = palette.metarAmber, modifier = Modifier.size(16.dp))
+            Text(
+              text = tr("Открыть ${popupStation.icao} на табло", "Open ${popupStation.icao} on Board", "${popupStation.icao} tagtada aç"),
+              color = palette.metarAmber,
+              fontSize = 12.sp,
+              fontWeight = FontWeight.Bold,
+            )
+          }
         }
       }
     }

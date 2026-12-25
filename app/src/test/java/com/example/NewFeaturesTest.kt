@@ -2770,6 +2770,280 @@ class NewFeaturesTest {
     assertEquals(1, freshVm.uiState.value.leftRunwayEndIndex)
     assertEquals(com.example.model.RunwaySurfaceCondition.WET, freshVm.uiState.value.alertConfig.resolvedSurfaceCondition())
   }
+
+  @Test
+  fun mapRulerHelperComputesMultiLegRouteTotalDistanceAndSummary() {
+    val utam = com.example.data.AirportCatalog.findOrDefault("UTAM")
+    val utaa = com.example.data.AirportCatalog.findOrDefault("UTAA")
+    val utak = com.example.data.AirportCatalog.findOrDefault("UTAK")
+    val route = com.example.domain.MapRulerHelper.measureRoute(listOf(utam, utaa, utak))
+    assertEquals(2, route.legs.size)
+    assertTrue(route.totalDistanceNm > route.legs[0].distanceNm)
+    assertEquals(route.legs[0].distanceKm + route.legs[1].distanceKm, route.totalDistanceKm, 0.01)
+    assertTrue(route.totalEteMinutesAt250Kt > route.legs[0].eteMinutesAt250Kt)
+    val compact = route.formatCompact()
+    assertTrue(compact.contains("UTAM → UTAA → UTAK") && compact.contains("(2L)"))
+    assertTrue(route.formatLegsSummary().contains("UTAM→UTAA"))
+  }
+
+  @Test
+  fun pressureFogAlertAnalyzerDetectsRapidQnhDropAndDewpointFogRisk() {
+    val station = com.example.data.AirportCatalog.findOrDefault("UTAM")
+    val calmWx = com.example.domain.AviationWeatherParser.parse(
+      rawMetarInput = "METAR UTAM 130500Z 35008KT 9999 FEW030 22/10 Q1018 NOSIG=",
+      rawTafInput = "",
+      station = station,
+      sourceLabel = "test",
+    )
+    val steadyTrend = com.example.model.QnhTrendSummary(
+      icao = "UTAM",
+      points = listOf(
+        com.example.model.QnhHistoryPoint("04:00Z", 1_000_000L, 1018, 30.06),
+        com.example.model.QnhHistoryPoint("05:00Z", 4_600_000L, 1018, 30.06),
+      ),
+      minHpa = 1018,
+      maxHpa = 1018,
+      latestHpa = 1018,
+      delta24hHpa = 0,
+    )
+    assertFalse(com.example.domain.PressureFogAlertAnalyzer.evaluate(calmWx, steadyTrend).isAlert)
+
+    val fogDropWx = com.example.domain.AviationWeatherParser.parse(
+      rawMetarInput = "METAR UTAM 130600Z 35005KT 1200 BR OVC004 12/11 Q1013 NOSIG=",
+      rawTafInput = "",
+      station = station,
+      sourceLabel = "test",
+    )
+    val dropTrend = com.example.model.QnhTrendSummary(
+      icao = "UTAM",
+      points = listOf(
+        com.example.model.QnhHistoryPoint("04:00Z", 1_000_000L, 1018, 30.06),
+        com.example.model.QnhHistoryPoint("06:00Z", 8_200_000L, 1013, 29.91),
+      ),
+      minHpa = 1013,
+      maxHpa = 1018,
+      latestHpa = 1013,
+      delta24hHpa = -5,
+    )
+    val alert = com.example.domain.PressureFogAlertAnalyzer.evaluate(fogDropWx, dropTrend)
+    assertTrue(alert.isAlert)
+    assertTrue(alert.isCritical)
+    assertTrue(alert.hasRapidQnhDrop)
+    assertEquals(5, alert.qnhDropHpa)
+    assertTrue(alert.hasDewpointFogRisk)
+    assertTrue(alert.isSevereFogRisk)
+    assertEquals(1, alert.dewpointSpreadC)
+    val tkText = alert.formatSummary(com.example.model.AppLanguage.TK, com.example.model.PressureUnit.HPA)
+    assertTrue(tkText.contains("QNH") && tkText.contains("Duman"))
+  }
+
+  @Test
+  fun decoderAndGlossaryCoverRunwayStateAndBrakingCoefficientInAllLanguages() {
+    val station = com.example.data.AirportCatalog.findOrDefault("UTAA")
+    val decodedTk = com.example.domain.MetarTafDecoder.decodeMetar(
+      "METAR UTAA 241500Z 29014KT 2200 -SN OVC012 00/M01 Q1008 R12L/290242 R30R/651092 5/5/3 SNOCLO",
+      station,
+      com.example.model.AppLanguage.TK,
+    )
+    val rwyItem = decodedTk.items.firstOrNull { it.rawCode == "R12L/290242" }
+    assertTrue(rwyItem != null)
+    assertTrue(rwyItem!!.shortValue.contains("51–100%") && rwyItem.shortValue.contains("0.42"))
+    val grfItem = decodedTk.items.firstOrNull { it.rawCode == "5/5/3" }
+    assertTrue(grfItem != null && grfItem.shortValue.contains("RWYCC 5/5/3"))
+    val snoItem = decodedTk.items.firstOrNull { it.rawCode == "SNOCLO" }
+    assertTrue(snoItem != null && snoItem.severity == com.example.domain.DecodedTokenSeverity.HAZARD)
+    assertTrue(decodedTk.plainSummaryParagraph.contains("UGZ ýagdaýy we tormoz"))
+
+    val brakingEntries = com.example.domain.AviationWeatherGlossary.filter(
+      query = "tormoz",
+      category = com.example.domain.GlossaryCategory.RUNWAY_STATE,
+    )
+    assertTrue(brakingEntries.isNotEmpty())
+    assertTrue(brakingEntries.any { it.code == "91–95 / 99" })
+  }
+
+  @Test
+  fun mapRulerHelperCalculatesWindAdjustedGroundspeedEteAndShareablePlan() {
+    val utaa = com.example.data.AirportCatalog.findOrDefault("UTAA")
+    val utav = com.example.data.AirportCatalog.findOrDefault("UTAV")
+    val baseLeg = com.example.domain.MapRulerHelper.measure(utaa, utav)
+
+    // Direct headwind slows groundspeed and increases ETE
+    val headwindWx = com.example.domain.AviationWeatherParser.parse(
+      rawMetarInput = "METAR UTAA 130600Z ${String.format(java.util.Locale.US, "%03d", baseLeg.bearingTrueDeg)}35KT CAVOK 20/10 Q1013=",
+      rawTafInput = "",
+      station = utaa,
+      sourceLabel = "test",
+    )
+    val hwRoute = com.example.domain.MapRulerHelper.measureRouteWithWind(
+      waypoints = listOf(utaa, utav),
+      weatherByIcao = mapOf("UTAA" to headwindWx),
+      cruiseTasKt = 250.0,
+    )
+    assertTrue(hwRoute.usedWindData)
+    assertTrue(hwRoute.legs.first().groundspeedKt < 225.0)
+    assertTrue(hwRoute.totalEteMinutes > baseLeg.eteMinutesAt250Kt)
+
+    // Direct tailwind speeds groundspeed and reduces ETE
+    val tailwindWx = com.example.domain.AviationWeatherParser.parse(
+      rawMetarInput = "METAR UTAA 130600Z ${String.format(java.util.Locale.US, "%03d", baseLeg.reverseBearingDeg)}35KT CAVOK 20/10 Q1013=",
+      rawTafInput = "",
+      station = utaa,
+      sourceLabel = "test",
+    )
+    val twRoute = com.example.domain.MapRulerHelper.measureRouteWithWind(
+      waypoints = listOf(utaa, utav),
+      weatherByIcao = mapOf("UTAA" to tailwindWx),
+      cruiseTasKt = 250.0,
+    )
+    assertTrue(twRoute.legs.first().groundspeedKt > 275.0)
+    assertTrue(twRoute.totalEteMinutes < hwRoute.totalEteMinutes)
+
+    val sharePlan = hwRoute.formatShareableFlightPlan(com.example.model.AppLanguage.TK, com.example.model.WindSpeedUnit.KT)
+    assertTrue(sharePlan.contains("METEOTABLO UGUR MEÝILNAMASY"))
+    assertTrue(sharePlan.contains("UTAA → UTAV"))
+    assertTrue(sharePlan.contains("GS"))
+    assertTrue(sharePlan.contains("ETE"))
+  }
+
+  @Test
+  fun configurableQnhDropAndWindShiftThresholdsPersistAndDriveAnalyzers() {
+    val custom = com.example.model.WeatherAlertConfig(
+      qnhDropThresholdHpa = 6,
+      windShiftThresholdDeg = 30,
+      gustSpreadThresholdKt = 7,
+    )
+    val json = com.example.data.WeatherAlertSerializer.configToJson(custom)
+    val restored = com.example.data.WeatherAlertSerializer.configFromJson(json)
+    assertEquals(6, restored.qnhDropThresholdHpa)
+    assertEquals(30, restored.windShiftThresholdDeg)
+    assertEquals(7, restored.gustSpreadThresholdKt)
+
+    // Clamping checks
+    val clamped = com.example.data.WeatherAlertSerializer.configFromJson(
+      """{"qnhDropThresholdHpa":99,"windShiftThresholdDeg":5,"gustSpreadThresholdKt":100}""",
+    )
+    assertEquals(8, clamped.qnhDropThresholdHpa)
+    assertEquals(20, clamped.windShiftThresholdDeg)
+    assertEquals(25, clamped.gustSpreadThresholdKt)
+
+    val station = com.example.data.AirportCatalog.findOrDefault("UTAA")
+    val mildDropWx = com.example.domain.AviationWeatherParser.parse(
+      rawMetarInput = "METAR UTAA 130600Z 28010G18KT CAVOK 22/10 Q1015=",
+      rawTafInput = "",
+      station = station,
+      sourceLabel = "test",
+    )
+    val dropTrend = com.example.model.QnhTrendSummary(
+      icao = "UTAA",
+      points = listOf(
+        com.example.model.QnhHistoryPoint("03:30Z", 0L, 1018, 30.06),
+        com.example.model.QnhHistoryPoint("06:00Z", 9_000_000L, 1015, 29.97),
+      ),
+      minHpa = 1015,
+      maxHpa = 1018,
+      latestHpa = 1015,
+      delta24hHpa = -3,
+    )
+    assertTrue(com.example.domain.PressureFogAlertAnalyzer.evaluate(mildDropWx, dropTrend, qnhDropThresholdHpa = 3).isAlert)
+    assertFalse(com.example.domain.PressureFogAlertAnalyzer.evaluate(mildDropWx, dropTrend, qnhDropThresholdHpa = 6).isAlert)
+
+    val windTrend = com.example.model.WindTrendSummary(
+      icao = "UTAA",
+      direction = com.example.model.WindTrendDirection.STEADY,
+      deltaKt = 0,
+      currentSpeedKt = 10,
+      previousSpeedKt = 10,
+      minSpeedKt = 10,
+      maxSpeedKt = 10,
+      entries = listOf(
+        com.example.model.WindHistoryEntry(observationTimeUtc = "05:00Z", speedKt = 10, directionDeg = 250),
+        com.example.model.WindHistoryEntry(observationTimeUtc = "06:00Z", speedKt = 10, directionDeg = 280),
+      ),
+    )
+    // 30° shift + 8kt gust spread: silent at defaults (45°/10kt), active at custom (30°/7kt)
+    assertFalse(com.example.domain.WindShiftAnalyzer.evaluate(mildDropWx, windTrend, minShiftDeg = 45, minGustSpreadKt = 10).isAlert)
+    val customShift = com.example.domain.WindShiftAnalyzer.evaluate(mildDropWx, windTrend, minShiftDeg = 30, minGustSpreadKt = 7)
+    assertTrue(customShift.isAlert && customShift.hasDirectionShift && customShift.hasGustSpread)
+  }
+
+  @Test
+  fun cockpitDimLevelClampsAndPersistsThroughPreferencesAndBackup() {
+    val prefsStorage = com.example.data.InMemoryUnitPreferencesStorage()
+    val vm = com.example.viewmodel.MeteoViewModel(
+      unitPreferencesStorage = prefsStorage,
+      autoFetch = false,
+    )
+    vm.setCockpitDimLevel(0.95f)
+    assertEquals(0.70f, vm.uiState.value.cockpitDimLevel, 0.001f)
+    assertEquals(0.70f, prefsStorage.loadPreferences().cockpitDimLevel, 0.001f)
+
+    val backupJson = vm.exportBackupJson()
+    val parsed = com.example.data.BackupManager.importFromJson(backupJson).getOrThrow()
+    assertEquals(0.70f, parsed.unitPreferences.cockpitDimLevel, 0.001f)
+
+    vm.setCockpitDimLevel(-0.2f)
+    assertEquals(0f, vm.uiState.value.cockpitDimLevel, 0.001f)
+  }
+
+  @Test
+  fun weatherReportFormatterIncludesRunwayBrakingActionCodeAndSurfaceCondition() {
+    val station = com.example.data.AirportCatalog.findOrDefault("UTAA")
+    val wx = com.example.domain.AviationWeatherParser.parse(
+      rawMetarInput = "METAR UTAA 241500Z 29014KT 2200 -SN OVC012 00/M01 Q1008 R12L/290242 5/5/3 SNOCLO",
+      rawTafInput = "TAF UTAA 241400Z 2415/2515 29014KT 3000 -SN OVC015=",
+      station = station,
+      sourceLabel = "test",
+    )
+    val dummyCalc = com.example.model.RunwayCalculation(
+      designator = "12L",
+      headingDeg = 117,
+      crosswindMps = 0.8,
+      headwindMps = 7.1,
+      crosswindKt = 1.6,
+      headwindKt = 13.8,
+      frictionCoeff = 0.42,
+      rvrMeters = 2200,
+    )
+    val payload = com.example.domain.WeatherExportPayload(
+      station = station,
+      weather = wx,
+      primaryRunwayCalc = dummyCalc,
+      reciprocalRunwayCalc = dummyCalc.copy(designator = "30R", headingDeg = 297, headwindMps = -7.1, headwindKt = -13.8),
+      windUnit = com.example.model.WindSpeedUnit.KT,
+      pressureUnit = com.example.model.PressureUnit.HPA,
+      windTrend = com.example.model.WindTrendSummary(
+        icao = "UTAA",
+        direction = com.example.model.WindTrendDirection.INSUFFICIENT,
+        deltaKt = 0,
+        currentSpeedKt = 14,
+        previousSpeedKt = null,
+        minSpeedKt = 14,
+        maxSpeedKt = 14,
+        entries = emptyList(),
+      ),
+      qnhTrend24h = com.example.model.QnhTrendSummary(
+        icao = "UTAA",
+        points = emptyList(),
+        minHpa = null,
+        maxHpa = null,
+        latestHpa = null,
+        delta24hHpa = null,
+      ),
+      weatherHistory24h = emptyList(),
+      surfaceCondition = com.example.model.RunwaySurfaceCondition.SLUSH_SNOW,
+    )
+    val textEn = com.example.domain.WeatherReportFormatter.buildTextSummary(
+      payload = payload,
+      language = com.example.model.AppLanguage.EN,
+    )
+    assertTrue(textEn.contains("Braking / SFC"))
+    assertTrue(textEn.contains("R12L/290242"))
+    assertTrue(textEn.contains("5/5/3"))
+    assertTrue(textEn.contains("SNOCLO"))
+    assertTrue(textEn.contains("Slush/Snow (60%)"))
+    assertFalse(textEn.contains("(60%) (60%)"))
+  }
 }
 
 

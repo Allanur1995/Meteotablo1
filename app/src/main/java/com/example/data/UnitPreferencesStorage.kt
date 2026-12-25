@@ -115,6 +115,8 @@ data class UnitPreferences(
   val keepScreenAwake: Boolean = false,
   val lastRunwayEndByIcao: Map<String, Int> = emptyMap(),
   val lastSurfaceByIcao: Map<String, String> = emptyMap(),
+  val cockpitDimLevel: Float = 0f,
+  val routeCruiseTasOverrideKt: Int? = null,
 ) {
   fun resolvedAutoRefreshInterval(): AutoRefreshInterval =
     AutoRefreshInterval.resolve(autoRefreshIntervalSeconds, autoRefreshIntervalMinutes)

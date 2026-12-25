@@ -43,7 +43,8 @@ object MetarTafDecoder {
   private val visMetersRegex = Regex("^(\\d{4})(N|NE|E|SE|S|SW|W|NW|NDV)?$")
   private val visSmRegex = Regex("^([PM]?\\d+(?:/\\d+)?)SM$")
   private val rvrRegex = Regex("^R(\\d{2}[LRC]?)/([PM]?)(\\d{4})(?:V([PM]?)(\\d{4}))?([UDN]?)$")
-  private val rwyStateRegex = Regex("^R(\\d{2}[LRC]?)/(CLRD|\\d{4})(\\d{2}|//)$")
+  private val rwyStateRegex = Regex("^R(\\d{2}[LRC]?)/(CLRD|[\\d/]{4})(\\d{2}|//)$")
+  private val rwyccTripletRegex = Regex("^([0-6])/([0-6])/([0-6])$")
   private val cloudRegex = Regex("^(FEW|SCT|BKN|OVC|VV)(\\d{3}|///)(CB|TCU)?$")
   private val tempDewRegex = Regex("^(M?\\d{2}|//)/(M?\\d{2}|//)$")
   private val tafTempRegex = Regex("^(TX|TN)(M?\\d{2})/(\\d{2})(\\d{2})Z$")
@@ -442,6 +443,19 @@ object MetarTafDecoder {
         visSmRegex.matches(token) -> decodeVisibilitySmToken(token, language)
         rvrRegex.matches(token) -> decodeRvrToken(token, language)
         rwyStateRegex.matches(token) -> decodeRunwayStateToken(token, language)
+        rwyccTripletRegex.matches(token) -> decodeRwyccTripletToken(token, language)
+        token == "SNOCLO" -> DecodedCodeItem(
+          rawCode = token,
+          category = pick(language, "Состояние ВПП", "Runway State", "UGZ ýagdaýy"),
+          shortValue = pick(language, "Аэродром закрыт из-за снега", "Aerodrome closed due to snow", "Gar sebäpli aerodrom ýapyk"),
+          fullExplanation = pick(
+            language,
+            "SNOCLO (Snow Closed) — аэродром закрыт для взлётов и посадок вследствие сильного снежного загрязнения или расчистки ВПП.",
+            "SNOCLO (Snow Closed) — aerodrome closed for operations due to heavy snow contamination or clearing.",
+            "SNOCLO (Snow Closed) — güýçli gar basmagy ýa-da zolagy arassalamak sebäpli aerodrom uçuş-gonuş üçin ýapyk.",
+          ),
+          severity = DecodedTokenSeverity.HAZARD,
+        )
         cloudRegex.matches(token) -> decodeCloudToken(token, language)
         token in setOf("NSC", "SKC", "CLR", "NCD") -> decodeSkyClearToken(token, language)
         tempDewRegex.matches(token) -> decodeTempDewToken(token, language)
@@ -816,6 +830,7 @@ object MetarTafDecoder {
           code == 93 -> pick(language, "торможение среднее (0.33)", "braking action medium (0.33)", "tormozlama ortaça (0.33)")
           code == 94 -> pick(language, "торможение выше среднего (0.38)", "braking medium-good (0.38)", "tormozlama ortadan gowy (0.38)")
           code == 95 -> pick(language, "торможение хорошее (0.45)", "braking action good (0.45)", "tormozlama gowy (0.45)")
+          code == 99 -> pick(language, "измерение сцепления недостоверно", "braking measurement unreliable", "sürtülme ölçegi ygtybarly däl")
           else -> pick(language, "код $frictionStr", "code $frictionStr", "kod $frictionStr")
         }
       }
@@ -844,18 +859,88 @@ object MetarTafDecoder {
       '7' -> pick(language, "лёд", "ice", "buz")
       '8' -> pick(language, "уплотнённый снег", "compacted/rolled snow", "dykyzlanan gar")
       '9' -> pick(language, "замёрзшие колеи/неровности", "frozen ruts/ridges", "doňan oýluklar")
-      else -> pick(language, "состояние не сообщается", "not reported", "habar berilmeýär")
+      else -> pick(language, "тип покрытия не сообщается", "deposit not reported", "örtük görnüşi habar berilmeýär")
     }
-    val severity = if (stateCode[0] in listOf('6', '7', '8', '9')) DecodedTokenSeverity.HAZARD else DecodedTokenSeverity.NORMAL
+    val extent = when (stateCode[1]) {
+      '1' -> pick(language, "покрытие ≤10%", "coverage ≤10%", "örtügi ≤10%")
+      '2' -> pick(language, "покрытие 11–25%", "coverage 11–25%", "örtügi 11–25%")
+      '5' -> pick(language, "покрытие 26–50%", "coverage 26–50%", "örtügi 26–50%")
+      '9' -> pick(language, "покрытие 51–100%", "coverage 51–100%", "örtügi 51–100%")
+      else -> pick(language, "площадь не указана", "coverage NR", "meýdany görkezilmedik")
+    }
+    val depthStr = stateCode.substring(2, 4)
+    val depthDesc = when (depthStr) {
+      "//" -> pick(language, "толщина не измерена", "depth NR", "galyňlygy ölçenmedik")
+      "00" -> pick(language, "толщина <1 мм", "depth <1 mm", "galyňlygy <1 mm")
+      "92" -> pick(language, "толщина 10 см", "depth 10 cm", "galyňlygy 10 sm")
+      "93" -> pick(language, "толщина 15 см", "depth 15 cm", "galyňlygy 15 sm")
+      "94" -> pick(language, "толщина 20 см", "depth 20 cm", "galyňlygy 20 sm")
+      "95" -> pick(language, "толщина 25 см", "depth 25 cm", "galyňlygy 25 sm")
+      "96" -> pick(language, "толщина 30 см", "depth 30 cm", "galyňlygy 30 sm")
+      "97" -> pick(language, "толщина 35 см", "depth 35 cm", "galyňlygy 35 sm")
+      "98" -> pick(language, "толщина ≥40 см", "depth ≥40 cm", "galyňlygy ≥40 sm")
+      "99" -> pick(language, "ВПП не эксплуатируется", "RWY closed / not operational", "UGZ işleýän däl")
+      else -> {
+        val mm = depthStr.toIntOrNull()
+        if (mm != null && mm in 1..90) {
+          pick(language, "толщина $mm мм", "depth $mm mm", "galyňlygy $mm mm")
+        } else {
+          pick(language, "толщина код $depthStr", "depth code $depthStr", "galyňlyk kody $depthStr")
+        }
+      }
+    }
+    val brakingNum = frictionStr.toIntOrNull()
+    val severity = when {
+      stateCode[0] in listOf('6', '7', '8', '9') || depthStr == "99" || brakingNum == 91 || brakingNum == 99 -> DecodedTokenSeverity.HAZARD
+      brakingNum != null && (brakingNum in 10..29 || brakingNum == 92) -> DecodedTokenSeverity.HAZARD
+      stateCode[0] in listOf('2', '3', '4', '5') || (brakingNum != null && (brakingNum in 30..39 || brakingNum == 93)) -> DecodedTokenSeverity.CAUTION
+      else -> DecodedTokenSeverity.NORMAL
+    }
     return DecodedCodeItem(
       rawCode = token,
       category = pick(language, "Состояние ВПП", "Runway State", "UGZ ýagdaýy"),
-      shortValue = "$rwyDesc: $deposit · $frictionDesc",
+      shortValue = "$rwyDesc: $deposit ($extent, $depthDesc) · $frictionDesc",
       fullExplanation = pick(
         language,
-        "$token — $rwyDesc: тип покрытия «$deposit», $frictionDesc.",
-        "$token — $rwyDesc: deposit '$deposit', $frictionDesc.",
-        "$token — $rwyDesc: örtük görnüşi «$deposit», $frictionDesc.",
+        "$token — $rwyDesc: покрытие «$deposit», $extent, $depthDesc, $frictionDesc.",
+        "$token — $rwyDesc: deposit '$deposit', $extent, $depthDesc, $frictionDesc.",
+        "$token — $rwyDesc: örtük «$deposit», $extent, $depthDesc, $frictionDesc.",
+      ),
+      severity = severity,
+    )
+  }
+
+  private fun decodeRwyccTripletToken(token: String, language: AppLanguage): DecodedCodeItem {
+    val m = rwyccTripletRegex.matchEntire(token)!!
+    val c1 = m.groupValues[1].toInt()
+    val c2 = m.groupValues[2].toInt()
+    val c3 = m.groupValues[3].toInt()
+    val worst = minOf(c1, c2, c3)
+    val label = { code: Int ->
+      when (code) {
+        6 -> pick(language, "Сухо (6)", "Dry (6)", "Gury (6)")
+        5 -> pick(language, "Хорошее (5)", "Good (5)", "Gowy (5)")
+        4 -> pick(language, "Выше средн. (4)", "Good-Med (4)", "Ortadan gowy (4)")
+        3 -> pick(language, "Среднее (3)", "Medium (3)", "Ortaça (3)")
+        2 -> pick(language, "Ниже средн. (2)", "Med-Poor (2)", "Ortadan pes (2)")
+        1 -> pick(language, "Плохое (1)", "Poor (1)", "Erbet (1)")
+        else -> pick(language, "Крайне плох. (0)", "Less than Poor (0)", "Örän erbet (0)")
+      }
+    }
+    val severity = when {
+      worst <= 2 -> DecodedTokenSeverity.HAZARD
+      worst <= 4 -> DecodedTokenSeverity.CAUTION
+      else -> DecodedTokenSeverity.NORMAL
+    }
+    return DecodedCodeItem(
+      rawCode = token,
+      category = pick(language, "Состояние ВПП (GRF)", "Runway State (GRF)", "UGZ ýagdaýy (GRF)"),
+      shortValue = "RWYCC $c1/$c2/$c3 · ${label(worst)}",
+      fullExplanation = pick(
+        language,
+        "$token — коды состояния ВПП по третям полосы (GRF/RCR): начало ${label(c1)}, середина ${label(c2)}, конец ${label(c3)}.",
+        "$token — ICAO GRF runway condition codes by third: TDZ ${label(c1)}, MID ${label(c2)}, END ${label(c3)}.",
+        "$token — zolagyň üç bölegi boýunça IKAO GRF/RCR kodlary: başy ${label(c1)}, ortasy ${label(c2)}, ahyry ${label(c3)}.",
       ),
       severity = severity,
     )
@@ -1300,6 +1385,12 @@ object MetarTafDecoder {
     items.firstOrNull { it.category.startsWith(catPress) || it.category.startsWith("Давление") || it.category.startsWith("Altimeter") || it.category.startsWith("Basyş") }?.let {
       val lbl = pick(language, "Давление:", "Pressure:", "Basyş:")
       sentences.add("$lbl ${it.shortValue}.")
+    }
+    val catRunway = pick(language, "Состояние ВПП", "Runway State", "UGZ ýagdaýy")
+    val rwyItems = items.filter { it.category.startsWith(catRunway) }
+    if (rwyItems.isNotEmpty()) {
+      val lbl = pick(language, "Состояние ВПП и сцепление:", "Runway state & braking:", "UGZ ýagdaýy we tormoz:")
+      sentences.add("$lbl ${rwyItems.joinToString("; ") { it.shortValue }}.")
     }
     val changeCount = items.count { it.category == catChange || it.category.startsWith(catFrom) }
     if (changeCount > 0) {

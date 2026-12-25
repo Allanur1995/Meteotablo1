@@ -344,7 +344,10 @@ object AndroidWeatherReportExporter {
         val cross = UnitConverter.convertWindFromKnots(abs(calc.crosswindKt), windUnit).toInt()
         val rvr = calc.rvrMeters?.let { "$it $elevUnit" } ?: "---"
         "$rwyWord ${calc.designator} (${String.format(Locale.US, "%03d", calc.headingDeg)}°): $headText $wUnitLabel · $crossWord $cross $wUnitLabel · RVR $rvr"
-      }
+      } + listOf(
+        "${LocalizationManager.pick(language, "Сцепление / покрытие", "Braking / Surface", "Tormoz / örtük")}: " +
+          WeatherReportFormatter.extractRunwayBrakingSummary(weather.rawMetar, payload.surfaceCondition, language),
+      )
       val rwyBoxH = 26f + rwyLines.size * 18f + 8f
       ensureSpace(rwyBoxH)
       val rwyRect = RectF(MARGIN_X, cursorY, PAGE_WIDTH - MARGIN_X, cursorY + rwyBoxH)

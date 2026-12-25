@@ -121,7 +121,7 @@ fun WeatherAbbreviationsScreen(
           ) {
             Icon(
               imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-              contentDescription = tr("Назад", "Back"),
+              contentDescription = tr("Назад", "Back", "Yza"),
               tint = palette.textPrimary,
             )
           }
@@ -136,15 +136,16 @@ fun WeatherAbbreviationsScreen(
           Spacer(modifier = Modifier.size(6.dp))
           Column {
             Text(
-              text = tr("Справочник сокращений METAR / TAF", "METAR / TAF Abbreviations Glossary"),
+              text = tr("Справочник сокращений METAR / TAF", "METAR / TAF Abbreviations Glossary", "METAR / TAF gysgaltmalar sözlügi"),
               color = palette.textPrimary,
               fontSize = 15.5.sp,
               fontWeight = FontWeight.Bold,
             )
             Text(
               text = tr(
-                "Явления погоды, облачность, видимость RVR и группы прогноза",
-                "Weather phenomena, cloud cover, RVR visibility, and forecast groups",
+                "Явления погоды, облачность, RVR, состояние ВПП и торможение",
+                "Weather, clouds, RVR, runway state & braking action",
+                "Howa hadysalary, bulut, RVR, UGZ ýagdaýy we tormoz koeffisiyenti",
               ),
               color = palette.textSecondary,
               fontSize = 11.sp,
@@ -186,7 +187,7 @@ fun WeatherAbbreviationsScreen(
           leadingIcon = {
             Icon(
               imageVector = Icons.Filled.Search,
-              contentDescription = tr("Поиск сокращения", "Search abbreviation"),
+              contentDescription = tr("Поиск сокращения", "Search abbreviation", "Gysgaltma gözle"),
               tint = palette.textSecondary,
             )
           },
@@ -200,7 +201,7 @@ fun WeatherAbbreviationsScreen(
               ) {
                 Icon(
                   imageVector = Icons.Filled.Clear,
-                  contentDescription = tr("Очистить поиск", "Clear search"),
+                  contentDescription = tr("Очистить поиск", "Clear search", "Gözlegi arassala"),
                   tint = palette.textSecondary,
                 )
               }
@@ -209,8 +210,9 @@ fun WeatherAbbreviationsScreen(
           placeholder = {
             Text(
               text = tr(
-                "Поиск: TS, FG, BKN, CAVOK, BECMG, гроза, туман…",
-                "Search: TS, FG, BKN, CAVOK, BECMG, storm, fog…",
+                "Поиск: TS, FG, CLRD, RWYCC, торможение, КСц, 91…",
+                "Search: TS, FG, CLRD, RWYCC, braking, friction, 91…",
+                "Gözle: TS, FG, CLRD, RWYCC, tormoz, sürtülme, 91…",
               ),
               fontSize = 12.5.sp,
             )
@@ -267,7 +269,7 @@ fun WeatherAbbreviationsScreen(
             .padding(24.dp),
         ) {
           Text(
-            text = tr("Ничего не найдено по запросу «$query»", "Nothing found for «$query»"),
+            text = tr("Ничего не найдено по запросу «$query»", "Nothing found for «$query»", "«$query» boýunça hiç zat tapylmady"),
             color = palette.textSecondary,
             fontSize = 14.sp,
             fontWeight = FontWeight.Medium,
@@ -365,12 +367,12 @@ private fun AbbreviationEntryCard(
         ) {
           Icon(
             imageVector = Icons.Filled.WarningAmber,
-            contentDescription = tr("Опасное явление", "Hazardous phenomenon"),
+            contentDescription = tr("Опасное явление", "Hazardous phenomenon", "Howply hadysa"),
             tint = palette.tailwindNegative,
             modifier = Modifier.size(12.dp),
           )
           Text(
-            text = tr("ОПАСНО / СМУ", "HAZARD / IMC"),
+            text = tr("ОПАСНО / СМУ", "HAZARD / IMC", "HOWPLY"),
             color = palette.tailwindNegative,
             fontSize = 9.5.sp,
             fontWeight = FontWeight.ExtraBold,
@@ -397,7 +399,7 @@ private fun AbbreviationEntryCard(
           .padding(horizontal = 8.dp, vertical = 5.dp),
       ) {
         Text(
-          text = tr("Пример:", "Example:"),
+          text = tr("Пример:", "Example:", "Mysal:"),
           color = palette.textMuted,
           fontSize = 10.5.sp,
           fontWeight = FontWeight.SemiBold,

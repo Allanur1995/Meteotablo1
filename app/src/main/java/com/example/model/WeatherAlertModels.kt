@@ -27,18 +27,19 @@ enum class AircraftTypePreset(
   val id: String,
   val displayName: String,
   val defaultMaxCrosswindKt: Int,
+  val defaultCruiseTasKt: Int,
 ) {
-  CESSNA_172("CESSNA_172", "Cessna 172", 15),
-  AN_2("AN_2", "Ан-2", 16),
-  PIPER_PA28("PIPER_PA28", "Piper PA-28", 17),
-  BEECH_KING_AIR("BEECH_KING_AIR", "King Air 350", 25),
-  ATR_72("ATR_72", "ATR 72 / Ан-24", 35),
-  B737("B737", "B737", 35),
-  B738("B738", "B738", 36),
-  B773("B773", "B773", 38),
-  A320_B737("A320_B737", "A320 / B737", 38),
-  B777_WIDE("B777_WIDE", "B777 / A330", 40),
-  CUSTOM("CUSTOM", "Свой тип ВС", 20);
+  CESSNA_172("CESSNA_172", "Cessna 172", 15, 115),
+  AN_2("AN_2", "Ан-2", 16, 105),
+  PIPER_PA28("PIPER_PA28", "Piper PA-28", 17, 120),
+  BEECH_KING_AIR("BEECH_KING_AIR", "King Air 350", 25, 280),
+  ATR_72("ATR_72", "ATR 72 / Ан-24", 35, 270),
+  B737("B737", "B737", 35, 445),
+  B738("B738", "B738", 36, 450),
+  B773("B773", "B773", 38, 490),
+  A320_B737("A320_B737", "A320 / B737", 38, 450),
+  B777_WIDE("B777_WIDE", "B777 / A330", 40, 490),
+  CUSTOM("CUSTOM", "Свой тип ВС", 20, 250);
 
   fun localizedDisplayName(isEnglish: Boolean): String =
     localizedDisplayName(if (isEnglish) AppLanguage.EN else AppLanguage.RU)
@@ -134,6 +135,9 @@ data class WeatherAlertConfig(
   val minRwyccAlert: Int = 3,
   val snowtamAlertsEnabled: Boolean = true,
   val alertSoundEnabled: Boolean = false,
+  val qnhDropThresholdHpa: Int = 3,
+  val windShiftThresholdDeg: Int = 45,
+  val gustSpreadThresholdKt: Int = 10,
 ) {
   fun resolvedVfrMonitoredIcaos(favoriteIcaos: List<String>): List<String> {
     val source = if (vfrMonitorAllFavorites) favoriteIcaos else vfrMonitoredIcaos
@@ -169,6 +173,10 @@ data class WeatherAlertConfig(
     val limit = effectiveMaxCrosswindKt() + 0.05
     return crosswindKt > limit || (gustCrosswindKt != null && gustCrosswindKt > limit)
   }
+
+  fun resolvedCruiseTasKt(overrideTasKt: Int? = null): Int =
+    overrideTasKt?.coerceIn(SavedRoute.MIN_TAS_KT, SavedRoute.MAX_TAS_KT)
+      ?: AircraftTypePreset.fromId(aircraftTypeId).defaultCruiseTasKt
 }
 
 data class FavoriteWeatherSnapshot(

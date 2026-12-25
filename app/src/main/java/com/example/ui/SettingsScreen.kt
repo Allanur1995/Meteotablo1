@@ -57,8 +57,8 @@ import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Visibility
-import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.filled.WbSunny
 import androidx.compose.material3.Button
@@ -66,6 +66,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -167,6 +168,8 @@ fun SettingsScreen(
   keepScreenAwake: Boolean = false,
   onToggleAutoThemeBySun: (Boolean) -> Unit = {},
   onToggleKeepScreenAwake: (Boolean) -> Unit = {},
+  cockpitDimLevel: Float = 0f,
+  onCockpitDimLevelChange: (Float) -> Unit = {},
   modifier: Modifier = Modifier,
   autoRefreshIntervalSeconds: Int = 0,
 ) {
@@ -907,7 +910,7 @@ fun SettingsScreen(
             modifier = Modifier.weight(1f),
           ) {
             Icon(
-              imageVector = Icons.Filled.VolumeUp,
+              imageVector = Icons.AutoMirrored.Filled.VolumeUp,
               contentDescription = tr("Звуковой сигнал тревоги", "Alert sound chime", "Duýduryş ses signaly"),
               tint = if (alertConfig.alertSoundEnabled) palette.metarAmber else palette.textMuted,
               modifier = Modifier.size(18.dp),
@@ -1906,6 +1909,76 @@ fun SettingsScreen(
             checked = keepScreenAwake,
             onCheckedChange = onToggleKeepScreenAwake,
             modifier = Modifier.testTag("settings_keep_awake_switch"),
+          )
+        }
+
+        // Night Cockpit Screen Dimmer Slider (0%–70%)
+        val dimPercent = (cockpitDimLevel.coerceIn(0f, 0.70f) * 100f).roundToInt()
+        Column(
+          verticalArrangement = Arrangement.spacedBy(4.dp),
+          modifier = Modifier
+            .fillMaxWidth()
+            .background(palette.secondaryFieldBackground, RoundedCornerShape(4.dp))
+            .border(1.dp, palette.border, RoundedCornerShape(4.dp))
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        ) {
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+              modifier = Modifier.weight(1f),
+            ) {
+              Icon(
+                imageVector = Icons.Filled.DarkMode,
+                contentDescription = tr("Затемнение экрана кабины", "Night cockpit screen dimmer", "Gijeki kabina ekran kölegesi"),
+                tint = if (dimPercent > 0) palette.metarAmber else palette.textMuted,
+                modifier = Modifier.size(18.dp),
+              )
+              Column {
+                Text(
+                  text = tr(
+                    "Затемнение экрана (ночная кабина)",
+                    "Night Cockpit Screen Dimmer",
+                    "Ekran garaňkylatmak (gijeki kabina)",
+                  ),
+                  color = palette.textPrimary,
+                  fontSize = 12.5.sp,
+                  fontWeight = FontWeight.Bold,
+                )
+                Text(
+                  text = tr(
+                    "Снижает яркость поверх всего приложения без системных прав",
+                    "Dims the entire board for night operations (0–70%)",
+                    "Gijeki iş üçin ähli ekrany ýumşak garaňkyladýar (0–70%)",
+                  ),
+                  color = palette.textSecondary,
+                  fontSize = 10.5.sp,
+                )
+              }
+            }
+            Text(
+              text = "$dimPercent%",
+              color = if (dimPercent > 0) palette.metarAmber else palette.textSecondary,
+              fontSize = 12.5.sp,
+              fontFamily = FontFamily.Monospace,
+              fontWeight = FontWeight.ExtraBold,
+              modifier = Modifier.testTag("cockpit_dimmer_value_label"),
+            )
+          }
+          Slider(
+            value = cockpitDimLevel.coerceIn(0f, 0.70f),
+            onValueChange = { raw ->
+              val snapped = (raw * 20f).roundToInt() / 20f
+              onCockpitDimLevelChange(snapped.coerceIn(0f, 0.70f))
+            },
+            valueRange = 0f..0.70f,
+            modifier = Modifier
+              .fillMaxWidth()
+              .testTag("cockpit_dimmer_slider"),
           )
         }
       }
