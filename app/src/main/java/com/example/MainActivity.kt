@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -51,6 +52,7 @@ import com.example.ui.MeteoTabloScreen
 import com.example.ui.MeteotabloSplashScreen
 import com.example.ui.theme.MeteoTabloTheme
 import com.example.viewmodel.MeteoViewModel
+import com.example.widget.WidgetSnapshotStore
 
 class MainActivity : ComponentActivity() {
   private val pendingAlertIcao = mutableStateOf<String?>(null)
@@ -122,6 +124,55 @@ class MainActivity : ComponentActivity() {
         if (!target.isNullOrBlank()) {
           meteotabloViewModel.openAlertStation(target)
           pendingAlertIcao.value = null
+        }
+      }
+
+      LaunchedEffect(
+        uiState.station.icao,
+        uiState.weather.rawMetar,
+        uiState.weather.observationTimeUtc,
+        uiState.primaryRunwayCalc.crosswindKt,
+        uiState.alertConfig.crosswindWarningEnabled,
+        uiState.alertConfig.maxCrosswindKt,
+        uiState.alertConfig.runwaySurfaceConditionId,
+        uiState.windUnit,
+        uiState.pressureUnit,
+        uiState.appLanguage,
+        uiState.themeMode,
+      ) {
+        val xwAlert = uiState.alertConfig.isCrosswindExceeded(
+          crosswindKt = uiState.primaryRunwayCalc.crosswindKt,
+          gustCrosswindKt = uiState.weather.wind.gustKt?.toDouble(),
+        )
+        WidgetSnapshotStore.saveAndRefresh(
+          context = applicationContext,
+          station = uiState.station,
+          weather = uiState.weather,
+          windUnit = uiState.windUnit,
+          pressureUnit = uiState.pressureUnit,
+          language = uiState.appLanguage,
+          crosswindAlert = xwAlert,
+          themeMode = uiState.themeMode,
+        )
+      }
+
+      LaunchedEffect(uiState.keepScreenAwake) {
+        runCatching {
+          if (uiState.keepScreenAwake) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+          } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+          }
+        }.onFailure {
+          CrashReporter.recordNonFatal("keep_screen_on_flag", it)
+        }
+      }
+
+      LaunchedEffect(uiState.autoThemeBySun, uiState.station.icao, uiState.station.latitude, uiState.station.longitude, uiState.preferredNightTheme) {
+        if (!uiState.autoThemeBySun) return@LaunchedEffect
+        while (true) {
+          meteotabloViewModel.applySunBasedThemeIfEnabled()
+          delay(60_000L)
         }
       }
 

@@ -2238,6 +2238,538 @@ class NewFeaturesTest {
     assertEquals("26", vm.uiState.value.primaryRunwayCalc.designator)
     assertEquals(263, vm.uiState.value.primaryRunwayCalc.headingDeg)
   }
+
+  @Test
+  fun unifiedHubFiltersByCategoryAndShowsFlightOpsAndPdfBriefActions() {
+    val vm = MeteoViewModel(
+      unitPreferencesStorage = InMemoryUnitPreferencesStorage(),
+      autoFetch = false,
+    )
+    vm.selectStation("UTAM")
+
+    composeTestRule.setContent {
+      MeteoTabloTheme(isNightMode = false) {
+        androidx.compose.foundation.layout.Box(modifier = Modifier.size(920.dp, 540.dp)) {
+          MeteoTabloScreen(viewModel = vm, onFullscreenChanged = {})
+        }
+      }
+    }
+    composeTestRule.waitForIdle()
+
+    composeTestRule.onNodeWithTag("toolbar_quick_share_button").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("toolbar_sections_button").performClick()
+    composeTestRule.waitForIdle()
+
+    composeTestRule.onNodeWithTag("sections_hub_dialog").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("sections_hub_category_tabs").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("sections_hub_tab_briefing_ai").performClick()
+    composeTestRule.waitForIdle()
+
+    composeTestRule.onNodeWithTag("sections_hub_flight_ops_button").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("sections_hub_notam_button").performScrollTo().assertIsDisplayed()
+
+    composeTestRule.onNodeWithTag("sections_hub_tab_export_system").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("sections_hub_shift_brief_pdf_button").performScrollTo().assertIsDisplayed()
+  }
+
+  @Test
+  fun favoriteAirportsStripDisplaysFavoritesAndSwitchesStationOnTap() {
+    val vm = MeteoViewModel(
+      unitPreferencesStorage = InMemoryUnitPreferencesStorage(),
+      autoFetch = false,
+    )
+    vm.addFavorite("UTAA")
+    vm.addFavorite("UTAT")
+    vm.selectStation("UTAM")
+
+    composeTestRule.setContent {
+      MeteoTabloTheme(isNightMode = false) {
+        androidx.compose.foundation.layout.Box(modifier = Modifier.size(920.dp, 540.dp)) {
+          MeteoTabloScreen(viewModel = vm, onFullscreenChanged = {})
+        }
+      }
+    }
+    composeTestRule.waitForIdle()
+
+    composeTestRule.onNodeWithTag("favorite_airports_strip").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("favorite_airport_chip_UTAA").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("favorite_airport_chip_UTAT").performClick()
+    composeTestRule.waitForIdle()
+
+    assertEquals("UTAT", vm.uiState.value.station.icao)
+  }
+
+  @Test
+  fun weatherChangeDetectorAlertsOnCrosswindBreachAndImcDropInTurkmenAndEnglish() {
+    val utam = AirportCatalog.findKnown("UTAM")!!
+    val config = WeatherAlertConfig(
+      enabled = true,
+      crosswindWarningEnabled = true,
+      maxCrosswindKt = 15,
+      vfrAlertsEnabled = false,
+    )
+    val calmPrev = AviationWeatherParser.parse(
+      rawMetarInput = "METAR UTAM 180500Z 35008KT 9999 CAVOK 20/08 Q1016",
+      rawTafInput = "",
+      station = utam,
+      sourceLabel = "TEST",
+    )
+    val prevSnap = com.example.domain.WeatherChangeDetector.toSnapshot(calmPrev)
+
+    // Crosswind 270° at 24 kt against 354/174 => ~23.9 kt (> 15 kt limit) + vis 1200m FG OVC003 (IFR/IMC)
+    val badCurrent = AviationWeatherParser.parse(
+      rawMetarInput = "METAR UTAM 180600Z 27024KT 1200 FG OVC003 16/14 Q1010",
+      rawTafInput = "",
+      station = utam,
+      sourceLabel = "TEST",
+    )
+
+    val tkResult = com.example.domain.WeatherChangeDetector.evaluate(
+      station = utam,
+      previous = prevSnap,
+      current = badCurrent,
+      config = config,
+      language = com.example.model.AppLanguage.TK,
+    )
+    org.junit.Assert.assertNotNull(tkResult.alert)
+    assertEquals(com.example.model.WeatherAlertSeverity.CRITICAL, tkResult.alert!!.severity)
+    assertTrue(tkResult.alert!!.summary.contains("Gapdal", ignoreCase = true))
+    assertTrue(tkResult.alert!!.summary.contains("IFR", ignoreCase = true))
+
+    val enResult = com.example.domain.WeatherChangeDetector.evaluate(
+      station = utam,
+      previous = prevSnap,
+      current = badCurrent,
+      config = config,
+      language = com.example.model.AppLanguage.EN,
+    )
+    org.junit.Assert.assertNotNull(enResult.alert)
+    assertTrue(enResult.alert!!.summary.contains("Crosswind", ignoreCase = true))
+    assertTrue(enResult.alert!!.summary.contains("IFR", ignoreCase = true))
+  }
+
+  @Test
+  fun widgetSnapshotStorePersistsAndReloadsMetarAndQnh() {
+    val ctx = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+    val utam = AirportCatalog.findKnown("UTAM")!!
+    val weather = AviationWeatherParser.parse(
+      rawMetarInput = "METAR UTAM 180700Z 35012KT 9999 FEW030 22/07 Q1021",
+      rawTafInput = "",
+      station = utam,
+      sourceLabel = "TEST",
+      language = com.example.model.AppLanguage.TK,
+    )
+
+    val snap = com.example.widget.WidgetSnapshotStore.buildSnapshot(
+      station = utam,
+      weather = weather,
+      windUnit = WindSpeedUnit.KT,
+      pressureUnit = PressureUnit.HPA,
+      language = com.example.model.AppLanguage.TK,
+      crosswindAlert = false,
+    )
+    com.example.widget.WidgetSnapshotStore.save(ctx, snap)
+
+    val loaded = com.example.widget.WidgetSnapshotStore.load(ctx)
+    org.junit.Assert.assertNotNull(loaded)
+    assertEquals("UTAM", loaded!!.icao)
+    assertEquals("VFR", loaded.categoryCode)
+    assertTrue(loaded.qnhText.contains("1021"))
+    assertTrue(loaded.windText.contains("350° 12"))
+  }
+
+  @Test
+  fun pdfShiftBriefingExporterProducesValidPdfBytesInTurkmen() {
+    val vm = MeteoViewModel(
+      unitPreferencesStorage = InMemoryUnitPreferencesStorage(),
+      autoFetch = false,
+    )
+    vm.selectStation("UTAM")
+    vm.applyCustomMetar(
+      rawMetar = "METAR UTAM 180800Z 02010KT 9999 SCT035 23/08 Q1018",
+      rawTaf = "TAF UTAM 180700Z 1806/1906 02012KT 9999 SCT035",
+    )
+    val state = vm.uiState.value
+    val payload = com.example.domain.WeatherExportPayload(
+      station = state.station,
+      weather = state.weather,
+      primaryRunwayCalc = state.primaryRunwayCalc,
+      reciprocalRunwayCalc = state.reciprocalRunwayCalc,
+      windUnit = state.windUnit,
+      pressureUnit = state.pressureUnit,
+      windTrend = state.windTrend,
+      qnhTrend24h = state.qnhTrend24h,
+      weatherHistory24h = state.weatherHistory24h,
+    )
+    val out = java.io.ByteArrayOutputStream()
+    com.example.export.AndroidWeatherReportExporter.writePdfSummary(
+      outputStream = out,
+      payload = payload,
+      language = com.example.model.AppLanguage.TK,
+    )
+    val pdfBytes = out.toByteArray()
+    assertTrue(pdfBytes.size > 100)
+    assertTrue(String(pdfBytes.copyOfRange(0, 8), Charsets.US_ASCII).startsWith("%PDF-"))
+  }
+
+  @Test
+  fun metarStalenessHelperClassifiesFreshAgingAndStaleWithLocalization() {
+    val utcCal = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC")).apply {
+      set(2026, java.util.Calendar.DECEMBER, 15, 12, 0, 0)
+      set(java.util.Calendar.MILLISECOND, 0)
+    }
+    val now = utcCal.timeInMillis
+
+    val fresh = com.example.domain.MetarStalenessHelper.evaluate("11:45Z", "METAR UTAM 151145Z 06008KT CAVOK=", now)
+    assertEquals(15, fresh.ageMinutes)
+    assertEquals(com.example.domain.MetarFreshness.FRESH, fresh.freshness)
+    assertEquals("15m", fresh.shortLabel(com.example.model.AppLanguage.EN))
+
+    val aging = com.example.domain.MetarStalenessHelper.evaluate("11:10Z", "METAR UTAM 151110Z 06008KT CAVOK=", now)
+    assertEquals(50, aging.ageMinutes)
+    assertEquals(com.example.domain.MetarFreshness.AGING, aging.freshness)
+    assertTrue(aging.shortLabel(com.example.model.AppLanguage.RU).contains("Уст."))
+    assertTrue(aging.shortLabel(com.example.model.AppLanguage.TK).contains("Köne"))
+
+    val stale = com.example.domain.MetarStalenessHelper.evaluate("10:00Z", "METAR UTAM 151000Z 06008KT CAVOK=", now)
+    assertEquals(120, stale.ageMinutes)
+    assertEquals(com.example.domain.MetarFreshness.STALE, stale.freshness)
+    assertTrue(stale.shortLabel(com.example.model.AppLanguage.EN).contains("STALE"))
+    assertTrue(stale.shortLabel(com.example.model.AppLanguage.TK).contains("KÖNE!"))
+
+    val unknown = com.example.domain.MetarStalenessHelper.evaluate("--:--Z", "", now)
+    assertEquals(com.example.domain.MetarFreshness.UNKNOWN, unknown.freshness)
+  }
+
+  @Test
+  fun tafTimelineHelperBuildsColorCodedSegmentsAndChangeBadges() {
+    val rawTaf = "TAF UTAM 130430Z 1306/1406 11014KT 9999 SCT030 TEMPO 1306/1312 08016KT 4000 BR BECMG 1312/1318 06012G26KT 1000 FG OVC003="
+    val decoded = com.example.domain.TafParser.parse(
+      rawTafInput = rawTaf,
+      windUnit = com.example.model.WindSpeedUnit.KT,
+      language = com.example.model.AppLanguage.EN,
+    )
+    val segments = com.example.domain.TafTimelineHelper.buildTimelineSegments(decoded, com.example.model.AppLanguage.EN)
+    assertTrue(segments.size >= 3)
+    assertEquals(com.example.domain.FlightCategory.VFR, segments.first().category)
+    assertTrue(segments.any { it.changeType == com.example.model.TafChangeType.TEMPO && it.category == com.example.domain.FlightCategory.MVFR })
+    assertTrue(segments.any { it.changeType == com.example.model.TafChangeType.BECMG && it.category == com.example.domain.FlightCategory.IFR && it.isHazardous })
+
+    val blocks = com.example.domain.TafTimelineHelper.buildHourlyBlocks(decoded, com.example.model.AppLanguage.TK)
+    assertEquals(segments.size, blocks.size)
+  }
+
+  @Test
+  fun weatherAlertConfigPersistsAlertSoundEnabledFlag() {
+    val original = com.example.model.WeatherAlertConfig(
+      enabled = true,
+      maxCrosswindKt = 24,
+      alertSoundEnabled = true,
+    )
+    val json = com.example.data.WeatherAlertSerializer.configToJson(original)
+    val restored = com.example.data.WeatherAlertSerializer.configFromJson(json)
+    assertEquals(true, restored.alertSoundEnabled)
+    assertEquals(24, restored.maxCrosswindKt)
+
+    val defaultFromEmpty = com.example.data.WeatherAlertSerializer.configFromJson("""{"enabled":true}""")
+    assertEquals(false, defaultFromEmpty.alertSoundEnabled)
+  }
+
+  @Test
+  fun widgetSnapshotStorePersistsCockpitThemeMode() {
+    val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+    val station = com.example.data.AirportCatalog.findOrDefault("UTAM")
+    val weather = com.example.domain.AviationWeatherParser.parse(
+      rawMetarInput = "METAR UTAM 130500Z 06008KT 9999 FEW030 22/10 Q1018 NOSIG=",
+      rawTafInput = "",
+      station = station,
+      sourceLabel = "test",
+    )
+
+    com.example.model.CockpitThemeMode.entries.forEach { mode ->
+      val snap = com.example.widget.WidgetSnapshotStore.buildSnapshot(
+        station = station,
+        weather = weather,
+        windUnit = com.example.model.WindSpeedUnit.KT,
+        pressureUnit = com.example.model.PressureUnit.HPA,
+        language = com.example.model.AppLanguage.EN,
+        crosswindAlert = false,
+        themeMode = mode,
+      )
+      com.example.widget.WidgetSnapshotStore.save(context, snap)
+      val loaded = com.example.widget.WidgetSnapshotStore.load(context)
+      org.junit.Assert.assertNotNull(loaded)
+      assertEquals(mode.id, loaded?.themeModeId)
+    }
+  }
+
+  @Test
+  fun backupManagerRoundTripsJsonAndRejectsInvalidPayload() {
+    val vm = MeteoViewModel(autoFetch = false)
+    vm.addFavorite("OMDB", selectAfterAdd = false)
+    vm.addRunwayPair("12L", 122)
+    vm.setThemeMode(com.example.model.CockpitThemeMode.NIGHT_RED)
+    vm.setAppLanguage(com.example.model.AppLanguage.TK)
+    vm.updateAlertConfig(
+      vm.uiState.value.alertConfig.copy(
+        maxCrosswindKt = 19,
+        alertSoundEnabled = true,
+      ),
+    )
+
+    val exportedJson = vm.exportBackupJson()
+    assertTrue(exportedJson.contains("meteotablo_backup"))
+
+    val freshVm = MeteoViewModel(autoFetch = false)
+    val importResult = freshVm.importBackupJson(exportedJson)
+    assertTrue(importResult.isSuccess)
+    val summary = importResult.getOrThrow()
+    assertTrue(summary.favoritesCount >= 1)
+    assertTrue(summary.customRunwayAirportsCount >= 1)
+
+    val restoredState = freshVm.uiState.value
+    assertTrue("OMDB" in restoredState.favoriteIcaos)
+    assertEquals(com.example.model.CockpitThemeMode.NIGHT_RED, restoredState.themeMode)
+    assertEquals(com.example.model.AppLanguage.TK, restoredState.appLanguage)
+    assertEquals(19, restoredState.alertConfig.maxCrosswindKt)
+    assertEquals(true, restoredState.alertConfig.alertSoundEnabled)
+    assertTrue(restoredState.station.runways.any { it.primaryDesignator == "12L" && it.primaryHeadingDeg == 122 })
+
+    assertTrue(freshVm.importBackupJson("").isFailure)
+    assertTrue(freshVm.importBackupJson("{not json").isFailure)
+    assertTrue(freshVm.importBackupJson("""{"app":"other_app","version":1}""").isFailure)
+    assertTrue(freshVm.importBackupJson("""{"app":"meteotablo_backup","version":99}""").isFailure)
+  }
+
+  @Test
+  fun runwaySafetyMatrixRanksLowestCrosswindAndHeadwindFirst() {
+    val station = com.example.data.AirportCatalog.findOrDefault("UTAM") // 35L/17R (354/174)
+    val weather = com.example.domain.AviationWeatherParser.parse(
+      rawMetarInput = "METAR UTAM 130500Z 36015KT 9999 FEW030 22/10 Q1018 NOSIG=",
+      rawTafInput = "",
+      station = station,
+      sourceLabel = "test",
+    )
+    val config = com.example.model.WeatherAlertConfig(maxCrosswindKt = 20)
+    val rows = com.example.domain.RunwaySafetyMatrixHelper.rankRunwayEnds(station, weather, config)
+    assertTrue(rows.size >= 2)
+    assertTrue(rows.first().isBest)
+    assertEquals(1, rows.first().rank)
+    assertTrue(rows.first().headwindKt > 0.0)
+    assertEquals(com.example.domain.RunwaySafetyStatus.SAFE, rows.first().status)
+
+    // Strong pure crosswind (085° @ 28G35kt vs 354°/174°) must flag EXCEEDED
+    val crossWx = com.example.domain.AviationWeatherParser.parse(
+      rawMetarInput = "METAR UTAM 130500Z 08528G35KT 9999 FEW030 22/10 Q1018 NOSIG=",
+      rawTafInput = "",
+      station = station,
+      sourceLabel = "test",
+    )
+    val xwRows = com.example.domain.RunwaySafetyMatrixHelper.rankRunwayEnds(station, crossWx, config)
+    assertEquals(com.example.domain.RunwaySafetyStatus.EXCEEDED, xwRows.first().status)
+    assertTrue(xwRows.first().safetyMarginKt < 0.0)
+  }
+
+  @Test
+  fun solarCalculatorDetectsDayAndNightAndViewModelPersistsAutoThemeAndKeepAwake() {
+    // UTAM ~ 37.6N, 61.9E -> 07:00 UTC is daytime, 19:00 UTC is nighttime in December
+    val dayCal = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC")).apply {
+      set(2026, java.util.Calendar.DECEMBER, 15, 7, 0, 0)
+    }
+    val nightCal = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC")).apply {
+      set(2026, java.util.Calendar.DECEMBER, 15, 19, 0, 0)
+    }
+    assertTrue(com.example.domain.SolarCalculator.isDaytimeUtc(37.62, 61.90, dayCal.timeInMillis))
+    assertTrue(!com.example.domain.SolarCalculator.isDaytimeUtc(37.62, 61.90, nightCal.timeInMillis))
+
+    val vm = MeteoViewModel(autoFetch = false)
+    vm.setThemeMode(com.example.model.CockpitThemeMode.NIGHT_DARK_BLUE)
+    vm.setAutoThemeBySun(enabled = true, nowMillis = dayCal.timeInMillis)
+    assertEquals(true, vm.uiState.value.autoThemeBySun)
+    assertEquals(com.example.model.CockpitThemeMode.DAY, vm.uiState.value.themeMode)
+
+    vm.applySunBasedThemeIfEnabled(nowMillis = nightCal.timeInMillis)
+    assertEquals(com.example.model.CockpitThemeMode.NIGHT_DARK_BLUE, vm.uiState.value.themeMode)
+
+    vm.setKeepScreenAwake(true)
+    assertEquals(true, vm.uiState.value.keepScreenAwake)
+
+    val json = vm.exportBackupJson()
+    val restoredVm = MeteoViewModel(autoFetch = false)
+    assertTrue(restoredVm.importBackupJson(json).isSuccess)
+    assertEquals(true, restoredVm.uiState.value.autoThemeBySun)
+    assertEquals(true, restoredVm.uiState.value.keepScreenAwake)
+  }
+
+  @Test
+  fun runwaySurfaceConditionDeratesCrosswindLimitAndPersistsInSerializer() {
+    val baseConfig = com.example.model.WeatherAlertConfig(
+      crosswindWarningEnabled = true,
+      maxCrosswindKt = 25,
+      runwaySurfaceConditionId = com.example.model.RunwaySurfaceCondition.DRY.id,
+    )
+    assertEquals(25.0, baseConfig.effectiveMaxCrosswindKt(), 0.01)
+    assertTrue(!baseConfig.isCrosswindExceeded(18.0))
+
+    val wetConfig = baseConfig.copy(runwaySurfaceConditionId = com.example.model.RunwaySurfaceCondition.WET.id)
+    assertEquals(20.0, wetConfig.effectiveMaxCrosswindKt(), 0.01)
+    assertTrue(!wetConfig.isCrosswindExceeded(18.0))
+    assertTrue(wetConfig.isCrosswindExceeded(21.0))
+
+    val snowConfig = baseConfig.copy(runwaySurfaceConditionId = com.example.model.RunwaySurfaceCondition.SLUSH_SNOW.id)
+    assertEquals(15.0, snowConfig.effectiveMaxCrosswindKt(), 0.01)
+    assertTrue(snowConfig.isCrosswindExceeded(18.0))
+
+    val iceConfig = baseConfig.copy(runwaySurfaceConditionId = com.example.model.RunwaySurfaceCondition.ICE.id)
+    assertEquals(10.0, iceConfig.effectiveMaxCrosswindKt(), 0.01)
+    assertTrue(iceConfig.isCrosswindExceeded(11.0))
+
+    val serialized = com.example.data.WeatherAlertSerializer.configToJson(snowConfig)
+    val restored = com.example.data.WeatherAlertSerializer.configFromJson(serialized)
+    assertEquals(com.example.model.RunwaySurfaceCondition.SLUSH_SNOW, restored.resolvedSurfaceCondition())
+
+    val station = com.example.data.AirportCatalog.findOrDefault("UTAM")
+    val moderateCrossWx = com.example.domain.AviationWeatherParser.parse(
+      rawMetarInput = "METAR UTAM 130500Z 08418KT 9999 FEW030 22/10 Q1018 NOSIG=",
+      rawTafInput = "",
+      station = station,
+      sourceLabel = "test",
+    )
+    val dryBest = com.example.domain.RunwaySafetyMatrixHelper.bestRunway(station, moderateCrossWx, baseConfig)!!
+    val snowBest = com.example.domain.RunwaySafetyMatrixHelper.bestRunway(station, moderateCrossWx, snowConfig)!!
+    assertEquals(com.example.domain.RunwaySafetyStatus.SAFE, dryBest.status)
+    assertEquals(com.example.domain.RunwaySafetyStatus.EXCEEDED, snowBest.status)
+  }
+
+  @Test
+  fun solarCalculatorComputesDaylightProgressAndCountdown() {
+    val middayUtc = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC")).apply {
+      set(2026, java.util.Calendar.JUNE, 21, 8, 0, 0)
+    }
+    val midnightUtc = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC")).apply {
+      set(2026, java.util.Calendar.JUNE, 21, 20, 0, 0)
+    }
+    val dayProg = com.example.domain.SolarCalculator.computeDaylightProgress(37.62, 61.90, middayUtc.timeInMillis)
+    assertTrue(dayProg.isDaytime)
+    assertTrue(dayProg.progress in 0.25f..0.75f)
+    assertTrue(dayProg.sunriseUtc.endsWith("Z"))
+    assertTrue(dayProg.sunsetUtc.endsWith("Z"))
+    assertTrue(dayProg.remainingMinutes > 0)
+
+    val nightProg = com.example.domain.SolarCalculator.computeDaylightProgress(37.62, 61.90, midnightUtc.timeInMillis)
+    assertTrue(!nightProg.isDaytime)
+    assertTrue(nightProg.remainingFormatted().isNotBlank())
+  }
+
+  @Test
+  fun viewModelManagesShiftLogbookNotesAndClear() {
+    val vm = MeteoViewModel(autoFetch = false)
+    vm.addShiftNote("   ") // blank ignored
+    assertEquals(0, vm.uiState.value.shiftLogs.size)
+
+    vm.addShiftNote("Runway 354 inspected, braking good")
+    assertEquals(1, vm.uiState.value.shiftLogs.size)
+    val entry = vm.uiState.value.shiftLogs.first()
+    assertEquals("NOTE", entry.eventType)
+    assertEquals("Runway 354 inspected, braking good", entry.summary)
+    assertEquals(vm.uiState.value.station.icao, entry.icao)
+
+    vm.clearShiftLogs()
+    assertTrue(vm.uiState.value.shiftLogs.isEmpty())
+  }
+
+  @Test
+  fun mapRulerHelperComputesGreatCircleDistanceBearingAndEte() {
+    val utam = com.example.data.AirportCatalog.findOrDefault("UTAM")
+    val utaa = com.example.data.AirportCatalog.findOrDefault("UTAA")
+    val m = com.example.domain.MapRulerHelper.measure(utam, utaa)
+    assertTrue(m.distanceKm in 280.0..340.0)
+    assertTrue(m.distanceNm in 150.0..185.0)
+    assertTrue(m.bearingTrueDeg in 1..360)
+    assertTrue(m.reverseBearingDeg in 1..360)
+    assertTrue(m.eteMinutesAt250Kt > 20)
+    val label = m.formatCompact()
+    assertTrue(label.contains("UTAM") && label.contains("UTAA") && label.contains("NM"))
+  }
+
+  @Test
+  fun windShiftAnalyzerDetectsDirectionShiftVariableSectorAndGustSpread() {
+    val station = com.example.data.AirportCatalog.findOrDefault("UTAM")
+    val calmWx = com.example.domain.AviationWeatherParser.parse(
+      rawMetarInput = "METAR UTAM 130500Z 35008KT 9999 FEW030 22/10 Q1018 NOSIG=",
+      rawTafInput = "",
+      station = station,
+      sourceLabel = "test",
+    )
+    val steadyTrend = com.example.domain.WindTrendAnalyzer.analyze(
+      "UTAM",
+      listOf(
+        com.example.model.WindHistoryEntry("04:30Z", 8, null, 340, "", 1L),
+        com.example.model.WindHistoryEntry("05:00Z", 8, null, 350, "", 2L),
+      ),
+    )
+    assertTrue(!com.example.domain.WindShiftAnalyzer.evaluate(calmWx, steadyTrend).isAlert)
+
+    val gustSectorWx = com.example.domain.AviationWeatherParser.parse(
+      rawMetarInput = "METAR UTAM 130530Z 28012G26KT 220V310 9999 FEW030 22/10 Q1016 NOSIG=",
+      rawTafInput = "",
+      station = station,
+      sourceLabel = "test",
+    )
+    val shiftedTrend = com.example.domain.WindTrendAnalyzer.analyze(
+      "UTAM",
+      listOf(
+        com.example.model.WindHistoryEntry("05:00Z", 10, null, 350, "", 1L),
+        com.example.model.WindHistoryEntry("05:30Z", 12, 26, 280, "", 2L),
+      ),
+    )
+    val alert = com.example.domain.WindShiftAnalyzer.evaluate(gustSectorWx, shiftedTrend)
+    assertTrue(alert.isAlert)
+    assertTrue(alert.hasDirectionShift)
+    assertEquals(70, alert.shiftDeg)
+    assertTrue(alert.hasWideVariableSector)
+    assertEquals(90, alert.variableSpreadDeg)
+    assertTrue(alert.hasGustSpread)
+    assertEquals(14, alert.gustSpreadKt)
+    assertTrue(alert.formatSummary(com.example.model.AppLanguage.EN, com.example.model.WindSpeedUnit.KT).contains("Shift"))
+  }
+
+  @Test
+  fun viewModelRemembersRunwayEndAndSurfaceConditionPerAirport() {
+    val prefsStorage = com.example.data.InMemoryUnitPreferencesStorage()
+    val vm = MeteoViewModel(unitPreferencesStorage = prefsStorage, autoFetch = false)
+    assertEquals("UTAM", vm.uiState.value.station.icao)
+
+    vm.selectLeftRunwayEnd(1)
+    vm.updateAlertConfig(
+      vm.uiState.value.alertConfig.copy(
+        runwaySurfaceConditionId = com.example.model.RunwaySurfaceCondition.WET.id,
+      ),
+    )
+    assertEquals(1, vm.uiState.value.leftRunwayEndIndex)
+    assertEquals(com.example.model.RunwaySurfaceCondition.WET, vm.uiState.value.alertConfig.resolvedSurfaceCondition())
+
+    vm.selectStation("UTAA")
+    assertEquals("UTAA", vm.uiState.value.station.icao)
+    assertEquals(0, vm.uiState.value.leftRunwayEndIndex)
+
+    vm.updateAlertConfig(
+      vm.uiState.value.alertConfig.copy(
+        runwaySurfaceConditionId = com.example.model.RunwaySurfaceCondition.ICE.id,
+      ),
+    )
+
+    // Switch back to UTAM -> should restore end 1 and WET surface
+    vm.selectStation("UTAM")
+    assertEquals(1, vm.uiState.value.leftRunwayEndIndex)
+    assertEquals(com.example.model.RunwaySurfaceCondition.WET, vm.uiState.value.alertConfig.resolvedSurfaceCondition())
+
+    // Fresh ViewModel loading the same UnitPreferencesStorage should also restore UTAM state
+    val freshVm = MeteoViewModel(unitPreferencesStorage = prefsStorage, autoFetch = false)
+    assertEquals(1, freshVm.uiState.value.leftRunwayEndIndex)
+    assertEquals(com.example.model.RunwaySurfaceCondition.WET, freshVm.uiState.value.alertConfig.resolvedSurfaceCondition())
+  }
 }
 
 

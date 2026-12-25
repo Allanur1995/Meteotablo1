@@ -4,4 +4,9 @@
     <string name="splash_subtitle">Aviation Weather Display</string>
     <string name="splash_initializing">METAR / TAF · Initializing telemetry…</string>
     <string name="splash_tap_to_continue">Tap anywhere to enter</string>
+    <string name="widget_meteotablo_name">Meteotablo METAR &amp; QNH</string>
+    <string name="widget_meteotablo_description">Live airport flight category, wind, visibility, and QNH pressure on your home screen.</string>
+    <string name="widget_refresh_description">Refresh METAR data</string>
+    <string name="widget_cycle_fav_description">Next favorite airport</string>
+    <string name="widget_open_app_hint">Tap to open Meteotablo</string>
 </resources>

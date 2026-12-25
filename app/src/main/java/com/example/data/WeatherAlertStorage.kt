@@ -2,6 +2,7 @@ package com.example.data
 
 import com.example.model.AircraftTypePreset
 import com.example.model.FavoriteWeatherSnapshot
+import com.example.model.RunwaySurfaceCondition
 import com.example.model.WeatherAlertConfig
 import com.example.model.WeatherAlertSeverity
 import com.example.model.WeatherChangeAlert
@@ -64,9 +65,11 @@ object WeatherAlertSerializer {
       put("aircraftTypeId", config.aircraftTypeId)
       put("customAircraftName", config.customAircraftName)
       put("maxCrosswindKt", config.maxCrosswindKt)
+      put("runwaySurfaceConditionId", config.resolvedSurfaceCondition().id)
       put("rvrAlertMeters", config.rvrAlertMeters)
       put("minRwyccAlert", config.minRwyccAlert)
       put("snowtamAlertsEnabled", config.snowtamAlertsEnabled)
+      put("alertSoundEnabled", config.alertSoundEnabled)
     }.toString()
   }
 
@@ -103,9 +106,13 @@ object WeatherAlertSerializer {
         aircraftTypeId = preset.id,
         customAircraftName = obj.optString("customAircraftName", "Мой самолёт"),
         maxCrosswindKt = obj.optInt("maxCrosswindKt", preset.defaultMaxCrosswindKt).coerceIn(5, 60),
+        runwaySurfaceConditionId = RunwaySurfaceCondition.fromId(
+          obj.optString("runwaySurfaceConditionId", RunwaySurfaceCondition.DRY.id),
+        ).id,
         rvrAlertMeters = obj.optInt("rvrAlertMeters", 550).coerceIn(150, 2000),
         minRwyccAlert = obj.optInt("minRwyccAlert", 3).coerceIn(0, 5),
         snowtamAlertsEnabled = obj.optBoolean("snowtamAlertsEnabled", true),
+        alertSoundEnabled = obj.optBoolean("alertSoundEnabled", false),
       )
     }.getOrDefault(WeatherAlertConfig())
   }

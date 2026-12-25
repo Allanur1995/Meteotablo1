@@ -8,7 +8,10 @@ import com.example.data.AirportRunwaysSerializer
 import com.example.data.AirportRunwaysStorage
 import com.example.data.AutoRefreshInterval
 import com.example.data.AviationWeatherRepository
+import com.example.data.BackupManager
+import com.example.data.BackupRestoreSummary
 import com.example.data.DataSourceMode
+import com.example.data.MeteotabloBackupPayload
 import com.example.data.FavoriteAirportsStorage
 import com.example.data.FavoriteRunwaysSerializer
 import com.example.data.FavoriteRunwaysStorage
@@ -59,10 +62,12 @@ import com.example.model.QnhTrendSummary
 import com.example.model.RunwayCalculation
 import com.example.model.RunwayPair
 import com.example.model.SavedWeatherPreset
+import com.example.model.ShiftLogEntry
 import com.example.model.SigmetAlert
 import com.example.model.UnitSystem
 import com.example.model.VisibilityUnit
 import com.example.model.WeatherAlertConfig
+import com.example.model.WeatherAlertSeverity
 import com.example.model.WeatherChangeAlert
 import com.example.model.WeatherHistoryEntry
 import com.example.model.WindHistoryEntry
@@ -100,6 +105,8 @@ data class MeteoUiState(
   val isNightMode: Boolean = false,
   val themeMode: CockpitThemeMode = if (isNightMode) CockpitThemeMode.NIGHT_RED else CockpitThemeMode.DAY,
   val preferredNightTheme: CockpitThemeMode = CockpitThemeMode.NIGHT_RED,
+  val autoThemeBySun: Boolean = false,
+  val keepScreenAwake: Boolean = false,
   val appLanguage: AppLanguage = AppLanguage.RU,
   val isFullscreen: Boolean = false,
   val windUnit: WindSpeedUnit = WindSpeedUnit.KT,
@@ -145,6 +152,7 @@ data class MeteoUiState(
   val statusBanner: String? = null,
   val liveLocalClock: String = "--:--Z",
   val logs: List<LogEntry> = emptyList(),
+  val shiftLogs: List<ShiftLogEntry> = emptyList(),
   val aiSummaryText: String? = null,
   val isAiSummaryLoading: Boolean = false,
   val aiSummaryError: String? = null,
@@ -205,6 +213,9 @@ class MeteoViewModel(
   private var sigmetFetchJob: Job? = null
   private var notamFetchJob: Job? = null
 
+  private val perAirportRunwayEnd = mutableMapOf<String, Int>()
+  private val perAirportSurfaceCondition = mutableMapOf<String, String>()
+
   private val _uiState: MutableStateFlow<MeteoUiState>
   val uiState: StateFlow<MeteoUiState>
 
@@ -219,6 +230,10 @@ class MeteoViewModel(
     val initialAlerts = alertStorage.loadAlerts()
     val initialUnitPrefs = unitPreferencesStorage.loadPreferences()
     val initialLang = initialUnitPrefs.appLanguage
+    perAirportRunwayEnd.clear()
+    perAirportRunwayEnd.putAll(initialUnitPrefs.lastRunwayEndByIcao)
+    perAirportSurfaceCondition.clear()
+    perAirportSurfaceCondition.putAll(initialUnitPrefs.lastSurfaceByIcao)
 
     val defaultStation = withCustomRunways(AirportCatalog.findOrDefault("UTAM"))
     resolvedStationsByIcao[defaultStation.icao] = defaultStation
@@ -231,26 +246,44 @@ class MeteoViewModel(
       },
       language = initialLang,
     )
-    val pair = defaultStation.runways.first()
-    val (primaryCalc, reciprocalCalc) = computeRunwayCalcs(pair, initialWeather)
+    val defaultEnds = defaultStation.allRunwayEnds()
+    val rememberedDefaultEnd = perAirportRunwayEnd[defaultStation.icao]?.takeIf { defaultEnds.isNotEmpty() }
+      ?.coerceIn(0, defaultEnds.lastIndex) ?: 0
+    val pair = defaultEnds.getOrNull(rememberedDefaultEnd)?.let { endOpt ->
+      defaultStation.runways.getOrElse(endOpt.pairIndex) { defaultStation.runways.first() }
+    } ?: defaultStation.runways.first()
+    val (primaryCalc, reciprocalCalc) = if (rememberedDefaultEnd > 0 && defaultEnds.isNotEmpty()) {
+      computeRunwayEndCalc(defaultEnds[rememberedDefaultEnd], initialWeather) to
+        computeRunwayCalcs(pair, initialWeather).second
+    } else {
+      computeRunwayCalcs(pair, initialWeather)
+    }
+    val effectiveInitialAlertConfig = perAirportSurfaceCondition[defaultStation.icao]?.let { savedSurfaceId ->
+      initialAlertConfig.copy(
+        runwaySurfaceConditionId = com.example.model.RunwaySurfaceCondition.fromId(savedSurfaceId).id,
+      )
+    } ?: initialAlertConfig
 
     val initialTrend = currentTrendFor(defaultStation.icao)
     val initialHistory24h = currentHistory24hFor(defaultStation.icao)
     val initialHistorySnapshot = snapshotAllHistory24h()
     val initialQnhTrend = WeatherHistoryAnalyzer.buildQnhTrend(defaultStation.icao, initialHistory24h)
     val initialD3Icao = initialFavorites.firstOrNull() ?: defaultStation.icao
-    val initialVfrMonitored = initialAlertConfig.resolvedVfrMonitoredIcaos(initialFavorites)
+    val initialVfrMonitored = effectiveInitialAlertConfig.resolvedVfrMonitoredIcaos(initialFavorites)
     val initialRefreshInterval = initialUnitPrefs.resolvedAutoRefreshInterval()
     _uiState = MutableStateFlow(
       MeteoUiState(
         station = defaultStation,
-        selectedRunwayPairIndex = 0,
+        selectedRunwayPairIndex = defaultEnds.getOrNull(rememberedDefaultEnd)?.pairIndex ?: 0,
+        leftRunwayEndIndex = rememberedDefaultEnd,
         weather = initialWeather,
         primaryRunwayCalc = primaryCalc,
         reciprocalRunwayCalc = reciprocalCalc,
         isNightMode = initialUnitPrefs.resolvedThemeMode().isNight,
         themeMode = initialUnitPrefs.resolvedThemeMode(),
         preferredNightTheme = initialUnitPrefs.preferredNightTheme.let { if (it.isNight) it else CockpitThemeMode.NIGHT_RED },
+        autoThemeBySun = initialUnitPrefs.autoThemeBySun,
+        keepScreenAwake = initialUnitPrefs.keepScreenAwake,
         appLanguage = initialUnitPrefs.appLanguage,
         windUnit = initialUnitPrefs.windUnit,
         pressureUnit = initialUnitPrefs.pressureUnit,
@@ -264,7 +297,7 @@ class MeteoViewModel(
         recentSearches = initialRecentSearches,
         savedPresets = initialPresets,
         serverConfig = initialServerConfig,
-        alertConfig = initialAlertConfig,
+        alertConfig = effectiveInitialAlertConfig,
         weatherAlerts = initialAlerts,
         windTrend = initialTrend,
         weatherHistory24h = initialHistory24h,
@@ -468,6 +501,93 @@ class MeteoViewModel(
     }
   }
 
+  fun setAutoThemeBySun(enabled: Boolean, nowMillis: Long = System.currentTimeMillis()) {
+    _uiState.update { state ->
+      val nextTheme = if (enabled) {
+        val isDay = com.example.domain.SolarCalculator.isDaytimeUtc(
+          latitude = state.station.latitude,
+          longitude = state.station.longitude,
+          nowMillis = nowMillis,
+        )
+        if (isDay) CockpitThemeMode.DAY else state.preferredNightTheme.let { if (it.isNight) it else CockpitThemeMode.NIGHT_RED }
+      } else {
+        state.themeMode
+      }
+      persistPreferences(
+        windUnit = state.windUnit,
+        pressureUnit = state.pressureUnit,
+        autoRefreshEnabled = state.autoRefreshEnabled,
+        autoRefreshIntervalMinutes = state.autoRefreshIntervalMinutes,
+        isNightMode = nextTheme.isNight,
+        cloudAltitudeUnit = state.cloudAltitudeUnit,
+        visibilityUnit = state.visibilityUnit,
+        themeMode = nextTheme,
+        preferredNightTheme = state.preferredNightTheme,
+        appLanguage = state.appLanguage,
+        autoRefreshIntervalSeconds = state.autoRefreshIntervalSeconds,
+        autoThemeBySun = enabled,
+        keepScreenAwake = state.keepScreenAwake,
+      )
+      state.copy(
+        autoThemeBySun = enabled,
+        themeMode = nextTheme,
+        isNightMode = nextTheme.isNight,
+        logs = appendLog(
+          state.logs,
+          "UI",
+          if (enabled) "Автосмена темы по восходу/закату включена (${state.station.icao})" else "Автосмена темы отключена",
+        ),
+      )
+    }
+  }
+
+  fun applySunBasedThemeIfEnabled(nowMillis: Long = System.currentTimeMillis()) {
+    val state = _uiState.value
+    if (!state.autoThemeBySun) return
+    val isDay = com.example.domain.SolarCalculator.isDaytimeUtc(
+      latitude = state.station.latitude,
+      longitude = state.station.longitude,
+      nowMillis = nowMillis,
+    )
+    val desired = if (isDay) {
+      CockpitThemeMode.DAY
+    } else {
+      state.preferredNightTheme.let { if (it.isNight) it else CockpitThemeMode.NIGHT_RED }
+    }
+    if (desired != state.themeMode) {
+      setThemeMode(desired)
+    }
+  }
+
+  fun setKeepScreenAwake(enabled: Boolean) {
+    _uiState.update { state ->
+      if (state.keepScreenAwake == enabled) return@update state
+      persistPreferences(
+        windUnit = state.windUnit,
+        pressureUnit = state.pressureUnit,
+        autoRefreshEnabled = state.autoRefreshEnabled,
+        autoRefreshIntervalMinutes = state.autoRefreshIntervalMinutes,
+        isNightMode = state.isNightMode,
+        cloudAltitudeUnit = state.cloudAltitudeUnit,
+        visibilityUnit = state.visibilityUnit,
+        themeMode = state.themeMode,
+        preferredNightTheme = state.preferredNightTheme,
+        appLanguage = state.appLanguage,
+        autoRefreshIntervalSeconds = state.autoRefreshIntervalSeconds,
+        autoThemeBySun = state.autoThemeBySun,
+        keepScreenAwake = enabled,
+      )
+      state.copy(
+        keepScreenAwake = enabled,
+        logs = appendLog(
+          state.logs,
+          "UI",
+          if (enabled) "Экран не гаснет (режим дежурного табло)" else "Автоблокировка экрана восстановлена",
+        ),
+      )
+    }
+  }
+
   fun setAppLanguage(language: AppLanguage) {
     _uiState.update { state ->
       if (state.appLanguage == language) return@update state
@@ -560,6 +680,8 @@ class MeteoViewModel(
     preferredNightTheme: CockpitThemeMode = _uiState.value.preferredNightTheme,
     appLanguage: AppLanguage = _uiState.value.appLanguage,
     autoRefreshIntervalSeconds: Int = _uiState.value.autoRefreshIntervalSeconds,
+    autoThemeBySun: Boolean = _uiState.value.autoThemeBySun,
+    keepScreenAwake: Boolean = _uiState.value.keepScreenAwake,
   ) {
     val resolvedInterval = AutoRefreshInterval.resolve(autoRefreshIntervalSeconds, autoRefreshIntervalMinutes)
     unitPreferencesStorage.savePreferences(
@@ -575,6 +697,10 @@ class MeteoViewModel(
         preferredNightTheme = preferredNightTheme,
         appLanguage = appLanguage,
         autoRefreshIntervalSeconds = resolvedInterval.seconds,
+        autoThemeBySun = autoThemeBySun,
+        keepScreenAwake = keepScreenAwake,
+        lastRunwayEndByIcao = perAirportRunwayEnd.toMap(),
+        lastSurfaceByIcao = perAirportSurfaceCondition.toMap(),
       ),
     )
   }
@@ -1288,6 +1414,13 @@ class MeteoViewModel(
       val safeEndIdx = endIndex.coerceIn(0, ends.lastIndex)
       val chosen = ends[safeEndIdx]
       val pCalc = computeRunwayEndCalc(chosen, state.weather)
+      perAirportRunwayEnd[state.station.icao] = safeEndIdx
+      persistPreferences(
+        windUnit = state.windUnit,
+        pressureUnit = state.pressureUnit,
+        autoRefreshEnabled = state.autoRefreshEnabled,
+        autoRefreshIntervalMinutes = state.autoRefreshIntervalMinutes,
+      )
       state.copy(
         selectedRunwayPairIndex = chosen.pairIndex,
         leftRunwayEndIndex = safeEndIdx,
@@ -1491,19 +1624,37 @@ class MeteoViewModel(
       },
       language = curLang,
     )
-    val pair = station.runways.first()
-    val (pCalc, rCalc) = computeRunwayCalcs(pair, initialStationWeather)
+    val allEnds = station.allRunwayEnds()
+    val savedLeftIdx = perAirportRunwayEnd[station.icao]?.takeIf { allEnds.isNotEmpty() }
+      ?.coerceIn(0, allEnds.lastIndex) ?: 0
+    val selectedPairIdx = allEnds.getOrNull(savedLeftIdx)?.pairIndex ?: 0
+    val pair = station.runways.getOrElse(selectedPairIdx) { station.runways.first() }
+    val (basePrimaryCalc, rCalc) = computeRunwayCalcs(pair, initialStationWeather)
+    val pCalc = if (savedLeftIdx > 0 && allEnds.isNotEmpty()) {
+      computeRunwayEndCalc(allEnds[savedLeftIdx], initialStationWeather)
+    } else {
+      basePrimaryCalc
+    }
     val nextHistory = currentHistory24hFor(station.icao)
     _uiState.update { state ->
       val updatedRecent = RecentSearchSerializer.recordQuery(state.recentSearches, clean)
       recentSearchesStorage.saveRecentSearches(updatedRecent)
+      val restoredSurfaceId = perAirportSurfaceCondition[station.icao]
+      val updatedAlertConfig = if (restoredSurfaceId != null) {
+        state.alertConfig.copy(
+          runwaySurfaceConditionId = com.example.model.RunwaySurfaceCondition.fromId(restoredSurfaceId).id,
+        )
+      } else {
+        state.alertConfig
+      }
       state.copy(
         station = station,
-        selectedRunwayPairIndex = 0,
-        leftRunwayEndIndex = 0,
-        rightRunwayEndIndex = 1,
+        selectedRunwayPairIndex = selectedPairIdx,
+        leftRunwayEndIndex = savedLeftIdx,
+        rightRunwayEndIndex = (selectedPairIdx * 2 + 1).coerceIn(0, (allEnds.size - 1).coerceAtLeast(0)),
         customLeftRunwayEnd = null,
         customRightRunwayEnd = null,
+        alertConfig = updatedAlertConfig,
         weather = initialStationWeather,
         primaryRunwayCalc = pCalc,
         reciprocalRunwayCalc = rCalc,
@@ -1986,6 +2137,14 @@ class MeteoViewModel(
         liveLocalClock = nowUtc,
         statusBanner = null,
         logs = appendLog(state.logs, "INFO", "Применён ручной METAR для ${current.station.icao}"),
+        shiftLogs = appendShiftLog(
+          existing = state.shiftLogs,
+          icao = current.station.icao,
+          eventType = if (parsed.rawMetar.contains("SPECI", ignoreCase = true)) "SPECI" else "METAR",
+          summary = "${parsed.observationTimeUtc} · ${parsed.weatherPhenomena.ifBlank { "Manual" }}",
+          rawPayload = parsed.rawMetar,
+          severity = WeatherAlertSeverity.INFO,
+        ),
       )
     }
     evaluateFavoriteObservation(current.station, parsed)
@@ -1993,6 +2152,15 @@ class MeteoViewModel(
 
   fun updateAlertConfig(config: WeatherAlertConfig) {
     val previousConfig = _uiState.value.alertConfig
+    if (config.runwaySurfaceConditionId != previousConfig.runwaySurfaceConditionId) {
+      perAirportSurfaceCondition[_uiState.value.station.icao] = config.runwaySurfaceConditionId
+      persistPreferences(
+        windUnit = _uiState.value.windUnit,
+        pressureUnit = _uiState.value.pressureUnit,
+        autoRefreshEnabled = _uiState.value.autoRefreshEnabled,
+        autoRefreshIntervalMinutes = _uiState.value.autoRefreshIntervalMinutes,
+      )
+    }
     alertStorage.saveConfig(config)
     val vfrConfigChanged = config.vfrAlertsEnabled != previousConfig.vfrAlertsEnabled ||
       config.vfrMinVisibilityMeters != previousConfig.vfrMinVisibilityMeters ||
@@ -2268,6 +2436,7 @@ class MeteoViewModel(
       current = weather,
       config = current.alertConfig,
       isVfrMonitored = isVfr,
+      language = current.appLanguage,
     )
     result.snapshot?.let { snap ->
       weatherSnapshots[cleanIcao] = snap
@@ -2284,6 +2453,14 @@ class MeteoViewModel(
         weatherAlerts = updatedAlerts,
         latestWeatherAlert = alert,
         logs = appendLog(state.logs, "ALERT", "${alert.icao}: ${alert.summary}"),
+        shiftLogs = appendShiftLog(
+          existing = state.shiftLogs,
+          icao = alert.icao,
+          eventType = "ALERT",
+          summary = alert.summary,
+          rawPayload = alert.rawMetar,
+          severity = alert.severity,
+        ),
       )
     }
     if (recorded) {
@@ -2360,6 +2537,18 @@ class MeteoViewModel(
             liveLocalClock = nowUtc,
             lastAutoRefreshUtc = nowUtc,
             logs = updatedLogs,
+            shiftLogs = appendShiftLog(
+              existing = state.shiftLogs,
+              icao = resolved.icao,
+              eventType = if (fetched.weather.rawMetar.contains("SPECI", ignoreCase = true)) "SPECI" else "METAR",
+              summary = "${fetched.weather.observationTimeUtc} · ${fetched.weather.weatherPhenomena.ifBlank { "Updated" }}",
+              rawPayload = fetched.weather.rawMetar,
+              severity = if (fetched.weather.rawMetar.contains("SPECI", ignoreCase = true)) {
+                WeatherAlertSeverity.WARNING
+              } else {
+                WeatherAlertSeverity.INFO
+              },
+            ),
             aiSummaryText = autoBriefing,
             aiSummaryError = null,
           )
@@ -3017,6 +3206,181 @@ class MeteoViewModel(
     }
     combined[activeStation.icao] = resolvedStationsByIcao[activeStation.icao] ?: activeStation
     return combined.values.toList()
+  }
+
+  fun exportBackupJson(): String {
+    val state = _uiState.value
+    val payload = MeteotabloBackupPayload(
+      favorites = state.favoriteIcaos,
+      alertConfig = state.alertConfig,
+      unitPreferences = UnitPreferences(
+        windUnit = state.windUnit,
+        pressureUnit = state.pressureUnit,
+        autoRefreshEnabled = state.autoRefreshEnabled,
+        autoRefreshIntervalMinutes = state.autoRefreshIntervalMinutes,
+        isNightMode = state.isNightMode,
+        cloudAltitudeUnit = state.cloudAltitudeUnit,
+        visibilityUnit = state.visibilityUnit,
+        themeMode = state.themeMode,
+        preferredNightTheme = state.preferredNightTheme,
+        appLanguage = state.appLanguage,
+        autoRefreshIntervalSeconds = state.autoRefreshIntervalSeconds,
+        autoThemeBySun = state.autoThemeBySun,
+        keepScreenAwake = state.keepScreenAwake,
+      ),
+      savedPresets = state.savedPresets,
+      favoriteRunways = state.favoriteRunways,
+      customRunwaysByIcao = customRunwaysByIcao.toMap(),
+    )
+    return BackupManager.exportToJson(payload)
+  }
+
+  fun importBackupJson(rawJson: String): Result<BackupRestoreSummary> {
+    val parsedResult = BackupManager.importFromJson(rawJson)
+    val payload = parsedResult.getOrElse { return Result.failure(it) }
+
+    favoriteStorage.saveFavorites(payload.favorites)
+    presetStorage.savePresets(payload.savedPresets)
+    favoriteRunwaysStorage.saveFavoriteRunways(payload.favoriteRunways)
+    alertStorage.saveConfig(payload.alertConfig)
+    unitPreferencesStorage.savePreferences(payload.unitPreferences)
+
+    val existingCustomIcaos = customRunwaysByIcao.keys.toList()
+    existingCustomIcaos.forEach { airportRunwaysStorage.clearForAirport(it) }
+    customRunwaysByIcao.clear()
+    payload.customRunwaysByIcao.forEach { (icao, runways) ->
+      if (runways.isNotEmpty()) {
+        customRunwaysByIcao[icao] = runways
+        airportRunwaysStorage.saveForAirport(icao, runways)
+      }
+    }
+
+    val resolvedTheme = payload.unitPreferences.resolvedThemeMode()
+    val resolvedInterval = payload.unitPreferences.resolvedAutoRefreshInterval()
+    val resolvedPrefNight = payload.unitPreferences.preferredNightTheme.let {
+      if (it.isNight) it else CockpitThemeMode.NIGHT_RED
+    }
+
+    _uiState.update { state ->
+      val updatedStation = withCustomRunways(state.station)
+      resolvedStationsByIcao[updatedStation.icao] = updatedStation
+      val safeIdx = state.selectedRunwayPairIndex.coerceIn(0, (updatedStation.runways.size - 1).coerceAtLeast(0))
+      val pair = updatedStation.runways.getOrElse(safeIdx) { updatedStation.runways.first() }
+      val (pCalc, rCalc) = computeBoardRunwayCalcs(
+        updatedStation,
+        state.weather,
+        state.leftRunwayEndIndex,
+        state.rightRunwayEndIndex,
+        pair,
+        state.customLeftRunwayEnd,
+        state.customRightRunwayEnd,
+      )
+      val vfrAirports = payload.alertConfig.resolvedVfrMonitoredIcaos(payload.favorites)
+      weatherNotifier.syncBackgroundSchedule(
+        enabled = payload.alertConfig.enabled,
+        intervalMinutes = payload.alertConfig.checkIntervalMinutes,
+        hasFavorites = payload.favorites.isNotEmpty() || vfrAirports.isNotEmpty(),
+      )
+      state.copy(
+        station = updatedStation,
+        selectedRunwayPairIndex = safeIdx,
+        primaryRunwayCalc = pCalc,
+        reciprocalRunwayCalc = rCalc,
+        favoriteIcaos = payload.favorites,
+        favoriteRunways = payload.favoriteRunways,
+        savedPresets = payload.savedPresets,
+        alertConfig = payload.alertConfig,
+        windUnit = payload.unitPreferences.windUnit,
+        pressureUnit = payload.unitPreferences.pressureUnit,
+        cloudAltitudeUnit = payload.unitPreferences.cloudAltitudeUnit,
+        visibilityUnit = payload.unitPreferences.visibilityUnit,
+        autoRefreshEnabled = payload.unitPreferences.autoRefreshEnabled,
+        autoRefreshIntervalMinutes = resolvedInterval.minutes,
+        autoRefreshIntervalSeconds = resolvedInterval.seconds,
+        isNightMode = resolvedTheme.isNight,
+        themeMode = resolvedTheme,
+        preferredNightTheme = resolvedPrefNight,
+        autoThemeBySun = payload.unitPreferences.autoThemeBySun,
+        keepScreenAwake = payload.unitPreferences.keepScreenAwake,
+        appLanguage = payload.unitPreferences.appLanguage,
+        mapStations = buildMapStationList(updatedStation, payload.favorites),
+        logs = appendLog(
+          state.logs,
+          "INFO",
+          LocalizationManager.pick(
+            payload.unitPreferences.appLanguage,
+            "Резервная копия восстановлена (${payload.favorites.size} избр., ${payload.customRunwaysByIcao.size} ВПП)",
+            "Backup restored (${payload.favorites.size} favs, ${payload.customRunwaysByIcao.size} RWY)",
+            "Ätiýaçlyk nusga dikeldildi (${payload.favorites.size} saýl., ${payload.customRunwaysByIcao.size} UGZ)",
+          ),
+        ),
+      )
+    }
+
+    return Result.success(
+      BackupRestoreSummary(
+        favoritesCount = payload.favorites.size,
+        customRunwayAirportsCount = payload.customRunwaysByIcao.size,
+        favoriteRunwaysCount = payload.favoriteRunways.size,
+        presetsCount = payload.savedPresets.size,
+        exportedAtMillis = payload.exportedAtMillis,
+      ),
+    )
+  }
+
+  fun addShiftNote(noteText: String, icao: String = _uiState.value.station.icao) {
+    val trimmed = noteText.trim()
+    if (trimmed.isEmpty()) return
+    _uiState.update { state ->
+      state.copy(
+        shiftLogs = appendShiftLog(
+          existing = state.shiftLogs,
+          icao = icao.trim().uppercase().ifBlank { state.station.icao },
+          eventType = "NOTE",
+          summary = trimmed,
+          rawPayload = "",
+          severity = WeatherAlertSeverity.INFO,
+        ),
+      )
+    }
+  }
+
+  fun clearShiftLogs() {
+    _uiState.update { it.copy(shiftLogs = emptyList()) }
+  }
+
+  private fun appendShiftLog(
+    existing: List<ShiftLogEntry>,
+    icao: String,
+    eventType: String,
+    summary: String,
+    rawPayload: String,
+    severity: WeatherAlertSeverity,
+  ): List<ShiftLogEntry> {
+    val nowMs = System.currentTimeMillis()
+    val ts = AviationWeatherParser.currentUtcTimeString()
+    val entry = ShiftLogEntry(
+      id = "${nowMs}_${existing.size}_${eventType}_${icao}",
+      timestampLocal = ts,
+      timestampMillis = nowMs,
+      icao = icao,
+      eventType = eventType,
+      summary = summary,
+      rawPayload = rawPayload,
+      severity = severity,
+    )
+    // Avoid duplicating identical consecutive METAR observations
+    val last = existing.lastOrNull()
+    if (last != null &&
+      eventType != "NOTE" &&
+      last.icao == icao &&
+      last.eventType == eventType &&
+      last.rawPayload.isNotBlank() &&
+      last.rawPayload == rawPayload
+    ) {
+      return existing
+    }
+    return (existing + entry).takeLast(120)
   }
 
   private fun appendLog(

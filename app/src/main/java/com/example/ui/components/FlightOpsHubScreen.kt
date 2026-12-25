@@ -13,10 +13,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AltRoute
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.CompareArrows
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.FlightLand
 import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.PictureAsPdf
+import androidx.compose.material.icons.filled.TableChart
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -57,6 +60,9 @@ fun FlightOpsHubScreen(
   modifier: Modifier = Modifier,
   onSelectWindUnit: ((WindSpeedUnit) -> Unit)? = null,
   onOpenComparison: () -> Unit = {},
+  onOpenNotams: () -> Unit = {},
+  onOpenMetarTable: () -> Unit = {},
+  onShareShiftBriefPdf: () -> Unit = {},
 ) {
   BackHandler(onBack = onBackToBoard)
 
@@ -197,6 +203,72 @@ fun FlightOpsHubScreen(
         modifier = Modifier
           .height(36.dp)
           .testTag("ops_hub_compare_button"),
+      )
+      AssistChip(
+        onClick = onOpenNotams,
+        leadingIcon = {
+          Icon(
+            Icons.Filled.Campaign,
+            contentDescription = null,
+            tint = palette.metarAmber,
+            modifier = Modifier.size(16.dp),
+          )
+        },
+        label = {
+          Text(
+            text = "NOTAM",
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Bold,
+            color = palette.metarAmber,
+          )
+        },
+        modifier = Modifier
+          .height(36.dp)
+          .testTag("ops_hub_notam_button"),
+      )
+      AssistChip(
+        onClick = onOpenMetarTable,
+        leadingIcon = {
+          Icon(
+            Icons.Filled.TableChart,
+            contentDescription = null,
+            tint = palette.accentCyan,
+            modifier = Modifier.size(16.dp),
+          )
+        },
+        label = {
+          Text(
+            text = LocalizationManager.pick(lang, "Таблица", "Table", "Tablisa"),
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Bold,
+            color = palette.accentCyan,
+          )
+        },
+        modifier = Modifier
+          .height(36.dp)
+          .testTag("ops_hub_table_button"),
+      )
+      AssistChip(
+        onClick = onShareShiftBriefPdf,
+        leadingIcon = {
+          Icon(
+            Icons.Filled.PictureAsPdf,
+            contentDescription = null,
+            tint = palette.headwindPositive,
+            modifier = Modifier.size(16.dp),
+          )
+        },
+        label = {
+          Text(
+            text = LocalizationManager.pick(lang, "Брифинг PDF", "PDF Brief", "PDF Brifing"),
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Bold,
+            color = palette.headwindPositive,
+          )
+        },
+        modifier = Modifier
+          .height(36.dp)
+          .testTag("ops_hub_pdf_brief_button"),
       )
     }
 

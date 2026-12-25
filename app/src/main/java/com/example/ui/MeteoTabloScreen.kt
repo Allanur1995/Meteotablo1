@@ -2,6 +2,11 @@ package com.example.ui
 
 import android.content.Intent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -31,6 +36,7 @@ import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -44,6 +50,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.BackupRestoreSummary
 import com.example.data.DataSourceMode
 import com.example.data.ServerConfig
 import com.example.domain.LocalizationManager
@@ -51,6 +58,8 @@ import com.example.domain.RunwayBrakingAnalyzer
 import com.example.domain.UnitConverter
 import com.example.domain.WeatherExportPayload
 import com.example.domain.WeatherReportFormatter
+import com.example.export.AndroidWeatherReportExporter
+import com.example.notifications.AlertFeedbackHelper
 import com.example.model.AppLanguage
 import com.example.model.CloudAltitudeUnit
 import com.example.model.CockpitThemeMode
@@ -62,15 +71,20 @@ import com.example.model.WeatherAlertConfig
 import com.example.model.WeatherAlertSeverity
 import com.example.model.WindSpeedUnit
 import com.example.ui.components.AirportSearchBar
+import com.example.ui.components.BestRunwayRecommendationStrip
 import com.example.ui.components.BoardStationHeaderStrip
 import com.example.ui.components.BoardUtcClockHeader
 import com.example.ui.components.CenterWeatherPanel
+import com.example.ui.components.CompactTafTimelineStrip
 import com.example.ui.components.CrosswindCalculatorDialog
 import com.example.ui.components.CustomActiveRunwayDialog
+import com.example.ui.components.DaylightProgressBar
 import com.example.ui.components.DualRunwayWindRosePanel
 import com.example.ui.components.ExportWeatherDialog
+import com.example.ui.components.FavoriteAirportsStrip
 import com.example.ui.components.FlightOpsHubScreen
 import com.example.ui.components.LogViewerDialog
+import com.example.ui.components.RunwaySafetyMatrixDialog
 import com.example.ui.components.MetarTafFooter
 import com.example.ui.components.MeteoTopToolbar
 import com.example.ui.components.PressureConversionUtilityDialog
@@ -165,6 +179,12 @@ fun MeteoTabloScreen(
     onGenerateAiBriefing = viewModel::generateAiBriefing,
     onFetchRouteWeather = viewModel::fetchRouteWeather,
     onRefreshComparison = viewModel::refreshComparisonAirports,
+    onExportBackupJson = viewModel::exportBackupJson,
+    onImportBackupJson = viewModel::importBackupJson,
+    onToggleAutoThemeBySun = viewModel::setAutoThemeBySun,
+    onToggleKeepScreenAwake = viewModel::setKeepScreenAwake,
+    onAddShiftNote = { note -> viewModel.addShiftNote(note) },
+    onClearShiftLogs = viewModel::clearShiftLogs,
     modifier = modifier,
   )
 }
@@ -234,6 +254,12 @@ fun MeteoTabloContent(
   onGenerateAiBriefing: () -> Unit = {},
   onFetchRouteWeather: (String, String, String?) -> Unit = { _, _, _ -> },
   onRefreshComparison: (List<String>) -> Unit = {},
+  onExportBackupJson: () -> String = { "" },
+  onImportBackupJson: (String) -> Result<BackupRestoreSummary> = { Result.failure(IllegalStateException("Unavailable")) },
+  onToggleAutoThemeBySun: (Boolean) -> Unit = {},
+  onToggleKeepScreenAwake: (Boolean) -> Unit = {},
+  onAddShiftNote: (String) -> Unit = {},
+  onClearShiftLogs: () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   val palette = LocalMeteoPalette.current
@@ -263,20 +289,24 @@ fun MeteoTabloContent(
   var showComparisonScreen by remember { mutableStateOf(false) }
   var showNotamScreen by remember { mutableStateOf(false) }
   var showSectionsHub by remember { mutableStateOf(false) }
+  var showShiftLogbookScreen by remember { mutableStateOf(false) }
+  var showRunwayMatrixDialog by remember { mutableStateOf(false) }
   var customRunwayDialogSideIsLeft by remember { mutableStateOf<Boolean?>(null) }
 
+  fun buildCurrentExportPayload(): WeatherExportPayload = WeatherExportPayload(
+    station = uiState.station,
+    weather = uiState.weather,
+    primaryRunwayCalc = uiState.primaryRunwayCalc,
+    reciprocalRunwayCalc = uiState.reciprocalRunwayCalc,
+    windUnit = uiState.windUnit,
+    pressureUnit = uiState.pressureUnit,
+    windTrend = uiState.windTrend,
+    qnhTrend24h = uiState.qnhTrend24h,
+    weatherHistory24h = uiState.weatherHistory24h,
+  )
+
   fun launchWeatherShareSheet() {
-    val payload = WeatherExportPayload(
-      station = uiState.station,
-      weather = uiState.weather,
-      primaryRunwayCalc = uiState.primaryRunwayCalc,
-      reciprocalRunwayCalc = uiState.reciprocalRunwayCalc,
-      windUnit = uiState.windUnit,
-      pressureUnit = uiState.pressureUnit,
-      windTrend = uiState.windTrend,
-      qnhTrend24h = uiState.qnhTrend24h,
-      weatherHistory24h = uiState.weatherHistory24h,
-    )
+    val payload = buildCurrentExportPayload()
     val summaryText = WeatherReportFormatter.buildTextSummary(payload, language = uiState.appLanguage)
     val shareTitle = com.example.domain.LocalizationManager.pick(
       uiState.appLanguage,
@@ -296,7 +326,25 @@ fun MeteoTabloContent(
     }
   }
 
-  if (showNotamScreen) {
+  fun launchShiftBriefPdfShare() {
+    val payload = buildCurrentExportPayload()
+    AndroidWeatherReportExporter.shareShiftBriefingPdf(context, payload, uiState.appLanguage)
+      .onFailure {
+        launchWeatherShareSheet()
+      }
+  }
+
+  if (showShiftLogbookScreen) {
+    ShiftLogbookScreen(
+      shiftLogs = uiState.shiftLogs,
+      activeIcao = uiState.station.icao,
+      isFullscreen = uiState.isFullscreen,
+      onAddNote = onAddShiftNote,
+      onClearLogs = onClearShiftLogs,
+      onBack = { showShiftLogbookScreen = false },
+      modifier = modifier,
+    )
+  } else if (showNotamScreen) {
     NotamScreen(
       station = uiState.station,
       notices = uiState.notamNotices,
@@ -408,6 +456,12 @@ fun MeteoTabloContent(
       onAddRunwayPair = onAddRunwayPair,
       onRemoveRunwayPair = onRemoveRunwayPair,
       onResetRunwaysToDefault = onResetRunwaysToDefault,
+      onExportBackupJson = onExportBackupJson,
+      onImportBackupJson = onImportBackupJson,
+      autoThemeBySun = uiState.autoThemeBySun,
+      keepScreenAwake = uiState.keepScreenAwake,
+      onToggleAutoThemeBySun = onToggleAutoThemeBySun,
+      onToggleKeepScreenAwake = onToggleKeepScreenAwake,
       modifier = modifier,
     )
     if (showStationDialog) {
@@ -664,6 +718,16 @@ fun MeteoTabloContent(
         showFlightOpsHub = false
         showComparisonScreen = true
       },
+      onOpenNotams = {
+        showFlightOpsHub = false
+        showNotamScreen = true
+        onRefreshNotams()
+      },
+      onOpenMetarTable = {
+        showFlightOpsHub = false
+        showMetarTable = true
+      },
+      onShareShiftBriefPdf = { launchShiftBriefPdfShare() },
       modifier = modifier,
     )
   } else {
@@ -776,6 +840,7 @@ fun MeteoTabloContent(
           onOpenCrosswindCalculator = { showCrosswindCalculator = true },
           onOpenComparison = { showComparisonScreen = true },
           onShareWeather = { launchWeatherShareSheet() },
+          onShareShiftBriefPdf = { launchShiftBriefPdfShare() },
           favoriteIcaos = uiState.favoriteIcaos,
           recentSearches = uiState.recentSearches,
           cachedWeatherByIcao = uiState.mapWeatherByIcao,
@@ -999,7 +1064,7 @@ fun MeteoTabloContent(
                   .clickable { onOpenAlertStation(latestAlert.icao) },
               )
               Text(
-                text = tr("Открыть", "Open"),
+                text = tr("Открыть", "Open", "Aç"),
                 color = palette.textPrimary,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Bold,
@@ -1017,6 +1082,59 @@ fun MeteoTabloContent(
                   .padding(horizontal = 8.dp, vertical = 4.dp),
               )
             }
+          }
+        }
+
+        // Offline cached weather fallback banner showing cached METAR age
+        AnimatedVisibility(visible = uiState.isOfflineCachedWeather) {
+          val cachedStaleness = remember(uiState.weather.observationTimeUtc, uiState.weather.rawMetar) {
+            com.example.domain.MetarStalenessHelper.evaluate(
+              observationTimeUtc = uiState.weather.observationTimeUtc,
+              rawMetar = uiState.weather.rawMetar,
+            )
+          }
+          val agePart = if (cachedStaleness.freshness != com.example.domain.MetarFreshness.UNKNOWN) {
+            " · ${cachedStaleness.shortLabel(uiState.appLanguage)}"
+          } else {
+            ""
+          }
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier
+              .fillMaxWidth()
+              .testTag("offline_cached_banner")
+              .background(palette.metarAmber.copy(alpha = 0.14f), RoundedCornerShape(3.dp))
+              .border(1.dp, palette.metarAmber, RoundedCornerShape(3.dp))
+              .padding(horizontal = 10.dp, vertical = 6.dp),
+          ) {
+            Icon(
+              imageVector = Icons.Filled.Warning,
+              contentDescription = tr("Офлайн-режим", "Offline cached data", "Oflaýn tertip"),
+              tint = palette.metarAmber,
+              modifier = Modifier.size(16.dp),
+            )
+            Text(
+              text = tr(
+                "Офлайн-кэш: METAR ${uiState.weather.observationTimeUtc}$agePart",
+                "Offline cache: METAR ${uiState.weather.observationTimeUtc}$agePart",
+                "Oflaýn keş: METAR ${uiState.weather.observationTimeUtc}$agePart",
+              ),
+              color = palette.metarAmber,
+              fontSize = 11.5.sp,
+              fontWeight = FontWeight.Bold,
+              modifier = Modifier.weight(1f),
+            )
+            Text(
+              text = tr("Повторить", "Retry", "Gaýtalat"),
+              color = palette.textPrimary,
+              fontSize = 11.5.sp,
+              fontWeight = FontWeight.ExtraBold,
+              modifier = Modifier
+                .testTag("offline_retry_button")
+                .clickable(onClick = onRefresh)
+                .padding(horizontal = 8.dp, vertical = 4.dp),
+            )
           }
         }
 
@@ -1067,10 +1185,51 @@ fun MeteoTabloContent(
         )
         val crosswindExceeded = leftXwExceeded || rightXwExceeded
         val activeCrosswindLimitKt = if (uiState.alertConfig.crosswindWarningEnabled) {
-          uiState.alertConfig.maxCrosswindKt
+          uiState.alertConfig.effectiveMaxCrosswindKt().toInt().coerceAtLeast(1)
         } else {
           null
         }
+        val brakingRvrAlert = remember(
+          uiState.weather,
+          uiState.primaryRunwayCalc.designator,
+          uiState.alertConfig,
+          uiState.appLanguage,
+        ) {
+          RunwayBrakingAnalyzer.evaluateDispatcherAlert(
+            weather = uiState.weather,
+            primaryRunwayDesignator = uiState.primaryRunwayCalc.designator,
+            alertConfig = uiState.alertConfig,
+            language = uiState.appLanguage,
+          )
+        }
+        val anyActiveLimitBreach = crosswindExceeded || brakingRvrAlert.isAlert
+        var previousBreachActive by remember { mutableStateOf(false) }
+        LaunchedEffect(anyActiveLimitBreach, uiState.alertConfig.alertSoundEnabled) {
+          if (anyActiveLimitBreach && !previousBreachActive && uiState.alertConfig.alertSoundEnabled) {
+            AlertFeedbackHelper.playAlertChime()
+          }
+          previousBreachActive = anyActiveLimitBreach
+        }
+        val pulseTransition = rememberInfiniteTransition(label = "limit_breach_pulse")
+        val pulseFraction by pulseTransition.animateFloat(
+          initialValue = 0.14f,
+          targetValue = 0.34f,
+          animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 850),
+            repeatMode = RepeatMode.Reverse,
+          ),
+          label = "limit_breach_bg_alpha",
+        )
+        val pulseBorderAlpha by pulseTransition.animateFloat(
+          initialValue = 0.65f,
+          targetValue = 1.0f,
+          animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 850),
+            repeatMode = RepeatMode.Reverse,
+          ),
+          label = "limit_breach_border_alpha",
+        )
+
         AnimatedVisibility(visible = crosswindExceeded) {
           val worstPair = when {
             leftXwExceeded && rightXwExceeded -> {
@@ -1095,12 +1254,19 @@ fun MeteoTabloContent(
             )
           }
           val crossVal = UnitConverter.convertWindFromKnots(worstPair.second, uiState.windUnit)
-          val limitVal = UnitConverter.convertWindFromKnots(uiState.alertConfig.maxCrosswindKt.toDouble(), uiState.windUnit)
+          val effectiveLimitKt = uiState.alertConfig.effectiveMaxCrosswindKt()
+          val activeSurface = uiState.alertConfig.resolvedSurfaceCondition()
+          val limitVal = UnitConverter.convertWindFromKnots(effectiveLimitKt, uiState.windUnit)
+          val surfaceTag = if (activeSurface != com.example.model.RunwaySurfaceCondition.DRY) {
+            " · ${activeSurface.localizedShortLabel(uiState.appLanguage)}"
+          } else {
+            ""
+          }
           val gustNote = worstPair.third?.let { gKt ->
-            if (gKt > uiState.alertConfig.maxCrosswindKt + 0.05) {
+            if (gKt > effectiveLimitKt + 0.05) {
               String.format(
                 Locale.US,
-                tr(" (порывы %.1f)", " (gusts %.1f)"),
+                tr(" (порывы %.1f)", " (gusts %.1f)", " (güýçl. %.1f)"),
                 UnitConverter.convertWindFromKnots(gKt, uiState.windUnit),
               )
             } else {
@@ -1113,25 +1279,26 @@ fun MeteoTabloContent(
             modifier = Modifier
               .fillMaxWidth()
               .testTag("crosswind_limit_warning_banner")
-              .background(palette.tailwindNegative.copy(alpha = 0.14f), RoundedCornerShape(3.dp))
-              .border(1.2.dp, palette.tailwindNegative, RoundedCornerShape(3.dp))
+              .background(palette.tailwindNegative.copy(alpha = pulseFraction), RoundedCornerShape(3.dp))
+              .border(1.4.dp, palette.tailwindNegative.copy(alpha = pulseBorderAlpha), RoundedCornerShape(3.dp))
               .padding(horizontal = 10.dp, vertical = 6.dp),
           ) {
             Icon(
               imageVector = Icons.Filled.Warning,
-              contentDescription = tr("Превышение бокового ветра", "Crosswind limit exceeded"),
+              contentDescription = tr("Превышение бокового ветра", "Crosswind limit exceeded", "Gapdal şemal çäkden geçdi"),
               tint = palette.tailwindNegative,
             )
             Text(
               text = String.format(
                 Locale.US,
                 tr(
-                  "ПРЕВЫШЕНИЕ БОКОВОГО ВЕТРА (%s · ВПП %s): %.1f%s %s > лимита %.0f %s",
-                  "CROSSWIND LIMIT EXCEEDED (%s · RWY %s): %.1f%s %s > limit %.0f %s",
-                  "GAPDAL ŞEMAL ÇÄKDEN GEÇDI (%s · UGZ %s): %.1f%s %s > çäk %.0f %s",
+                  "ПРЕВЫШЕНИЕ БОКОВОГО ВЕТРА (%s · ВПП %s%s): %.1f%s %s > лимита %.1f %s",
+                  "CROSSWIND LIMIT EXCEEDED (%s · RWY %s%s): %.1f%s %s > limit %.1f %s",
+                  "GAPDAL ŞEMAL ÇÄKDEN GEÇDI (%s · UGZ %s%s): %.1f%s %s > çäk %.1f %s",
                 ),
                 uiState.alertConfig.resolvedAircraftName(uiState.appLanguage),
                 worstPair.first,
+                surfaceTag,
                 crossVal,
                 gustNote,
                 uiState.windUnit.localizedLabel(uiState.appLanguage),
@@ -1144,7 +1311,7 @@ fun MeteoTabloContent(
               modifier = Modifier.weight(1f),
             )
             Text(
-              text = tr("Лимиты", "Limits"),
+              text = tr("Лимиты", "Limits", "Çäkler"),
               color = palette.textPrimary,
               fontSize = 11.5.sp,
               fontWeight = FontWeight.Bold,
@@ -1156,19 +1323,6 @@ fun MeteoTabloContent(
         }
 
         // Dispatcher SNOWTAM / Braking Action & RVR Minimum Alert Banner
-        val brakingRvrAlert = remember(
-          uiState.weather,
-          uiState.primaryRunwayCalc.designator,
-          uiState.alertConfig,
-          uiState.appLanguage,
-        ) {
-          RunwayBrakingAnalyzer.evaluateDispatcherAlert(
-            weather = uiState.weather,
-            primaryRunwayDesignator = uiState.primaryRunwayCalc.designator,
-            alertConfig = uiState.alertConfig,
-            language = uiState.appLanguage,
-          )
-        }
         AnimatedVisibility(visible = brakingRvrAlert.isAlert) {
           val alertCol = if (brakingRvrAlert.isCritical) palette.tailwindNegative else palette.metarAmber
           Row(
@@ -1177,8 +1331,8 @@ fun MeteoTabloContent(
             modifier = Modifier
               .fillMaxWidth()
               .testTag("snowtam_rvr_alert_banner")
-              .background(alertCol.copy(alpha = 0.14f), RoundedCornerShape(4.dp))
-              .border(1.2.dp, alertCol, RoundedCornerShape(4.dp))
+              .background(alertCol.copy(alpha = pulseFraction), RoundedCornerShape(4.dp))
+              .border(1.4.dp, alertCol.copy(alpha = pulseBorderAlpha), RoundedCornerShape(4.dp))
               .clickable { showFlightOpsHub = true }
               .padding(horizontal = 10.dp, vertical = 6.dp),
           ) {
@@ -1211,6 +1365,36 @@ fun MeteoTabloContent(
               modifier = Modifier
                 .clickable { showThresholdConfig = true }
                 .padding(horizontal = 8.dp, vertical = 4.dp),
+            )
+          }
+        }
+
+        // Wind Direction Shift, Variable Sector & Gust Spread Warning Banner
+        val windShiftAlert = remember(uiState.weather, uiState.windTrend) {
+          com.example.domain.WindShiftAnalyzer.evaluate(uiState.weather, uiState.windTrend)
+        }
+        AnimatedVisibility(visible = windShiftAlert.isAlert) {
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier
+              .fillMaxWidth()
+              .testTag("wind_shift_gust_warning_banner")
+              .background(palette.metarAmber.copy(alpha = 0.16f), RoundedCornerShape(4.dp))
+              .border(1.2.dp, palette.metarAmber, RoundedCornerShape(4.dp))
+              .padding(horizontal = 10.dp, vertical = 5.dp),
+          ) {
+            Icon(
+              imageVector = Icons.Filled.Warning,
+              contentDescription = tr("Сдвиг ветра / порывы", "Wind shift / gusts", "Şemal üýtgemesi / güýçl."),
+              tint = palette.metarAmber,
+            )
+            Text(
+              text = windShiftAlert.formatSummary(uiState.appLanguage, uiState.windUnit),
+              color = palette.metarAmber,
+              fontSize = 11.sp,
+              fontWeight = FontWeight.Bold,
+              modifier = Modifier.weight(1f),
             )
           }
         }
@@ -1252,6 +1436,28 @@ fun MeteoTabloContent(
               compactMode = isWideLayout,
             )
           }
+
+          if (uiState.favoriteIcaos.isNotEmpty()) {
+            FavoriteAirportsStrip(
+              currentIcao = uiState.station.icao,
+              favoriteIcaos = uiState.favoriteIcaos,
+              cachedWeatherByIcao = uiState.mapWeatherByIcao,
+              windUnit = uiState.windUnit,
+              onSelectStation = onSelectStation,
+              compactMode = isWideLayout,
+            )
+          }
+
+          BestRunwayRecommendationStrip(
+            station = uiState.station,
+            weather = uiState.weather,
+            alertConfig = uiState.alertConfig,
+            activeLeftDesignator = uiState.primaryRunwayCalc.designator,
+            windUnit = uiState.windUnit,
+            onApplyRunwayEnd = { endIdx -> onSelectLeftRunwayEnd(endIdx) },
+            onOpenMatrix = { showRunwayMatrixDialog = true },
+            compactMode = isWideLayout,
+          )
 
           if (isWideLayout) {
             // 3-Column Classic Meteotablo (Landscape / Tablet) — large circles flanking center telemetry + compact UTC clock between circles
@@ -1418,6 +1624,23 @@ fun MeteoTabloContent(
             )
           }
 
+          DaylightProgressBar(
+            latitude = uiState.station.latitude,
+            longitude = uiState.station.longitude,
+            compactMode = isCompactHeight,
+          )
+
+          CompactTafTimelineStrip(
+            rawTaf = uiState.weather.rawTaf,
+            windUnit = uiState.windUnit,
+            pressureUnit = uiState.pressureUnit,
+            cloudAltitudeUnit = uiState.cloudAltitudeUnit,
+            visibilityUnit = uiState.visibilityUnit,
+            alertConfig = uiState.alertConfig,
+            onClick = { showDecoderScreen = true },
+            compactMode = isCompactHeight,
+          )
+
           // Bottom TAF + METAR + Status Footer
           MetarTafFooter(
             weather = uiState.weather,
@@ -1432,6 +1655,21 @@ fun MeteoTabloContent(
         }
       }
     }
+  }
+
+  if (showRunwayMatrixDialog) {
+    RunwaySafetyMatrixDialog(
+      station = uiState.station,
+      weather = uiState.weather,
+      alertConfig = uiState.alertConfig,
+      activeLeftDesignator = uiState.primaryRunwayCalc.designator,
+      windUnit = uiState.windUnit,
+      onSelectRunwayEnd = { endIdx -> onSelectLeftRunwayEnd(endIdx) },
+      onSelectSurfaceCondition = { surface ->
+        onUpdateAlertConfig(uiState.alertConfig.copy(runwaySurfaceConditionId = surface.id))
+      },
+      onDismiss = { showRunwayMatrixDialog = false },
+    )
   }
 
   if (showStationDialog) {
@@ -1614,6 +1852,7 @@ fun MeteoTabloContent(
         showNotamScreen = true
         onRefreshNotams()
       },
+      onOpenFlightOpsHub = { showFlightOpsHub = true },
       onOpenMetarTable = { showMetarTable = true },
       onOpenDecoder = { showDecoderScreen = true },
       onOpenAbbreviations = { showAbbreviationsScreen = true },
@@ -1650,7 +1889,10 @@ fun MeteoTabloContent(
       onOpenManageRunways = { showRunwayManagerDialog = true },
       onOpenExportDialog = { showExportDialog = true },
       onShareWeather = { launchWeatherShareSheet() },
+      onShareShiftBriefPdf = { launchShiftBriefPdfShare() },
       onOpenLog = { showLogDialog = true },
+      shiftLogCount = uiState.shiftLogs.size,
+      onOpenShiftLogbook = { showShiftLogbookScreen = true },
       onToggleFullscreen = onToggleFullscreen,
       onOpenAboutDialog = {
         stationDialogInitialTab = 3

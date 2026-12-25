@@ -32,6 +32,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
@@ -113,7 +114,7 @@ fun RunwayWindRose(
   val crosswindExceeded = maxCrosswindKt != null && peakCrosswindKt > maxCrosswindKt + 0.05
 
   val windDirHeader = when {
-    wind.isCalm -> tr("Штиль", "Calm")
+    wind.isCalm -> tr("Штиль", "Calm", "Asuda")
     wind.isVariable -> "VRB"
     wind.directionDeg != null -> String.format(Locale.US, "%03d°", wind.directionDeg)
     else -> "---°"
@@ -127,7 +128,7 @@ fun RunwayWindRose(
   val isTailwind = headwindVal < -0.049
   val headwindColor = when {
     isTailwind -> palette.tailwindNegative
-    headwindVal > 0.05 -> palette.textPrimary
+    headwindVal > 0.05 -> palette.headwindPositive
     else -> palette.textPrimary
   }
 
@@ -184,25 +185,36 @@ fun RunwayWindRose(
         )
       }
       Text(
-        text = if (crosswindExceeded) tr("Бок.!", "XW!") else tr("Бок.", "XW"),
+        text = if (crosswindExceeded) tr("Бок.!", "XW!", "Gap.!") else tr("Бок.", "XW", "Gap."),
         color = if (crosswindExceeded) palette.tailwindNegative else palette.textSecondary,
         fontSize = 12.sp,
         fontWeight = if (crosswindExceeded) FontWeight.Bold else FontWeight.Medium,
       )
     }
 
-    // Top-right Headwind / Tailwind ("Вст.")
+    // Top-right Headwind / Tailwind ("Вст." / "Поп.")
     Column(
       horizontalAlignment = Alignment.CenterHorizontally,
       modifier = Modifier
         .align(Alignment.TopEnd)
         .padding(end = 6.dp, top = 4.dp),
     ) {
+      val hwBorderColor = when {
+        isTailwind -> palette.tailwindNegative
+        headwindVal > 0.05 -> palette.headwindPositive.copy(alpha = 0.7f)
+        else -> palette.border
+      }
+      val hwBgColor = when {
+        isTailwind -> palette.tailwindNegative.copy(alpha = 0.16f)
+        headwindVal > 0.05 -> palette.headwindPositive.copy(alpha = 0.12f)
+        else -> palette.fieldBackground
+      }
       Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
           .widthIn(min = 48.dp)
-          .background(palette.fieldBackground, RoundedCornerShape(3.dp))
+          .background(hwBgColor, RoundedCornerShape(3.dp))
+          .border(1.dp, hwBorderColor, RoundedCornerShape(3.dp))
           .padding(horizontal = 6.dp, vertical = 2.dp),
       ) {
         Text(
@@ -213,10 +225,10 @@ fun RunwayWindRose(
         )
       }
       Text(
-        text = tr("Вст.", "HW"),
-        color = palette.textSecondary,
+        text = if (isTailwind) tr("Поп.", "TW", "Ark.") else tr("Вст.", "HW", "Gar."),
+        color = if (isTailwind) palette.tailwindNegative else palette.textSecondary,
         fontSize = 12.sp,
-        fontWeight = FontWeight.Medium,
+        fontWeight = if (isTailwind) FontWeight.Bold else FontWeight.Medium,
       )
     }
 
@@ -239,7 +251,7 @@ fun RunwayWindRose(
         .padding(start = 6.dp, bottom = 4.dp),
     ) {
       Text(
-        text = maxCrosswindKt?.let { "LIM ${UnitConverter.convertWindFromKnots(it.toDouble(), windUnit).roundToInt()}" } ?: "STATUS",
+        text = maxCrosswindKt?.let { "LIM ${UnitConverter.convertWindFromKnots(it.toDouble(), windUnit).roundToInt()}" } ?: tr("СТАТУС", "STATUS", "ÝAGDAÝ"),
         color = palette.textSecondary,
         fontSize = 11.sp,
         fontWeight = FontWeight.Medium,
@@ -249,10 +261,18 @@ fun RunwayWindRose(
         modifier = Modifier
           .widthIn(min = 52.dp)
           .background(
-            if (crosswindExceeded) palette.tailwindNegative.copy(alpha = 0.16f) else palette.fieldBackground,
+            when {
+              crosswindExceeded -> palette.tailwindNegative.copy(alpha = 0.2f)
+              cautionCrosswind -> palette.metarAmber.copy(alpha = 0.16f)
+              else -> palette.headwindPositive.copy(alpha = 0.1f)
+            },
             RoundedCornerShape(4.dp),
           )
-          .border(1.dp, if (crosswindExceeded) palette.tailwindNegative else palette.border, RoundedCornerShape(4.dp))
+          .border(
+            width = if (crosswindExceeded || cautionCrosswind) 1.4.dp else 1.dp,
+            color = if (crosswindExceeded || cautionCrosswind) statusColor else palette.borderStrong,
+            shape = RoundedCornerShape(4.dp),
+          )
           .padding(horizontal = 6.dp, vertical = 2.dp),
       ) {
         Text(
@@ -272,7 +292,7 @@ fun RunwayWindRose(
         .padding(end = 6.dp, bottom = 4.dp),
     ) {
       Text(
-        text = tr("КСц", "BA/MU"),
+        text = tr("КСц", "BA/MU", "Sürt."),
         color = palette.textSecondary,
         fontSize = 12.sp,
         fontWeight = FontWeight.Medium,
@@ -282,7 +302,7 @@ fun RunwayWindRose(
         modifier = Modifier
           .widthIn(min = 52.dp)
           .background(palette.fieldBackground, RoundedCornerShape(4.dp))
-          .border(1.dp, palette.border, RoundedCornerShape(4.dp))
+          .border(1.dp, palette.borderStrong, RoundedCornerShape(4.dp))
           .padding(horizontal = 6.dp, vertical = 2.dp),
       ) {
         Text(
@@ -310,29 +330,44 @@ fun RunwayWindRose(
       val radius = (minOf(size.width, size.height) * 0.44f).coerceAtLeast(1f)
       val innerTrackR = (radius - if (compactMode) 18.dp.toPx() else 22.dp.toPx()).coerceAtLeast(radius * 0.65f)
 
-      // Outer bezel ring + recessed dial background + inner compass track
+      // Outer bezel ring + warning glow rim + radial gradient dial + inner compass track
+      if (crosswindExceeded || cautionCrosswind) {
+        drawCircle(
+          color = statusColor.copy(alpha = if (crosswindExceeded) 0.35f else 0.24f),
+          radius = radius + 4.dp.toPx(),
+          center = Offset(cx, cy),
+          style = Stroke(width = 4.dp.toPx()),
+        )
+      }
       drawCircle(
-        color = palette.border,
+        color = if (crosswindExceeded || cautionCrosswind) statusColor else palette.borderStrong,
         radius = radius + 2.5.dp.toPx(),
         center = Offset(cx, cy),
-        style = Stroke(width = 1.dp.toPx()),
+        style = Stroke(width = if (crosswindExceeded) 1.8.dp.toPx() else 1.2.dp.toPx()),
       )
       drawCircle(
-        color = palette.secondaryFieldBackground.copy(alpha = 0.72f),
+        brush = Brush.radialGradient(
+          colors = listOf(
+            palette.fieldBackground.copy(alpha = 0.85f),
+            palette.secondaryFieldBackground.copy(alpha = 0.92f),
+          ),
+          center = Offset(cx, cy),
+          radius = radius,
+        ),
         radius = radius,
         center = Offset(cx, cy),
       )
       drawCircle(
-        color = palette.compassStroke,
+        color = if (crosswindExceeded) statusColor else palette.compassStroke,
         radius = radius,
         center = Offset(cx, cy),
-        style = Stroke(width = 1.8.dp.toPx()),
+        style = Stroke(width = 2.2.dp.toPx()),
       )
       drawCircle(
-        color = palette.border.copy(alpha = 0.7f),
+        color = palette.borderStrong.copy(alpha = 0.65f),
         radius = innerTrackR,
         center = Offset(cx, cy),
-        style = Stroke(width = 0.9.dp.toPx()),
+        style = Stroke(width = 1.dp.toPx()),
       )
 
       // Subtle N-S and E-W crosshair guides inside inner radar circle
@@ -381,10 +416,10 @@ fun RunwayWindRose(
           val outerR = radius
 
           drawLine(
-            color = if (isCardinal) palette.accentCyan else if (isMed) palette.compassStroke else palette.border,
+            color = if (isCardinal) palette.accentCyan else if (isMajor) palette.textPrimary else if (isMed) palette.compassStroke else palette.borderStrong.copy(alpha = 0.65f),
             start = Offset(cx + innerR * cosA, cy + innerR * sinA),
             end = Offset(cx + outerR * cosA, cy + outerR * sinA),
-            strokeWidth = if (isMajor) 1.7.dp.toPx() else if (isMed) 1.dp.toPx() else 0.7.dp.toPx(),
+            strokeWidth = if (isMajor) 2.1.dp.toPx() else if (isMed) 1.2.dp.toPx() else 0.8.dp.toPx(),
           )
         }
       }

@@ -1,6 +1,8 @@
 package com.example.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -40,6 +42,8 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Explore
+import androidx.compose.material.icons.filled.FileDownload
+import androidx.compose.material.icons.filled.FileUpload
 import androidx.compose.material.icons.filled.Flight
 import androidx.compose.material.icons.filled.FlightLand
 import androidx.compose.material.icons.filled.Fullscreen
@@ -54,7 +58,9 @@ import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material.icons.filled.WbSunny
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -155,6 +161,12 @@ fun SettingsScreen(
   onAddRunwayPair: (String, Int) -> Unit = { _, _ -> },
   onRemoveRunwayPair: (Int) -> Unit = {},
   onResetRunwaysToDefault: () -> Unit = {},
+  onExportBackupJson: () -> String = { "" },
+  onImportBackupJson: (String) -> Result<com.example.data.BackupRestoreSummary> = { Result.failure(IllegalStateException("Unavailable")) },
+  autoThemeBySun: Boolean = false,
+  keepScreenAwake: Boolean = false,
+  onToggleAutoThemeBySun: (Boolean) -> Unit = {},
+  onToggleKeepScreenAwake: (Boolean) -> Unit = {},
   modifier: Modifier = Modifier,
   autoRefreshIntervalSeconds: Int = 0,
 ) {
@@ -268,13 +280,13 @@ fun SettingsScreen(
           ) {
             Icon(
               imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-              contentDescription = tr("Назад к табло", "Back to board"),
+              contentDescription = tr("Назад к табло", "Back to board", "Tagta dolan"),
               tint = palette.textPrimary,
             )
           }
           Column {
             Text(
-              text = tr("Настройки · ${AuthorBrand.APP_TITLE}", "Settings · ${AuthorBrand.APP_TITLE}"),
+              text = tr("Настройки · ${AuthorBrand.APP_TITLE}", "Settings · ${AuthorBrand.APP_TITLE}", "Sazlamalar · ${AuthorBrand.APP_TITLE}"),
               color = palette.textPrimary,
               fontSize = 16.sp,
               fontWeight = FontWeight.Bold,
@@ -338,13 +350,13 @@ fun SettingsScreen(
           ) {
             Icon(
               imageVector = Icons.Filled.Speed,
-              contentDescription = tr("Система единиц", "Unit system"),
+              contentDescription = tr("Система единиц", "Unit system", "Ölçeg ulgamy"),
               tint = palette.metarAmber,
               modifier = Modifier.size(20.dp),
             )
             Column {
               Text(
-                text = tr("Система единиц измерения", "Measurement Unit System"),
+                text = tr("Система единиц измерения", "Measurement Unit System", "Ölçeg birlik ulgamy"),
                 color = palette.textPrimary,
                 fontSize = 14.sp,
                 fontWeight = FontWeight.Bold,
@@ -392,15 +404,17 @@ fun SettingsScreen(
 
         BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
           val sideBySide = maxWidth >= 520.dp
-          val metricTitle = tr("Метрическая (Metric)", "Metric")
+          val metricTitle = tr("Метрическая (Metric)", "Metric", "Metrik")
           val metricDesc = tr(
             "Давление QNH/QFE в гектопаскалях (hPa), ВНГО и высоты в метрах (м), ветер в м/с.",
             "QNH/QFE pressure in hPa, cloud ceiling & altitudes in meters (m), wind in m/s.",
+            "QNH/QFE basyşy gPa-da, bulut beýikligi metrde (m), şemal m/s-de.",
           )
-          val imperialTitle = tr("Имперская (Imperial)", "Imperial")
+          val imperialTitle = tr("Имперская (Imperial)", "Imperial", "Imperiýa")
           val imperialDesc = tr(
             "Давление QNH/QFE в дюймах (inHg), ВНГО и высоты в футах (ft), ветер в узлах (kt).",
             "QNH/QFE pressure in inHg, cloud ceiling & altitudes in feet (ft), wind in knots (kt).",
+            "QNH/QFE basyşy inHg-de, bulut beýikligi futda (ft), şemal uzelde (kt).",
           )
           if (sideBySide) {
             Row(
@@ -638,7 +652,7 @@ fun SettingsScreen(
           .padding(12.dp),
       ) {
         Text(
-          text = tr("Раздельная настройка единиц (4 параметра)", "Individual Unit Overrides (4 parameters)"),
+          text = tr("Раздельная настройка единиц (4 параметра)", "Individual Unit Overrides (4 parameters)", "Birlikleri aýratyn sazla (4 görkeziji)"),
           color = palette.textPrimary,
           fontSize = 13.5.sp,
           fontWeight = FontWeight.Bold,
@@ -646,7 +660,7 @@ fun SettingsScreen(
 
         // 1. Clouds / Ceiling Altitude
         Text(
-          text = tr("1. Облачность и ВНГО (высота нижней границы):", "1. Clouds & Ceiling Altitude:"),
+          text = tr("1. Облачность и ВНГО (высота нижней границы):", "1. Clouds & Ceiling Altitude:", "1. Bulutlylyk we beýiklik:"),
           color = palette.textSecondary,
           fontSize = 12.sp,
         )
@@ -656,7 +670,11 @@ fun SettingsScreen(
         ) {
           CloudAltitudeUnit.entries.forEach { unit ->
             val selected = unit == cloudAltitudeUnit
-            val label = if (unit == CloudAltitudeUnit.METERS) tr("м (метры)", "m (meters)") else tr("ft (футы)", "ft (feet)")
+            val label = if (unit == CloudAltitudeUnit.METERS) {
+              tr("м (метры)", "m (meters)", "m (metr)")
+            } else {
+              tr("ft (футы)", "ft (feet)", "ft (fut)")
+            }
             Box(
               contentAlignment = Alignment.Center,
               modifier = Modifier
@@ -683,7 +701,7 @@ fun SettingsScreen(
         // 2. Visibility / RVR
         Spacer(modifier = Modifier.height(2.dp))
         Text(
-          text = tr("2. Видимость (MOR) и видимость на ВПП (RVR):", "2. Visibility (MOR) & Runway Visual Range (RVR):"),
+          text = tr("2. Видимость (MOR) и видимость на ВПП (RVR):", "2. Visibility (MOR) & Runway Visual Range (RVR):", "2. Görünme (MOR) we UGZ görünmesi (RVR):"),
           color = palette.textSecondary,
           fontSize = 12.sp,
         )
@@ -694,9 +712,9 @@ fun SettingsScreen(
           VisibilityUnit.entries.forEach { unit ->
             val selected = unit == visibilityUnit
             val label = if (unit == VisibilityUnit.METERS) {
-              tr("м / км (метры)", "m / km (meters)")
+              tr("м / км (метры)", "m / km (meters)", "m / km (metr)")
             } else {
-              tr("SM / ft (мили и футы)", "SM / ft (miles & feet)")
+              tr("SM / ft (мили и футы)", "SM / ft (miles & feet)", "SM / ft (mil we fut)")
             }
             Box(
               contentAlignment = Alignment.Center,
@@ -724,7 +742,7 @@ fun SettingsScreen(
         // 3. Wind Speed
         Spacer(modifier = Modifier.height(2.dp))
         Text(
-          text = tr("3. Скорость ветра:", "3. Wind Speed:"),
+          text = tr("3. Скорость ветра:", "3. Wind Speed:", "3. Şemal tizligi:"),
           color = palette.textSecondary,
           fontSize = 12.sp,
         )
@@ -733,9 +751,9 @@ fun SettingsScreen(
           modifier = Modifier.fillMaxWidth(),
         ) {
           val windLabels = mapOf(
-            WindSpeedUnit.MPS to tr("м/с (m/s)", "m/s"),
+            WindSpeedUnit.MPS to tr("м/с (m/s)", "m/s", "m/s"),
             WindSpeedUnit.KT to "kt (knots)",
-            WindSpeedUnit.KPH to tr("км/ч (km/h)", "km/h"),
+            WindSpeedUnit.KPH to tr("км/ч (km/h)", "km/h", "km/sag"),
           )
           listOf(WindSpeedUnit.MPS, WindSpeedUnit.KT, WindSpeedUnit.KPH).forEach { unit ->
             val selected = unit == windUnit
@@ -765,7 +783,7 @@ fun SettingsScreen(
         // 4. Pressure QNH / QFE
         Spacer(modifier = Modifier.height(2.dp))
         Text(
-          text = tr("4. Атмосферное давление (QNH / QFE):", "4. Barometric Pressure (QNH / QFE):"),
+          text = tr("4. Атмосферное давление (QNH / QFE):", "4. Barometric Pressure (QNH / QFE):", "4. Atmosfera basyşy (QNH / QFE):"),
           color = palette.textSecondary,
           fontSize = 12.sp,
         )
@@ -776,9 +794,9 @@ fun SettingsScreen(
           PressureUnit.entries.forEach { unit ->
             val selected = unit == pressureUnit
             val label = if (unit == PressureUnit.HPA) {
-              tr("hPa (гПа · метрич.)", "hPa (metric)")
+              tr("hPa (гПа · метрич.)", "hPa (metric)", "gPa (metrik)")
             } else {
-              tr("inHg (дм · импер.)", "inHg (imperial)")
+              tr("inHg (дм · импер.)", "inHg (imperial)", "inHg (imperiýa)")
             }
             Box(
               contentAlignment = Alignment.Center,
@@ -843,21 +861,22 @@ fun SettingsScreen(
           ) {
             Icon(
               imageVector = Icons.Filled.Flight,
-              contentDescription = tr("Лимит бокового ветра по типу ВС", "Aircraft crosswind limit"),
+              contentDescription = tr("Лимит бокового ветра по типу ВС", "Aircraft crosswind limit", "Uçar gapdal şemal çägi"),
               tint = if (crossExceeded) palette.tailwindNegative else palette.metarAmber,
               modifier = Modifier.size(20.dp),
             )
             Column {
               Text(
-                text = tr("Ограничение бокового ветра (Тип ВС)", "Crosswind Safety Limit (Aircraft Type)"),
+                text = tr("Ограничение бокового ветра (Тип ВС)", "Crosswind Safety Limit (Aircraft Type)", "Gapdal şemal çägi (Uçar görnüşi)"),
                 color = palette.textPrimary,
                 fontSize = 14.sp,
                 fontWeight = FontWeight.Bold,
               )
               Text(
                 text = tr(
-                  "Предупреждение при превышении боковой составляющей для ${alertConfig.resolvedAircraftName()}",
-                  "Alert when crosswind exceeds limit for ${alertConfig.resolvedAircraftName()}",
+                  "Предупреждение при превышении боковой составляющей для ${alertConfig.resolvedAircraftName(lang)}",
+                  "Alert when crosswind exceeds limit for ${alertConfig.resolvedAircraftName(lang)}",
+                  "${alertConfig.resolvedAircraftName(lang)} üçin gapdal şemal çäginden geçende duýduryş",
                 ),
                 color = palette.textSecondary,
                 fontSize = 11.5.sp,
@@ -870,6 +889,53 @@ fun SettingsScreen(
               onUpdateAlertConfig(alertConfig.copy(crosswindWarningEnabled = enabled))
             },
             modifier = Modifier.testTag("settings_crosswind_switch"),
+          )
+        }
+
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.SpaceBetween,
+          modifier = Modifier
+            .fillMaxWidth()
+            .background(palette.secondaryFieldBackground, RoundedCornerShape(4.dp))
+            .border(1.dp, palette.border, RoundedCornerShape(4.dp))
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        ) {
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.weight(1f),
+          ) {
+            Icon(
+              imageVector = Icons.Filled.VolumeUp,
+              contentDescription = tr("Звуковой сигнал тревоги", "Alert sound chime", "Duýduryş ses signaly"),
+              tint = if (alertConfig.alertSoundEnabled) palette.metarAmber else palette.textMuted,
+              modifier = Modifier.size(18.dp),
+            )
+            Column {
+              Text(
+                text = tr("Звук при нарушении лимитов", "Sound on Limit Breach", "Çäk bozulanda ses"),
+                color = palette.textPrimary,
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.Bold,
+              )
+              Text(
+                text = tr(
+                  "Короткий сигнал при превышении бокового ветра, RVR или IMC",
+                  "Short chime when crosswind, RVR or IMC limit triggers",
+                  "Gapdal şemal, RVR ýa-da IMC çäginden geçende gysga signal",
+                ),
+                color = palette.textSecondary,
+                fontSize = 10.5.sp,
+              )
+            }
+          }
+          Switch(
+            checked = alertConfig.alertSoundEnabled,
+            onCheckedChange = { enabled ->
+              onUpdateAlertConfig(alertConfig.copy(alertSoundEnabled = enabled))
+            },
+            modifier = Modifier.testTag("alert_sound_toggle_switch"),
           )
         }
 
@@ -994,8 +1060,55 @@ fun SettingsScreen(
           }
         }
 
+        Text(
+          text = tr(
+            "Состояние ВПП (снижение лимита бокового ветра)",
+            "Runway surface condition (crosswind derating)",
+            "UGZ üst ýagdaýy (gapdal şemal çägini peseltmek)",
+          ),
+          color = palette.textSecondary,
+          fontSize = 11.sp,
+          fontWeight = FontWeight.SemiBold,
+        )
+        FlowRow(
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+          verticalArrangement = Arrangement.spacedBy(6.dp),
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          val activeSurface = alertConfig.resolvedSurfaceCondition()
+          com.example.model.RunwaySurfaceCondition.entries.forEach { surface ->
+            val selected = surface == activeSurface
+            Box(
+              contentAlignment = Alignment.Center,
+              modifier = Modifier
+                .heightIn(min = 48.dp)
+                .testTag("settings_surface_chip_${surface.id}")
+                .clip(RoundedCornerShape(4.dp))
+                .background(if (selected) palette.buttonActiveBackground else palette.secondaryFieldBackground)
+                .border(
+                  width = if (selected) 1.5.dp else 1.dp,
+                  color = if (selected) palette.metarAmber else palette.border,
+                  shape = RoundedCornerShape(4.dp),
+                )
+                .clickable {
+                  onUpdateAlertConfig(alertConfig.copy(runwaySurfaceConditionId = surface.id))
+                }
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+            ) {
+              Text(
+                text = surface.localizedLabel(lang),
+                color = if (selected) palette.metarAmber else palette.textPrimary,
+                fontSize = 11.5.sp,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+              )
+            }
+          }
+        }
+
         val currentCrossDisp = UnitConverter.convertWindFromKnots(primaryRunwayCalc.crosswindKt, windUnit)
-        val limitDisp = UnitConverter.convertWindFromKnots(alertConfig.maxCrosswindKt.toDouble(), windUnit)
+        val activeSurface = alertConfig.resolvedSurfaceCondition()
+        val effectiveLimitKt = alertConfig.effectiveMaxCrosswindKt()
+        val limitDisp = UnitConverter.convertWindFromKnots(effectiveLimitKt, windUnit)
         Row(
           verticalAlignment = Alignment.CenterVertically,
           horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -1025,11 +1138,12 @@ fun SettingsScreen(
               String.format(
                 Locale.US,
                 tr(
-                  "ПРЕВЫШЕНИЕ на ВПП %s: боковой %.1f %s > лимита %.0f %s (%s)",
-                  "EXCEEDED on RWY %s: crosswind %.1f %s > limit %.0f %s (%s)",
-                  "UGZ %s boýunça ÇÄKDEN GEÇDI: gapdal %.1f %s > çäk %.0f %s (%s)",
+                  "ПРЕВЫШЕНИЕ на ВПП %s (%s): боковой %.1f %s > лимита %.1f %s (%s)",
+                  "EXCEEDED on RWY %s (%s): crosswind %.1f %s > limit %.1f %s (%s)",
+                  "UGZ %s (%s) boýunça ÇÄKDEN GEÇDI: gapdal %.1f %s > çäk %.1f %s (%s)",
                 ),
                 primaryRunwayCalc.designator,
+                activeSurface.localizedShortLabel(lang),
                 currentCrossDisp,
                 windUnit.label,
                 limitDisp,
@@ -1046,11 +1160,12 @@ fun SettingsScreen(
               String.format(
                 Locale.US,
                 tr(
-                  "В норме на ВПП %s: боковой %.1f %s ≤ лимита %.0f %s",
-                  "Within limits on RWY %s: crosswind %.1f %s ≤ limit %.0f %s",
-                  "UGZ %s kadaly: gapdal %.1f %s ≤ çäk %.0f %s",
+                  "В норме на ВПП %s (%s): боковой %.1f %s ≤ лимита %.1f %s",
+                  "Within limits on RWY %s (%s): crosswind %.1f %s ≤ limit %.1f %s",
+                  "UGZ %s (%s) kadaly: gapdal %.1f %s ≤ çäk %.1f %s",
                 ),
                 primaryRunwayCalc.designator,
+                activeSurface.localizedShortLabel(lang),
                 currentCrossDisp,
                 windUnit.label,
                 limitDisp,
@@ -1068,7 +1183,7 @@ fun SettingsScreen(
           runwayDesignator = primaryRunwayCalc.designator,
           wind = weather.wind,
           windUnit = windUnit,
-          maxCrosswindKt = if (alertConfig.crosswindWarningEnabled) alertConfig.maxCrosswindKt else null,
+          maxCrosswindKt = if (alertConfig.crosswindWarningEnabled) effectiveLimitKt.toInt().coerceAtLeast(1) else null,
           aircraftLabel = alertConfig.resolvedAircraftName(lang),
           onToggleUnit = {
             val nextUnit = when (windUnit) {
@@ -1437,13 +1552,13 @@ fun SettingsScreen(
           ) {
             Icon(
               imageVector = Icons.Filled.Sync,
-              contentDescription = tr("Автоматическое обновление данных", "Automatic weather refresh"),
+              contentDescription = tr("Автоматическое обновление данных", "Automatic weather refresh", "Awtomatiki täzeleýiş"),
               tint = if (autoRefreshEnabled) palette.metarAmber else palette.textMuted,
               modifier = Modifier.size(20.dp),
             )
             Column {
               Text(
-                text = tr("Автообновление метеоданных", "Automatic Weather Refresh"),
+                text = tr("Автообновление метеоданных", "Automatic Weather Refresh", "Howa maglumatyny awto-täzele"),
                 color = palette.textPrimary,
                 fontSize = 14.sp,
                 fontWeight = FontWeight.Bold,
@@ -1562,13 +1677,13 @@ fun SettingsScreen(
           ) {
             Icon(
               imageVector = if (activeThemeMode.isNight) Icons.Filled.DarkMode else Icons.Filled.LightMode,
-              contentDescription = tr("Тема интерфейса кокпита", "Cockpit UI theme"),
+              contentDescription = tr("Тема интерфейса кокпита", "Cockpit UI theme", "Kokpit temasy"),
               tint = palette.metarAmber,
               modifier = Modifier.size(20.dp),
             )
             Column {
               Text(
-                text = tr("Тема интерфейса (Кокпит)", "Cockpit Interface Theme"),
+                text = tr("Тема интерфейса (Кокпит)", "Cockpit Interface Theme", "Interfeýs temasy (Kokpit)"),
                 color = palette.textPrimary,
                 fontSize = 14.sp,
                 fontWeight = FontWeight.Bold,
@@ -1578,14 +1693,17 @@ fun SettingsScreen(
                   CockpitThemeMode.DAY -> tr(
                     "Активен дневной кокпит (Day · высокий контраст)",
                     "Active: Day Cockpit (High Contrast)",
+                    "Işjeň: Gündizki kokpit (ýokary kontrast)",
                   )
                   CockpitThemeMode.NIGHT_DARK_BLUE -> tr(
                     "Активен ночной кокпит (Dark Blue · тёмно-синий)",
                     "Active: Night Dark Blue Cockpit",
+                    "Işjeň: Gijeki goýy gök kokpit",
                   )
                   CockpitThemeMode.NIGHT_RED -> tr(
                     "Активен ночной кокпит (Night Red · приглушённый красный)",
                     "Active: Night Red Cockpit (Dimmed Red)",
+                    "Işjeň: Gijeki gyzyl kokpit",
                   )
                 },
                 color = palette.textSecondary,
@@ -1610,8 +1728,8 @@ fun SettingsScreen(
               modifier = Modifier.fillMaxWidth(),
             ) {
               CockpitThemeOptionCard(
-                title = tr("Дневной (Day)", "Day"),
-                subtitle = tr("Высокий контраст", "High contrast"),
+                title = tr("Дневной (Day)", "Day", "Gündizki"),
+                subtitle = tr("Высокий контраст", "High contrast", "Ýokary kontrast"),
                 bgSwatch = Color(0xFFF3F5F8),
                 accentSwatch = Color(0xFFC85A00),
                 textSwatch = Color(0xFF0D1117),
@@ -1621,8 +1739,8 @@ fun SettingsScreen(
                 modifier = Modifier.weight(1f),
               )
               CockpitThemeOptionCard(
-                title = tr("Тёмно-синий", "Dark Blue"),
-                subtitle = tr("Синий кокпит", "Navy amber"),
+                title = tr("Тёмно-синий", "Dark Blue", "Goýy gök"),
+                subtitle = tr("Синий кокпит", "Navy amber", "Gök kokpit"),
                 bgSwatch = Color(0xFF111A27),
                 accentSwatch = Color(0xFFFF981A),
                 textSwatch = Color(0xFFEBF2FA),
@@ -1632,8 +1750,8 @@ fun SettingsScreen(
                 modifier = Modifier.weight(1f),
               )
               CockpitThemeOptionCard(
-                title = tr("Ночной (Night Red)", "Night Red"),
-                subtitle = tr("Красный кокпит", "Dimmed red"),
+                title = tr("Ночной (Night Red)", "Night Red", "Gijeki gyzyl"),
+                subtitle = tr("Красный кокпит", "Dimmed red", "Gyzyl kokpit"),
                 bgSwatch = Color(0xFF120709),
                 accentSwatch = Color(0xFFFF5252),
                 textSwatch = Color(0xFFF0C4C4),
@@ -1649,8 +1767,8 @@ fun SettingsScreen(
               modifier = Modifier.fillMaxWidth(),
             ) {
               CockpitThemeOptionCard(
-                title = tr("Дневной (Day)", "Day"),
-                subtitle = tr("Высокий контраст", "High contrast"),
+                title = tr("Дневной (Day)", "Day", "Gündizki"),
+                subtitle = tr("Высокий контраст", "High contrast", "Ýokary kontrast"),
                 bgSwatch = Color(0xFFF3F5F8),
                 accentSwatch = Color(0xFFC85A00),
                 textSwatch = Color(0xFF0D1117),
@@ -1664,8 +1782,8 @@ fun SettingsScreen(
                 modifier = Modifier.fillMaxWidth(),
               ) {
                 CockpitThemeOptionCard(
-                  title = tr("Тёмно-синий", "Dark Blue"),
-                  subtitle = tr("Синий кокпит", "Navy amber"),
+                  title = tr("Тёмно-синий", "Dark Blue", "Goýy gök"),
+                  subtitle = tr("Синий кокпит", "Navy amber", "Gök kokpit"),
                   bgSwatch = Color(0xFF111A27),
                   accentSwatch = Color(0xFFFF981A),
                   textSwatch = Color(0xFFEBF2FA),
@@ -1675,8 +1793,8 @@ fun SettingsScreen(
                   modifier = Modifier.weight(1f),
                 )
                 CockpitThemeOptionCard(
-                  title = tr("Ночной (Night Red)", "Night Red"),
-                  subtitle = tr("Красный кокпит", "Dimmed red"),
+                  title = tr("Ночной (Night Red)", "Night Red", "Gijeki gyzyl"),
+                  subtitle = tr("Красный кокпит", "Dimmed red", "Gyzyl kokpit"),
                   bgSwatch = Color(0xFF120709),
                   accentSwatch = Color(0xFFFF5252),
                   textSwatch = Color(0xFFF0C4C4),
@@ -1688,6 +1806,107 @@ fun SettingsScreen(
               }
             }
           }
+        }
+
+        // Auto Day/Night switching by station sunrise/sunset
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.SpaceBetween,
+          modifier = Modifier
+            .fillMaxWidth()
+            .background(palette.secondaryFieldBackground, RoundedCornerShape(4.dp))
+            .border(1.dp, palette.border, RoundedCornerShape(4.dp))
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        ) {
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.weight(1f),
+          ) {
+            Icon(
+              imageVector = Icons.Filled.WbSunny,
+              contentDescription = tr("Автосмена темы по солнцу", "Auto day/night by sun", "Gün boýunça awto-tema"),
+              tint = if (autoThemeBySun) palette.metarAmber else palette.textMuted,
+              modifier = Modifier.size(18.dp),
+            )
+            Column {
+              Text(
+                text = tr(
+                  "Авто-тема по восходу и закату",
+                  "Auto Day/Night at Sunrise & Sunset",
+                  "Günüň dogmagy/ýaşmagy boýunça tema",
+                ),
+                color = palette.textPrimary,
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.Bold,
+              )
+              Text(
+                text = tr(
+                  "${station.icao}: ${weather.sunriseLocal} – ${weather.sunsetLocal}",
+                  "${station.icao}: ${weather.sunriseLocal} – ${weather.sunsetLocal}",
+                  "${station.icao}: ${weather.sunriseLocal} – ${weather.sunsetLocal}",
+                ),
+                color = palette.textSecondary,
+                fontSize = 11.sp,
+                fontFamily = FontFamily.Monospace,
+              )
+            }
+          }
+          Switch(
+            checked = autoThemeBySun,
+            onCheckedChange = onToggleAutoThemeBySun,
+            modifier = Modifier.testTag("settings_auto_sun_theme_switch"),
+          )
+        }
+
+        // Keep Screen Awake toggle for live desk/cockpit board
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.SpaceBetween,
+          modifier = Modifier
+            .fillMaxWidth()
+            .background(palette.secondaryFieldBackground, RoundedCornerShape(4.dp))
+            .border(1.dp, palette.border, RoundedCornerShape(4.dp))
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        ) {
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.weight(1f),
+          ) {
+            Icon(
+              imageVector = Icons.Filled.Visibility,
+              contentDescription = tr("Не выключать экран", "Keep screen awake", "Ekrany öçürme"),
+              tint = if (keepScreenAwake) palette.headwindPositive else palette.textMuted,
+              modifier = Modifier.size(18.dp),
+            )
+            Column {
+              Text(
+                text = tr(
+                  "Не выключать экран (табло)",
+                  "Keep Screen Awake (Desk Board)",
+                  "Ekrany açyk sakla (tagta)",
+                ),
+                color = palette.textPrimary,
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.Bold,
+              )
+              Text(
+                text = tr(
+                  "Предотвращает засыпание экрана при работе с живой сводкой",
+                  "Prevents display timeout while monitoring live weather",
+                  "Janly howa maglumatyna seredýärkä ekranyň öçmegini saklaýar",
+                ),
+                color = palette.textSecondary,
+                fontSize = 10.5.sp,
+              )
+            }
+          }
+          Switch(
+            checked = keepScreenAwake,
+            onCheckedChange = onToggleKeepScreenAwake,
+            modifier = Modifier.testTag("settings_keep_awake_switch"),
+          )
         }
       }
 
@@ -1922,7 +2141,7 @@ fun SettingsScreen(
             modifier = Modifier.size(16.dp),
           )
           Spacer(modifier = Modifier.size(6.dp))
-          Text(tr("История METAR / TAF за 24ч и тренд QNH", "24h METAR / TAF History & QNH Trend"), fontSize = 12.sp)
+          Text(tr("История METAR / TAF за 24ч и тренд QNH", "24h METAR / TAF History & QNH Trend", "24s METAR / TAF taryhy we QNH ugry"), fontSize = 12.sp)
         }
 
         OutlinedButton(
@@ -1938,7 +2157,148 @@ fun SettingsScreen(
             modifier = Modifier.size(16.dp),
           )
           Spacer(modifier = Modifier.size(6.dp))
-          Text(tr("Экспорт сводки и трендов (PDF / TXT)", "Export Summary & Trends (PDF / TXT)"), fontSize = 12.sp)
+          Text(tr("Экспорт сводки и трендов (PDF / TXT)", "Export Summary & Trends (PDF / TXT)", "Hasabaty eksport et (PDF / TXT)"), fontSize = 12.sp)
+        }
+
+        // Local JSON Backup & Restore (SAF zero-permission file pickers)
+        var backupStatusText by remember { mutableStateOf<String?>(null) }
+        var backupStatusError by remember { mutableStateOf(false) }
+
+        val exportBackupLauncher = rememberLauncherForActivityResult(
+          contract = ActivityResultContracts.CreateDocument("application/json"),
+        ) { uri ->
+          if (uri != null) {
+            runCatching {
+              val json = onExportBackupJson()
+              context.contentResolver.openOutputStream(uri)?.use { out ->
+                out.write(json.toByteArray(Charsets.UTF_8))
+              } ?: error("Cannot open output stream")
+            }.onSuccess {
+              backupStatusError = false
+              backupStatusText = LocalizationManager.pick(
+                lang,
+                "Резервная копия JSON сохранена",
+                "JSON backup exported successfully",
+                "JSON ätiýaçlyk nusga üstünlikli ýatda saklandy",
+              )
+            }.onFailure { err ->
+              backupStatusError = true
+              backupStatusText = LocalizationManager.pick(
+                lang,
+                "Ошибка экспорта: ${err.localizedMessage ?: "неизвестно"}",
+                "Export failed: ${err.localizedMessage ?: "unknown"}",
+                "Eksport şowsuz: ${err.localizedMessage ?: "näbelli"}",
+              )
+            }
+          }
+        }
+
+        val importBackupLauncher = rememberLauncherForActivityResult(
+          contract = ActivityResultContracts.OpenDocument(),
+        ) { uri ->
+          if (uri != null) {
+            runCatching {
+              val raw = context.contentResolver.openInputStream(uri)?.use { input ->
+                input.bufferedReader(Charsets.UTF_8).readText()
+              } ?: error("Cannot open input stream")
+              onImportBackupJson(raw).getOrThrow()
+            }.onSuccess { summary ->
+              backupStatusError = false
+              backupStatusText = LocalizationManager.pick(
+                lang,
+                "Восстановлено: ${summary.favoritesCount} избр., ${summary.customRunwayAirportsCount} ВПП, ${summary.presetsCount} прес.",
+                "Restored: ${summary.favoritesCount} favs, ${summary.customRunwayAirportsCount} RWYs, ${summary.presetsCount} presets",
+                "Dikeldildi: ${summary.favoritesCount} saýl., ${summary.customRunwayAirportsCount} UGZ, ${summary.presetsCount} profil",
+              )
+            }.onFailure { err ->
+              backupStatusError = true
+              backupStatusText = LocalizationManager.pick(
+                lang,
+                "Ошибка импорта: ${err.localizedMessage ?: "неверный файл"}",
+                "Import failed: ${err.localizedMessage ?: "invalid file"}",
+                "Import şowsuz: ${err.localizedMessage ?: "nädogry faýl"}",
+              )
+            }
+          }
+        }
+
+        Column(
+          verticalArrangement = Arrangement.spacedBy(8.dp),
+          modifier = Modifier
+            .fillMaxWidth()
+            .testTag("settings_backup_card")
+            .background(palette.secondaryFieldBackground, RoundedCornerShape(6.dp))
+            .border(1.dp, palette.border, RoundedCornerShape(6.dp))
+            .padding(10.dp),
+        ) {
+          Text(
+            text = tr(
+              "Резервная копия настроек (JSON)",
+              "Backup & Restore Settings (JSON)",
+              "Sazlamalaryň ätiýaçlyk nusgasy (JSON)",
+            ),
+            color = palette.textPrimary,
+            fontSize = 12.5.sp,
+            fontWeight = FontWeight.Bold,
+          )
+          Text(
+            text = tr(
+              "Сохраните или перенесите избранные аэропорты, курсы ВПП, лимиты и тему между устройствами.",
+              "Save or move favorites, custom runways, alert limits, and theme between devices.",
+              "Saýlanan aeroportlary, UGZ ugurlaryny, çäkleri we temany enjamlaryň arasynda geçiriň.",
+            ),
+            color = palette.textSecondary,
+            fontSize = 11.sp,
+          )
+          Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            OutlinedButton(
+              onClick = {
+                val stamp = java.text.SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(java.util.Date())
+                exportBackupLauncher.launch("meteotablo_backup_$stamp.json")
+              },
+              modifier = Modifier
+                .weight(1f)
+                .heightIn(min = 48.dp)
+                .testTag("settings_export_backup_button"),
+            ) {
+              Icon(
+                imageVector = Icons.Filled.FileUpload,
+                contentDescription = tr("Экспорт JSON", "Export JSON", "JSON eksport"),
+                modifier = Modifier.size(16.dp),
+              )
+              Spacer(modifier = Modifier.size(6.dp))
+              Text(tr("Экспорт", "Export", "Eksport"), fontSize = 12.sp)
+            }
+            OutlinedButton(
+              onClick = {
+                importBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+              },
+              modifier = Modifier
+                .weight(1f)
+                .heightIn(min = 48.dp)
+                .testTag("settings_import_backup_button"),
+            ) {
+              Icon(
+                imageVector = Icons.Filled.FileDownload,
+                contentDescription = tr("Импорт JSON", "Import JSON", "JSON import"),
+                modifier = Modifier.size(16.dp),
+              )
+              Spacer(modifier = Modifier.size(6.dp))
+              Text(tr("Импорт", "Import", "Import"), fontSize = 12.sp)
+            }
+          }
+          if (!backupStatusText.isNullOrBlank()) {
+            Text(
+              text = backupStatusText.orEmpty(),
+              color = if (backupStatusError) palette.tailwindNegative else palette.headwindPositive,
+              fontSize = 11.sp,
+              fontWeight = FontWeight.SemiBold,
+              modifier = Modifier.testTag("settings_backup_status"),
+            )
+          }
         }
 
         Row(

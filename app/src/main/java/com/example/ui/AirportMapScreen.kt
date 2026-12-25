@@ -34,12 +34,16 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CenterFocusStrong
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Fullscreen
+import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Straighten
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -75,6 +79,7 @@ import com.example.domain.AirportMapProjection
 import com.example.domain.FlightCategory
 import com.example.domain.MapLayerStyle
 import com.example.domain.MapRegionPreset
+import com.example.domain.MapRulerHelper
 import com.example.domain.MapViewportCamera
 import com.example.domain.UnitConverter
 import com.example.model.AirportStation
@@ -115,7 +120,12 @@ fun AirportMapScreen(
   onToggleFavorite: (String) -> Unit,
   modifier: Modifier = Modifier,
 ) {
-  BackHandler(onBack = onBack)
+  var isMapFullscreen by remember { mutableStateOf(false) }
+  var rulerEnabled by remember { mutableStateOf(false) }
+  var rulerStartIcao by remember { mutableStateOf<String?>(null) }
+  var rulerEndIcao by remember { mutableStateOf<String?>(null) }
+  BackHandler(enabled = !isMapFullscreen, onBack = onBack)
+  BackHandler(enabled = isMapFullscreen) { isMapFullscreen = false }
 
   val palette = LocalMeteoPalette.current
   var selectedIcao by remember(activeStationIcao) { mutableStateOf(activeStationIcao) }
@@ -144,7 +154,7 @@ fun AirportMapScreen(
   }
   val selectedWeather = weatherByIcao[selectedStation.icao]
 
-  val safeModifier = if (isFullscreen) {
+  val safeModifier = if (isFullscreen || isMapFullscreen) {
     Modifier
   } else {
     Modifier.windowInsetsPadding(WindowInsets.safeDrawing)
@@ -157,7 +167,30 @@ fun AirportMapScreen(
     camera = AirportMapProjection.cameraForRegion(preset, stations, w, h)
   }
 
+  fun handleToggleRuler() {
+    if (rulerEnabled) {
+      rulerEnabled = false
+      rulerStartIcao = null
+      rulerEndIcao = null
+    } else {
+      rulerEnabled = true
+      rulerStartIcao = selectedIcao
+      rulerEndIcao = null
+    }
+  }
+
   fun selectPin(icao: String, centerIfNeeded: Boolean = false) {
+    if (rulerEnabled) {
+      when {
+        rulerStartIcao == null -> rulerStartIcao = icao
+        rulerEndIcao == null && icao != rulerStartIcao -> rulerEndIcao = icao
+        else -> {
+          rulerStartIcao = icao
+          rulerEndIcao = null
+        }
+      }
+      return
+    }
     selectedIcao = icao
     val target = stations.firstOrNull { it.icao == icao }
     if (centerIfNeeded && target != null) {
@@ -186,15 +219,16 @@ fun AirportMapScreen(
   }
 
   Column(
-    verticalArrangement = Arrangement.spacedBy(6.dp),
+    verticalArrangement = Arrangement.spacedBy(if (isMapFullscreen) 0.dp else 6.dp),
     modifier = modifier
       .fillMaxSize()
       .background(palette.bezelSurface)
       .then(safeModifier)
-      .padding(horizontal = 8.dp, vertical = 6.dp)
+      .padding(horizontal = if (isMapFullscreen) 0.dp else 8.dp, vertical = if (isMapFullscreen) 0.dp else 6.dp)
       .testTag("airport_map_screen"),
   ) {
     // Top Header Bar (pinned)
+    if (!isMapFullscreen) {
     Row(
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.SpaceBetween,
@@ -252,40 +286,59 @@ fun AirportMapScreen(
 
       Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        modifier = Modifier
-          .heightIn(min = 48.dp)
-          .testTag("map_refresh_button")
-          .clip(RoundedCornerShape(4.dp))
-          .background(palette.buttonBackground)
-          .border(1.dp, palette.border, RoundedCornerShape(4.dp))
-          .clickable(enabled = !isRefreshingMap, onClick = onRefreshAll)
-          .padding(horizontal = 10.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
       ) {
-        if (isRefreshingMap) {
-          CircularProgressIndicator(
-            strokeWidth = 2.dp,
-            color = palette.metarAmber,
-            modifier = Modifier.size(15.dp),
-          )
-        } else {
+        IconButton(
+          onClick = { isMapFullscreen = true },
+          modifier = Modifier
+            .size(48.dp)
+            .testTag("map_fullscreen_toggle_button"),
+        ) {
           Icon(
-            imageVector = Icons.Filled.Refresh,
-            contentDescription = tr("Обновить погоду всех станций на карте", "Refresh weather for all map stations"),
-            tint = palette.textPrimary,
-            modifier = Modifier.size(16.dp),
+            imageVector = Icons.Filled.Fullscreen,
+            contentDescription = tr("Полный экран карты", "Fullscreen map", "Kartany doly ekranda gör"),
+            tint = palette.metarAmber,
           )
         }
-        Text(
-          text = tr("Обновить", "Refresh"),
-          color = palette.textPrimary,
-          fontSize = 12.sp,
-          fontWeight = FontWeight.SemiBold,
-        )
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+          modifier = Modifier
+            .heightIn(min = 48.dp)
+            .testTag("map_refresh_button")
+            .clip(RoundedCornerShape(4.dp))
+            .background(palette.buttonBackground)
+            .border(1.dp, palette.border, RoundedCornerShape(4.dp))
+            .clickable(enabled = !isRefreshingMap, onClick = onRefreshAll)
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        ) {
+          if (isRefreshingMap) {
+            CircularProgressIndicator(
+              strokeWidth = 2.dp,
+              color = palette.metarAmber,
+              modifier = Modifier.size(15.dp),
+            )
+          } else {
+            Icon(
+              imageVector = Icons.Filled.Refresh,
+              contentDescription = tr("Обновить погоду всех станций на карте", "Refresh weather for all map stations"),
+              tint = palette.textPrimary,
+              modifier = Modifier.size(16.dp),
+            )
+          }
+          Text(
+            text = tr("Обновить", "Refresh"),
+            color = palette.textPrimary,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+          )
+        }
       }
+    }
     }
 
     // Layer styles, region presets, and station quick-jump strip
+    if (!isMapFullscreen) {
     Row(
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -417,6 +470,7 @@ fun AirportMapScreen(
         }
       }
     }
+    }
 
     // Adaptive Real-Tile Map + Selected Weather Summary layout
     BoxWithConstraints(
@@ -425,7 +479,48 @@ fun AirportMapScreen(
         .weight(1f),
     ) {
       val isWide = maxWidth >= 740.dp
-      if (isWide) {
+      if (isMapFullscreen) {
+        AviationTileMapViewport(
+          stations = stations,
+          weatherByIcao = weatherByIcao,
+          selectedIcao = selectedStation.icao,
+          favoriteIcaos = favoriteIcaos,
+          camera = camera,
+          layerStyle = layerStyle,
+          windUnit = windUnit,
+          isNightMode = isNightMode,
+          isMapFullscreen = true,
+          rulerEnabled = rulerEnabled,
+          rulerStartIcao = rulerStartIcao,
+          rulerEndIcao = rulerEndIcao,
+          onToggleRuler = ::handleToggleRuler,
+          onToggleFullscreen = { isMapFullscreen = false },
+          onViewportMeasured = { size ->
+            if (viewportPx == IntSize.Zero && size.width > 0 && size.height > 0) {
+              camera = AirportMapProjection.cameraForRegion(
+                regionPreset,
+                stations,
+                size.width.toFloat(),
+                size.height.toFloat(),
+              )
+            }
+            viewportPx = size
+          },
+          onTransform = { zoomDelta, panDelta ->
+            val nextZoom = (camera.zoom + ln(zoomDelta.toDouble()) / ln(2.0)).coerceIn(2.0, 13.0)
+            camera = AirportMapProjection.panCamera(
+              camera.copy(zoom = nextZoom),
+              panDelta.x,
+              panDelta.y,
+            )
+          },
+          onZoomIn = { camera = camera.copy(zoom = (camera.zoom + 0.8).coerceIn(2.0, 13.0)) },
+          onZoomOut = { camera = camera.copy(zoom = (camera.zoom - 0.8).coerceIn(2.0, 13.0)) },
+          onResetView = { focusRegion(regionPreset) },
+          onSelectPin = { icao -> selectPin(icao) },
+          modifier = Modifier.fillMaxSize(),
+        )
+      } else if (isWide) {
         Row(
           horizontalArrangement = Arrangement.spacedBy(10.dp),
           modifier = Modifier.fillMaxSize(),
@@ -457,6 +552,12 @@ fun AirportMapScreen(
               layerStyle = layerStyle,
               windUnit = windUnit,
               isNightMode = isNightMode,
+              isMapFullscreen = false,
+              rulerEnabled = rulerEnabled,
+              rulerStartIcao = rulerStartIcao,
+              rulerEndIcao = rulerEndIcao,
+              onToggleRuler = ::handleToggleRuler,
+              onToggleFullscreen = { isMapFullscreen = true },
               onViewportMeasured = { size ->
                 if (viewportPx == IntSize.Zero && size.width > 0 && size.height > 0) {
                   camera = AirportMapProjection.cameraForRegion(
@@ -538,6 +639,12 @@ fun AirportMapScreen(
               layerStyle = layerStyle,
               windUnit = windUnit,
               isNightMode = isNightMode,
+              isMapFullscreen = false,
+              rulerEnabled = rulerEnabled,
+              rulerStartIcao = rulerStartIcao,
+              rulerEndIcao = rulerEndIcao,
+              onToggleRuler = ::handleToggleRuler,
+              onToggleFullscreen = { isMapFullscreen = true },
               onViewportMeasured = { size ->
                 if (viewportPx == IntSize.Zero && size.width > 0 && size.height > 0) {
                   camera = AirportMapProjection.cameraForRegion(
@@ -601,6 +708,12 @@ private fun AviationTileMapViewport(
   layerStyle: MapLayerStyle,
   windUnit: WindSpeedUnit,
   isNightMode: Boolean,
+  isMapFullscreen: Boolean = false,
+  rulerEnabled: Boolean = false,
+  rulerStartIcao: String? = null,
+  rulerEndIcao: String? = null,
+  onToggleRuler: () -> Unit = {},
+  onToggleFullscreen: () -> Unit = {},
   onViewportMeasured: (IntSize) -> Unit,
   onTransform: (zoomDelta: Float, panDelta: Offset) -> Unit,
   onZoomIn: () -> Unit,
@@ -742,6 +855,82 @@ private fun AviationTileMapViewport(
             start = Offset(pt.x, pt.y),
             end = Offset(endX, endY),
             strokeWidth = 2.6f,
+          )
+        }
+      }
+
+      // Great-circle Distance & Bearing Ruler Line
+      if (rulerEnabled && rulerStartIcao != null && rulerEndIcao != null) {
+        val stA = stations.firstOrNull { it.icao == rulerStartIcao }
+        val stB = stations.firstOrNull { it.icao == rulerEndIcao }
+        if (stA != null && stB != null) {
+          val pA = AirportMapProjection.projectMercator(stA.latitude, stA.longitude, camera, size.width, size.height)
+          val pB = AirportMapProjection.projectMercator(stB.latitude, stB.longitude, camera, size.width, size.height)
+          drawLine(
+            color = palette.accentCyan,
+            start = Offset(pA.x, pA.y),
+            end = Offset(pB.x, pB.y),
+            strokeWidth = 4.2f,
+            pathEffect = PathEffect.dashPathEffect(floatArrayOf(14f, 8f), 0f),
+          )
+          drawCircle(color = palette.accentCyan, radius = 14f, center = Offset(pA.x, pA.y), style = Stroke(width = 3f))
+          drawCircle(color = palette.accentCyan, radius = 14f, center = Offset(pB.x, pB.y), style = Stroke(width = 3f))
+        }
+      }
+    }
+
+    // Floating Ruler Measurement Pill
+    if (rulerEnabled) {
+      val stA = rulerStartIcao?.let { code -> stations.firstOrNull { it.icao == code } }
+      val stB = rulerEndIcao?.let { code -> stations.firstOrNull { it.icao == code } }
+      val rulerText = when {
+        stA == null -> tr(
+          "Линейка: выберите 1-й аэродром",
+          "Ruler: tap 1st airport",
+          "Çyzgyç: 1-nji aeroporty saýlaň",
+        )
+        stB == null -> tr(
+          "Линейка: от ${stA.icao} → выберите 2-й аэродром",
+          "Ruler: from ${stA.icao} → tap 2nd airport",
+          "Çyzgyç: ${stA.icao} → 2-nji aeroporty saýlaň",
+        )
+        else -> MapRulerHelper.measure(stA, stB).formatCompact()
+      }
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        modifier = Modifier
+          .align(Alignment.TopCenter)
+          .then(if (isMapFullscreen) Modifier.windowInsetsPadding(WindowInsets.safeDrawing) else Modifier)
+          .padding(horizontal = 10.dp, vertical = 8.dp)
+          .testTag("map_ruler_readout")
+          .clip(RoundedCornerShape(8.dp))
+          .background(palette.panelSurface.copy(alpha = 0.95f))
+          .border(1.4.dp, palette.accentCyan, RoundedCornerShape(8.dp))
+          .padding(start = 10.dp, end = 2.dp),
+      ) {
+        Icon(
+          imageVector = Icons.Filled.Straighten,
+          contentDescription = null,
+          tint = palette.accentCyan,
+          modifier = Modifier.size(16.dp),
+        )
+        Text(
+          text = rulerText,
+          color = palette.textPrimary,
+          fontSize = 11.sp,
+          fontFamily = FontFamily.Monospace,
+          fontWeight = FontWeight.Bold,
+        )
+        IconButton(
+          onClick = onToggleRuler,
+          modifier = Modifier.size(48.dp),
+        ) {
+          Icon(
+            imageVector = Icons.Filled.Close,
+            contentDescription = tr("Закрыть линейку", "Close ruler", "Çyzgyjy ýap"),
+            tint = palette.textSecondary,
+            modifier = Modifier.size(16.dp),
           )
         }
       }
@@ -893,13 +1082,30 @@ private fun AviationTileMapViewport(
         .padding(horizontal = 6.dp, vertical = 2.dp),
     )
 
-    // Bottom-right Map Zoom & Reset Controls (48dp touch targets)
+    // Bottom-right Map Zoom, Fullscreen & Reset Controls (48dp touch targets)
     Column(
       verticalArrangement = Arrangement.spacedBy(4.dp),
       modifier = Modifier
         .align(Alignment.BottomEnd)
+        .then(if (isMapFullscreen) Modifier.windowInsetsPadding(WindowInsets.safeDrawing) else Modifier)
         .padding(8.dp),
     ) {
+      MapControlButton(
+        icon = Icons.Filled.Straighten,
+        contentDescription = tr("Линейка расстояний и курса", "Distance & bearing ruler", "Aralyk we ugur çyzgyjy"),
+        testTag = "map_ruler_toggle_button",
+        onClick = onToggleRuler,
+      )
+      MapControlButton(
+        icon = if (isMapFullscreen) Icons.Filled.FullscreenExit else Icons.Filled.Fullscreen,
+        contentDescription = if (isMapFullscreen) {
+          tr("Выйти из полного экрана", "Exit fullscreen", "Doly ekrandan çyk")
+        } else {
+          tr("Полный экран карты", "Fullscreen map", "Kartany doly ekranda gör")
+        },
+        testTag = if (isMapFullscreen) "map_fullscreen_exit_button" else "map_canvas_fullscreen_button",
+        onClick = onToggleFullscreen,
+      )
       MapControlButton(
         icon = Icons.Filled.Add,
         contentDescription = tr("Увеличить карту", "Zoom in"),

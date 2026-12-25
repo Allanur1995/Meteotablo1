@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -30,6 +31,7 @@ import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.automirrored.filled.ShowChart
 import androidx.compose.material.icons.filled.Air
 import androidx.compose.material.icons.filled.Apps
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Bookmarks
 import androidx.compose.material.icons.filled.Campaign
@@ -53,6 +55,7 @@ import androidx.compose.material.icons.filled.TableChart
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.filled.WarningAmber
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -257,11 +260,20 @@ fun NotamScreen(
   }
 }
 
+private enum class HubCategory {
+  ALL,
+  BRIEFING_AI,
+  WEATHER_MAPS,
+  WIND_RUNWAYS,
+  EXPORT_SYSTEM,
+}
+
 private data class HubTileSpec(
   val title: String,
   val subtitle: String,
   val icon: ImageVector,
   val accentColor: Color,
+  val category: HubCategory,
   val testTag: String,
   val badgeText: String? = null,
   val isHighlighted: Boolean = false,
@@ -281,6 +293,7 @@ fun SectionsHubDialog(
   isFullscreen: Boolean,
   onDismiss: () -> Unit,
   onOpenNotams: () -> Unit,
+  onOpenFlightOpsHub: () -> Unit = {},
   onOpenMetarTable: () -> Unit,
   onOpenDecoder: () -> Unit,
   onOpenAbbreviations: () -> Unit,
@@ -301,22 +314,41 @@ fun SectionsHubDialog(
   onOpenManageRunways: () -> Unit,
   onOpenExportDialog: () -> Unit,
   onShareWeather: () -> Unit,
+  onShareShiftBriefPdf: () -> Unit = {},
   onOpenLog: () -> Unit,
+  shiftLogCount: Int = 0,
+  onOpenShiftLogbook: () -> Unit = {},
   onToggleFullscreen: () -> Unit,
   onOpenAboutDialog: () -> Unit,
 ) {
   val palette = LocalMeteoPalette.current
   val lang = LocalAppLanguage.current
   var presetsMenuExpanded by remember { mutableStateOf(false) }
+  var selectedCategory by remember { mutableStateOf(HubCategory.ALL) }
 
   fun pick(ru: String, en: String, tk: String): String = LocalizationManager.pick(lang, ru, en, tk)
 
   val tiles = listOf(
     HubTileSpec(
+      title = pick("AI Брифинг · ATIS · Маршрут", "AI Briefing · ATIS · Route", "AI Brifing · ATIS · Ugur"),
+      subtitle = pick("Сводка, голос ATIS и сцепление", "Briefing, Audio ATIS & braking", "AI brifing, ATIS we tormozlanma"),
+      icon = Icons.Filled.AutoAwesome,
+      accentColor = palette.accentCyan,
+      category = HubCategory.BRIEFING_AI,
+      testTag = "sections_hub_flight_ops_button",
+      badgeText = "AI",
+      isHighlighted = true,
+      onClick = {
+        onDismiss()
+        onOpenFlightOpsHub()
+      },
+    ),
+    HubTileSpec(
       title = "NOTAM (${station.icao})",
       subtitle = pick("Активные NOTAM и разбор", "Active NOTAMs & parser", "Işjeň NOTAM we derňew"),
       icon = if (criticalNotamCount > 0) Icons.Filled.Warning else Icons.Filled.Campaign,
       accentColor = if (criticalNotamCount > 0) palette.tailwindNegative else palette.metarAmber,
+      category = HubCategory.BRIEFING_AI,
       testTag = "sections_hub_notam_button",
       badgeText = if (criticalNotamCount > 0) "$notamCount · !$criticalNotamCount" else notamCount.toString(),
       isHighlighted = criticalNotamCount > 0,
@@ -330,6 +362,7 @@ fun SectionsHubDialog(
       subtitle = pick("Структурированная сводка", "Structured weather table", "Tertipleşdirilen howa tablisasy"),
       icon = Icons.Filled.TableChart,
       accentColor = palette.accentCyan,
+      category = HubCategory.BRIEFING_AI,
       testTag = "metar_table_button",
       onClick = {
         onDismiss()
@@ -341,6 +374,7 @@ fun SectionsHubDialog(
       subtitle = pick("Пословная расшифровка", "Plain-language breakdown", "Sözme-söz düşündiriş"),
       icon = Icons.Filled.Description,
       accentColor = palette.metarAmber,
+      category = HubCategory.BRIEFING_AI,
       testTag = "toolbar_decoder_button",
       onClick = {
         onDismiss()
@@ -352,6 +386,7 @@ fun SectionsHubDialog(
       subtitle = pick("Справочник явлений (BR, FG…)", "Weather glossary (BR, FG…)", "Hadysa düşündirişleri"),
       icon = Icons.AutoMirrored.Filled.MenuBook,
       accentColor = palette.metarAmber,
+      category = HubCategory.BRIEFING_AI,
       testTag = "toolbar_abbreviations_button",
       onClick = {
         onDismiss()
@@ -363,6 +398,7 @@ fun SectionsHubDialog(
       subtitle = pick("Разбор ветра по всем ВПП", "Headwind & crosswind by RWY", "UGZ boýunça vektor derňewi"),
       icon = Icons.Filled.Air,
       accentColor = palette.metarAmber,
+      category = HubCategory.WIND_RUNWAYS,
       testTag = "toolbar_crosswind_button",
       onClick = {
         onDismiss()
@@ -374,6 +410,7 @@ fun SectionsHubDialog(
       subtitle = pick("Оба торца полосы рядом", "Show dual runway wind rose", "Iki başy bilelikde görkez"),
       icon = Icons.Filled.FlightLand,
       accentColor = if (showDualWindRose) palette.headwindPositive else palette.accentCyan,
+      category = HubCategory.WIND_RUNWAYS,
       testTag = "toolbar_dual_wind_rose_button",
       badgeText = if (showDualWindRose) "ON" else null,
       isHighlighted = showDualWindRose,
@@ -387,6 +424,7 @@ fun SectionsHubDialog(
       subtitle = pick("Опасные явления в полёте", "Enroute hazard advisories", "Uçuş howp duýduryşlary"),
       icon = Icons.Filled.WarningAmber,
       accentColor = if (activeSigmetCount > 0) palette.tailwindNegative else palette.metarAmber,
+      category = HubCategory.WEATHER_MAPS,
       testTag = "toolbar_sigmet_button",
       badgeText = if (activeSigmetCount > 0) activeSigmetCount.toString() else null,
       isHighlighted = activeSigmetCount > 0,
@@ -397,9 +435,10 @@ fun SectionsHubDialog(
     ),
     HubTileSpec(
       title = pick("Уведомления и лимиты", "Alerts & Thresholds", "Duýduryşlar we çäkler"),
-      subtitle = pick("Оповещения по аэродромам", "Airport deterioration alerts", "Aerodrom duýduryşlary"),
+      subtitle = pick("Боковой ветер, IMC и VFR", "Crosswind, IMC & VFR drops", "Gapdal şemal, IMC we VFR"),
       icon = if (unreadAlertCount > 0) Icons.Filled.NotificationsActive else Icons.Filled.Notifications,
       accentColor = if (unreadAlertCount > 0) palette.tailwindNegative else palette.metarAmber,
+      category = HubCategory.WEATHER_MAPS,
       testTag = "sections_hub_alerts_button",
       badgeText = if (unreadAlertCount > 0) unreadAlertCount.toString() else null,
       isHighlighted = unreadAlertCount > 0,
@@ -413,6 +452,7 @@ fun SectionsHubDialog(
       subtitle = pick("Погода на карте станций", "Interactive station map", "Stansiýalaryň kartasy"),
       icon = Icons.Filled.Map,
       accentColor = palette.accentCyan,
+      category = HubCategory.WEATHER_MAPS,
       testTag = "toolbar_map_button",
       onClick = {
         onDismiss()
@@ -424,6 +464,7 @@ fun SectionsHubDialog(
       subtitle = pick("Осадки и фронты", "Precipitation & wind radar", "Ygal we front radary"),
       icon = Icons.Filled.Radar,
       accentColor = palette.metarAmber,
+      category = HubCategory.WEATHER_MAPS,
       testTag = "toolbar_radar_button",
       onClick = {
         onDismiss()
@@ -435,6 +476,7 @@ fun SectionsHubDialog(
       subtitle = pick("Запасные и маршрут рядом", "Alternates side-by-side", "Ätiýaçlyk aeroportlar"),
       icon = Icons.Filled.CompareArrows,
       accentColor = palette.accentCyan,
+      category = HubCategory.WEATHER_MAPS,
       testTag = "toolbar_compare_button",
       onClick = {
         onDismiss()
@@ -446,6 +488,7 @@ fun SectionsHubDialog(
       subtitle = pick("Избранные станции ($favoriteCount)", "Favorite stations ($favoriteCount)", "Saýlanan stansiýalar ($favoriteCount)"),
       icon = Icons.Filled.Bookmarks,
       accentColor = palette.metarAmber,
+      category = HubCategory.WEATHER_MAPS,
       testTag = "toolbar_my_airports_button",
       badgeText = if (favoriteCount > 0) favoriteCount.toString() else null,
       onClick = {
@@ -458,6 +501,7 @@ fun SectionsHubDialog(
       subtitle = pick("Динамика давления и ветра", "Wind, gusts & QNH charts", "Şemal we basyş dinamikasy"),
       icon = Icons.AutoMirrored.Filled.ShowChart,
       accentColor = palette.metarAmber,
+      category = HubCategory.WEATHER_MAPS,
       testTag = "toolbar_d3_trends_button",
       onClick = {
         onDismiss()
@@ -469,6 +513,7 @@ fun SectionsHubDialog(
       subtitle = pick("Архив METAR за сутки", "24-hour observation log", "Gije-gündiz METAR taryhy"),
       icon = Icons.Filled.History,
       accentColor = palette.metarAmber,
+      category = HubCategory.WEATHER_MAPS,
       testTag = "toolbar_history_24h_button",
       onClick = {
         onDismiss()
@@ -480,6 +525,7 @@ fun SectionsHubDialog(
       subtitle = pick("hPa / inHg · kt / м/с", "Pressure & speed converter", "Basyş we tizlik konwerteri"),
       icon = Icons.Filled.Compress,
       accentColor = palette.metarAmber,
+      category = HubCategory.WIND_RUNWAYS,
       testTag = "toolbar_pressure_utility_button",
       onClick = {
         onDismiss()
@@ -491,6 +537,7 @@ fun SectionsHubDialog(
       subtitle = pick("Полосы ${station.icao} (${station.runways.size})", "${station.icao} runways (${station.runways.size})", "${station.icao} zolaklary (${station.runways.size})"),
       icon = Icons.Filled.FlightLand,
       accentColor = palette.accentCyan,
+      category = HubCategory.WIND_RUNWAYS,
       testTag = "sections_hub_runways_button",
       onClick = {
         onDismiss()
@@ -498,10 +545,24 @@ fun SectionsHubDialog(
       },
     ),
     HubTileSpec(
-      title = pick("Экспорт PDF / TXT", "Export PDF / TXT", "PDF / TXT eksport"),
-      subtitle = pick("Отчёт сводки и трендов", "Export briefing report", "Hasabaty ýatda sakla"),
+      title = pick("Сменный брифинг (PDF)", "Shift Brief (PDF)", "Smena brifingi (PDF)"),
+      subtitle = pick("Мгновенно отправить PDF-отчёт", "One-tap share PDF report", "PDF hasabaty bir basyşda iber"),
       icon = Icons.Filled.PictureAsPdf,
+      accentColor = palette.headwindPositive,
+      category = HubCategory.EXPORT_SYSTEM,
+      testTag = "sections_hub_shift_brief_pdf_button",
+      badgeText = "PDF",
+      onClick = {
+        onDismiss()
+        onShareShiftBriefPdf()
+      },
+    ),
+    HubTileSpec(
+      title = pick("Экспорт PDF / TXT", "Export PDF / TXT", "PDF / TXT eksport"),
+      subtitle = pick("Сохранить или скопировать", "Save, preview or copy", "Ýatda sakla ýa-da göçür"),
+      icon = Icons.Filled.Description,
       accentColor = palette.metarAmber,
+      category = HubCategory.EXPORT_SYSTEM,
       testTag = "toolbar_export_button",
       onClick = {
         onDismiss()
@@ -509,10 +570,11 @@ fun SectionsHubDialog(
       },
     ),
     HubTileSpec(
-      title = pick("Поделиться", "Share Brief", "Paýlaş"),
-      subtitle = pick("Отправить сводку METAR", "Send weather summary", "Howa hasabatyny iber"),
+      title = pick("Поделиться сводкой", "Share Text Brief", "Tekst hasabaty paýlaş"),
+      subtitle = pick("Отправить текст METAR/TAF", "One-tap text briefing share", "METAR/TAF tekstini iber"),
       icon = Icons.Filled.Share,
       accentColor = palette.metarAmber,
+      category = HubCategory.EXPORT_SYSTEM,
       testTag = "toolbar_share_button",
       onClick = {
         onDismiss()
@@ -520,10 +582,24 @@ fun SectionsHubDialog(
       },
     ),
     HubTileSpec(
+      title = pick("Журнал смены", "Shift Logbook", "Smena žurnaly"),
+      subtitle = pick("Сводки, оповещения и заметки", "Reports, alerts & notes", "Hasabat, duýduryş we bellik"),
+      icon = Icons.Filled.History,
+      accentColor = palette.headwindPositive,
+      category = HubCategory.EXPORT_SYSTEM,
+      testTag = "sections_hub_shift_logbook_button",
+      badgeText = if (shiftLogCount > 0) shiftLogCount.toString() else null,
+      onClick = {
+        onDismiss()
+        onOpenShiftLogbook()
+      },
+    ),
+    HubTileSpec(
       title = pick("Лог запросов", "Network Log", "Ulgam žurnaly"),
       subtitle = pick("Журнал загрузки METAR/TAF", "Request & sync diagnostics", "Täzeleme ýazgylary"),
       icon = Icons.Filled.Terminal,
       accentColor = palette.textSecondary,
+      category = HubCategory.EXPORT_SYSTEM,
       testTag = "log_button",
       onClick = {
         onDismiss()
@@ -535,6 +611,7 @@ fun SectionsHubDialog(
       subtitle = pick("Скрыть/показать системные панели", "Toggle immersive fullscreen", "Doly ekran tertibi"),
       icon = if (isFullscreen) Icons.Filled.FullscreenExit else Icons.Filled.Fullscreen,
       accentColor = palette.textPrimary,
+      category = HubCategory.EXPORT_SYSTEM,
       testTag = "fullscreen_button",
       onClick = {
         onToggleFullscreen()
@@ -546,6 +623,7 @@ fun SectionsHubDialog(
       subtitle = "${AuthorBrand.APP_TITLE} v${AuthorBrand.APP_VERSION}",
       icon = Icons.Filled.Info,
       accentColor = palette.textSecondary,
+      category = HubCategory.EXPORT_SYSTEM,
       testTag = "sections_hub_about_button",
       onClick = {
         onDismiss()
@@ -677,7 +755,7 @@ fun SectionsHubDialog(
           DropdownMenuItem(
             text = {
               Text(
-                text = tr("+ Сохранить текущую ВПП (${station.icao})", "+ Save current RWY (${station.icao})"),
+                text = pick("+ Сохранить текущую ВПП (${station.icao})", "+ Save current RWY (${station.icao})", "+ Häzirki UGZ ýatda sakla (${station.icao})"),
                 color = palette.metarAmber,
                 fontWeight = FontWeight.Bold,
               )
@@ -702,7 +780,7 @@ fun SectionsHubDialog(
           }
           HorizontalDivider()
           DropdownMenuItem(
-            text = { Text(tr("Управление профилями…", "Manage profiles…")) },
+            text = { Text(pick("Управление профилями…", "Manage profiles…", "Profilleri dolandyrmak…")) },
             onClick = {
               presetsMenuExpanded = false
               onDismiss()
@@ -713,11 +791,51 @@ fun SectionsHubDialog(
         }
       }
 
-      // 2-Column Scrollable Grid of Sections
+      // Unified Category Filter Pills
+      Row(
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        modifier = Modifier
+          .fillMaxWidth()
+          .horizontalScroll(rememberScrollState())
+          .testTag("sections_hub_category_tabs"),
+      ) {
+        val categoryItems = listOf(
+          HubCategory.ALL to pick("Все", "All", "Ählisi"),
+          HubCategory.BRIEFING_AI to pick("Брифинг и AI", "Briefing & AI", "Brifing we AI"),
+          HubCategory.WEATHER_MAPS to pick("Погода и карты", "Weather & Maps", "Howa we karta"),
+          HubCategory.WIND_RUNWAYS to pick("Ветер и ВПП", "Wind & Runways", "Şemal we UGZ"),
+          HubCategory.EXPORT_SYSTEM to pick("Экспорт и система", "Export & System", "Eksport we ulgam"),
+        )
+        categoryItems.forEach { (cat, label) ->
+          val isSelected = selectedCategory == cat
+          FilterChip(
+            selected = isSelected,
+            onClick = { selectedCategory = cat },
+            label = {
+              Text(
+                text = label,
+                fontSize = 11.5.sp,
+                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+              )
+            },
+            modifier = Modifier
+              .heightIn(min = 36.dp)
+              .testTag("sections_hub_tab_${cat.name.lowercase()}"),
+          )
+        }
+      }
+
+      // Categorized 2-Column Scrollable Grid
+      val categoryOrder = listOf(
+        HubCategory.BRIEFING_AI to pick("Брифинг, AI и сводки", "Briefing, AI & Bulletins", "Brifing, AI we habarnama"),
+        HubCategory.WEATHER_MAPS to pick("Погода, карты и оповещения", "Weather, Maps & Alerts", "Howa, karta we duýduryşlar"),
+        HubCategory.WIND_RUNWAYS to pick("Ветер, ВПП и давление", "Wind, Runways & Pressure", "Şemal, UGZ we basyş"),
+        HubCategory.EXPORT_SYSTEM to pick("Сменный брифинг и система", "Shift Briefing & System", "Smena brifingi we ulgam"),
+      )
       BoxWithConstraints(
         modifier = Modifier
           .fillMaxWidth()
-          .heightIn(max = 460.dp),
+          .heightIn(max = 420.dp),
       ) {
         val columns = if (maxWidth >= 420.dp) 2 else 1
         Column(
@@ -726,19 +844,34 @@ fun SectionsHubDialog(
             .fillMaxWidth()
             .verticalScroll(rememberScrollState()),
         ) {
-          tiles.chunked(columns).forEach { rowTiles ->
-            Row(
-              horizontalArrangement = Arrangement.spacedBy(8.dp),
-              modifier = Modifier.fillMaxWidth(),
-            ) {
-              rowTiles.forEach { spec ->
-                HubSectionTile(
-                  spec = spec,
-                  modifier = Modifier.weight(1f),
+          categoryOrder.forEach { (cat, headerLabel) ->
+            if (selectedCategory == HubCategory.ALL || selectedCategory == cat) {
+              val sectionTiles = tiles.filter { it.category == cat }
+              if (sectionTiles.isNotEmpty()) {
+                Text(
+                  text = headerLabel,
+                  color = palette.metarAmber,
+                  fontSize = 11.sp,
+                  fontWeight = FontWeight.ExtraBold,
+                  letterSpacing = 0.4.sp,
+                  modifier = Modifier.padding(top = 4.dp, bottom = 1.dp),
                 )
-              }
-              if (rowTiles.size < columns) {
-                Spacer(modifier = Modifier.weight(1f))
+                sectionTiles.chunked(columns).forEach { rowTiles ->
+                  Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                  ) {
+                    rowTiles.forEach { spec ->
+                      HubSectionTile(
+                        spec = spec,
+                        modifier = Modifier.weight(1f),
+                      )
+                    }
+                    if (rowTiles.size < columns) {
+                      Spacer(modifier = Modifier.weight(1f))
+                    }
+                  }
+                }
               }
             }
           }

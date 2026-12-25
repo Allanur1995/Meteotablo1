@@ -111,6 +111,10 @@ data class UnitPreferences(
   val preferredNightTheme: CockpitThemeMode = CockpitThemeMode.NIGHT_RED,
   val appLanguage: AppLanguage = AppLanguage.RU,
   val autoRefreshIntervalSeconds: Int = 0,
+  val autoThemeBySun: Boolean = false,
+  val keepScreenAwake: Boolean = false,
+  val lastRunwayEndByIcao: Map<String, Int> = emptyMap(),
+  val lastSurfaceByIcao: Map<String, String> = emptyMap(),
 ) {
   fun resolvedAutoRefreshInterval(): AutoRefreshInterval =
     AutoRefreshInterval.resolve(autoRefreshIntervalSeconds, autoRefreshIntervalMinutes)

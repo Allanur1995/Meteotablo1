@@ -157,6 +157,7 @@ fun MeteoTopToolbar(
   onOpenCrosswindCalculator: () -> Unit = {},
   onOpenComparison: () -> Unit = {},
   onShareWeather: () -> Unit = {},
+  onShareShiftBriefPdf: (() -> Unit)? = null,
   showDualWindRose: Boolean = false,
   onToggleDualWindRose: () -> Unit = {},
   compactMode: Boolean = false,
@@ -235,7 +236,7 @@ fun MeteoTopToolbar(
             )
             Icon(
               imageVector = Icons.Filled.ArrowDropDown,
-              contentDescription = tr("Выбрать аэропорт", "Select airport"),
+              contentDescription = tr("Выбрать аэропорт", "Select airport", "Aeroport saýla"),
               tint = palette.textSecondary,
               modifier = Modifier.size(15.dp),
             )
@@ -248,7 +249,7 @@ fun MeteoTopToolbar(
               DropdownMenuItem(
                 text = {
                   Text(
-                    text = tr("Сохранённые ВПП / профили:", "Saved runways / profiles:"),
+                    text = tr("Сохранённые ВПП / профили:", "Saved runways / profiles:", "Ýatda saklanan UGZ / profiller:"),
                     color = palette.textSecondary,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
@@ -321,7 +322,7 @@ fun MeteoTopToolbar(
             }
             HorizontalDivider()
             DropdownMenuItem(
-              text = { Text(tr("Все аэропорты / Ввод METAR…", "All airports / Enter METAR…")) },
+              text = { Text(tr("Все аэропорты / Ввод METAR…", "All airports / Enter METAR…", "Ähli aeroportlar / METAR giriz…")) },
               onClick = {
                 stationMenuExpanded = false
                 onOpenStationDialog()
@@ -333,9 +334,9 @@ fun MeteoTopToolbar(
         Icon(
           imageVector = if (isFavorite) Icons.Filled.Star else Icons.Outlined.StarBorder,
           contentDescription = if (isFavorite) {
-            tr("Убрать из Моих аэропортов", "Remove from My Airports")
+            tr("Убрать из Моих аэропортов", "Remove from My Airports", "Aerodromlarymdan aýyr")
           } else {
-            tr("Добавить в Мои аэропорты", "Add to My Airports")
+            tr("Добавить в Мои аэропорты", "Add to My Airports", "Aerodromlaryma goş")
           },
           tint = if (isFavorite) palette.metarAmber else palette.textMuted,
           modifier = Modifier
@@ -494,7 +495,7 @@ fun MeteoTopToolbar(
           )
           Icon(
             imageVector = Icons.Filled.ArrowDropDown,
-            contentDescription = tr("Выбрать источник данных", "Select data source"),
+            contentDescription = tr("Выбрать источник данных", "Select data source", "Maglumat çeşmesini saýla"),
             tint = palette.textSecondary,
             modifier = Modifier.size(14.dp),
           )
@@ -523,7 +524,7 @@ fun MeteoTopToolbar(
           DropdownMenuItem(
             text = {
               Text(
-                tr("Источники данных и авто-вход…", "Data sources & auto-login…"),
+                tr("Источники данных и авто-вход…", "Data sources & auto-login…", "Maglumat çeşmeleri we awto-giriş…"),
                 color = palette.metarAmber,
                 fontWeight = FontWeight.SemiBold,
               )
@@ -535,7 +536,7 @@ fun MeteoTopToolbar(
             modifier = Modifier.testTag("source_mode_open_settings"),
           )
           DropdownMenuItem(
-            text = { Text(tr("О программе…", "About…")) },
+            text = { Text(tr("О программе…", "About…", "Programma barada…")) },
             onClick = {
               sourceMenuExpanded = false
               onOpenAboutDialog()
@@ -552,7 +553,7 @@ fun MeteoTopToolbar(
         icon = {
           Icon(
             imageVector = Icons.Filled.Refresh,
-            contentDescription = tr("Обновить метеоданные вручную", "Refresh weather data manually"),
+            contentDescription = tr("Обновить метеоданные вручную", "Refresh weather data manually", "Howa maglumatlaryny el bilen täzele"),
             tint = palette.metarAmber,
             modifier = Modifier.size(13.dp),
           )
@@ -726,25 +727,25 @@ fun MeteoTopToolbar(
       )
 
       ToolbarButton(
-        label = tr("Обл:", "Cld:") + cloudAltitudeUnit.label,
+        label = tr("Обл:", "Cld:", "Bul:") + cloudAltitudeUnit.label,
         isActive = cloudAltitudeUnit != CloudAltitudeUnit.METERS,
         testTag = "toolbar_cloud_unit_toggle",
         onClick = onToggleCloudAltitudeUnit,
       )
 
       ToolbarButton(
-        label = tr("Вид:", "Vis:") + if (visibilityUnit == VisibilityUnit.METERS) tr("м", "m") else "SM",
+        label = tr("Вид:", "Vis:", "Gör:") + if (visibilityUnit == VisibilityUnit.METERS) tr("м", "m", "m") else "SM",
         isActive = visibilityUnit != VisibilityUnit.METERS,
         testTag = "toolbar_visibility_unit_toggle",
         onClick = onToggleVisibilityUnit,
       )
 
       ToolbarButton(
-        label = if (isNightMode) tr("День", "Day") else tr("Ночь", "Night"),
+        label = if (isNightMode) tr("День", "Day", "Gün") else tr("Ночь", "Night", "Gije"),
         icon = {
           Icon(
             imageVector = if (isNightMode) Icons.Filled.LightMode else Icons.Filled.DarkMode,
-            contentDescription = if (isNightMode) tr("Дневной режим", "Day mode") else tr("Ночной режим", "Night mode"),
+            contentDescription = if (isNightMode) tr("Дневной режим", "Day mode", "Gündizki tertip") else tr("Ночной режим", "Night mode", "Gijeki tertip"),
             tint = palette.textPrimary,
             modifier = Modifier.size(12.dp),
           )
@@ -754,12 +755,12 @@ fun MeteoTopToolbar(
       )
 
       ToolbarButton(
-        label = if (unreadAlertCount > 0) tr("Тревога ($unreadAlertCount)", "Alert ($unreadAlertCount)") else tr("Опов.", "Alerts"),
+        label = if (unreadAlertCount > 0) tr("Тревога ($unreadAlertCount)", "Alert ($unreadAlertCount)", "Howp ($unreadAlertCount)") else tr("Опов.", "Alerts", "Duýd."),
         isActive = unreadAlertCount > 0,
         icon = {
           Icon(
             imageVector = if (unreadAlertCount > 0) Icons.Filled.NotificationsActive else Icons.Filled.Notifications,
-            contentDescription = tr("Метеооповещения избранных аэродромов", "Favorite airport weather alerts"),
+            contentDescription = tr("Метеооповещения избранных аэродромов", "Favorite airport weather alerts", "Saýlanan aerodromlaryň howa duýduryşlary"),
             tint = when {
               unreadAlertCount > 0 -> palette.tailwindNegative
               alertsEnabled -> palette.metarAmber
@@ -772,12 +773,28 @@ fun MeteoTopToolbar(
         onClick = onOpenAlertsDialog,
       )
 
+      if (onShareShiftBriefPdf != null) {
+        ToolbarButton(
+          label = tr("PDF", "PDF", "PDF"),
+          icon = {
+            Icon(
+              imageVector = Icons.Filled.PictureAsPdf,
+              contentDescription = tr("Поделиться PDF-брифингом смены", "Share PDF shift briefing", "PDF çalşyk brifingini paýlaş"),
+              tint = palette.metarAmber,
+              modifier = Modifier.size(12.dp),
+            )
+          },
+          testTag = "toolbar_quick_share_button",
+          onClick = onShareShiftBriefPdf,
+        )
+      }
+
       ToolbarButton(
-        label = tr("Настр.", "Set."),
+        label = tr("Настр.", "Set.", "Sazl."),
         icon = {
           Icon(
             imageVector = Icons.Filled.Settings,
-            contentDescription = tr("Настройки единиц, темы и обновления", "Unit, theme & refresh settings"),
+            contentDescription = tr("Настройки единиц, темы и обновления", "Unit, theme & refresh settings", "Birlik, tema we täzeleme sazlamalary"),
             tint = palette.textPrimary,
             modifier = Modifier.size(12.dp),
           )
@@ -1083,7 +1100,7 @@ fun RunwayColumnPanel(
           DropdownMenuItem(
             text = {
               Text(
-                text = tr("Управлять ВПП (${station.icao})…", "Manage runways (${station.icao})…"),
+                text = tr("Управлять ВПП (${station.icao})…", "Manage runways (${station.icao})…", "UGZ dolandyr (${station.icao})…"),
                 color = palette.metarAmber,
                 fontWeight = FontWeight.SemiBold,
               )
@@ -1097,7 +1114,7 @@ fun RunwayColumnPanel(
           HorizontalDivider()
         }
         DropdownMenuItem(
-          text = { Text(tr("Другой аэропорт / Ввести METAR…", "Other airport / Enter METAR…")) },
+          text = { Text(tr("Другой аэропорт / Ввести METAR…", "Other airport / Enter METAR…", "Başga aeroport / METAR giriz…")) },
           onClick = {
             dropdownExpanded = false
             onOpenStationDialog()
@@ -1296,9 +1313,32 @@ fun BoardStationHeaderStrip(
 ) {
   val palette = LocalMeteoPalette.current
   val lang = LocalAppLanguage.current
+  var nowMillis by remember(weather.observationTimeUtc, weather.rawMetar) {
+    mutableLongStateOf(System.currentTimeMillis())
+  }
+  LaunchedEffect(weather.observationTimeUtc, weather.rawMetar) {
+    while (true) {
+      delay(30_000L)
+      nowMillis = System.currentTimeMillis()
+    }
+  }
+  val staleness = remember(weather.observationTimeUtc, weather.rawMetar, nowMillis) {
+    com.example.domain.MetarStalenessHelper.evaluate(
+      observationTimeUtc = weather.observationTimeUtc,
+      rawMetar = weather.rawMetar,
+      nowMillis = nowMillis,
+    )
+  }
+  val freshnessColor = when (staleness.freshness) {
+    com.example.domain.MetarFreshness.FRESH -> palette.headwindPositive
+    com.example.domain.MetarFreshness.AGING -> palette.metarAmber
+    com.example.domain.MetarFreshness.STALE -> palette.tailwindNegative
+    com.example.domain.MetarFreshness.UNKNOWN -> palette.textMuted
+  }
+
   Row(
     verticalAlignment = Alignment.CenterVertically,
-    horizontalArrangement = Arrangement.SpaceBetween,
+    horizontalArrangement = Arrangement.spacedBy(6.dp),
     modifier = modifier
       .fillMaxWidth()
       .testTag("board_station_header_strip")
@@ -1323,6 +1363,139 @@ fun BoardStationHeaderStrip(
       fontWeight = FontWeight.Bold,
       maxLines = 1,
     )
+    if (staleness.freshness != com.example.domain.MetarFreshness.UNKNOWN) {
+      Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+          .testTag("metar_staleness_badge")
+          .background(freshnessColor.copy(alpha = 0.16f), RoundedCornerShape(3.dp))
+          .border(0.8.dp, freshnessColor, RoundedCornerShape(3.dp))
+          .padding(horizontal = 5.dp, vertical = 1.dp),
+      ) {
+        Text(
+          text = staleness.shortLabel(lang),
+          color = freshnessColor,
+          fontSize = if (compactMode) 9.sp else 10.sp,
+          fontFamily = FontFamily.Monospace,
+          fontWeight = FontWeight.ExtraBold,
+          maxLines = 1,
+          softWrap = false,
+        )
+      }
+    }
+  }
+}
+
+@Composable
+fun FavoriteAirportsStrip(
+  currentIcao: String,
+  favoriteIcaos: List<String>,
+  cachedWeatherByIcao: Map<String, DecodedWeather>,
+  windUnit: WindSpeedUnit,
+  onSelectStation: (String) -> Unit,
+  compactMode: Boolean = true,
+  modifier: Modifier = Modifier,
+) {
+  if (favoriteIcaos.isEmpty()) return
+  val palette = LocalMeteoPalette.current
+  val scrollState = rememberScrollState()
+
+  Row(
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(4.dp),
+    modifier = modifier
+      .fillMaxWidth()
+      .testTag("favorite_airports_strip")
+      .horizontalScroll(scrollState)
+      .padding(vertical = if (compactMode) 1.dp else 2.dp),
+  ) {
+    Row(
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(2.dp),
+      modifier = Modifier.padding(end = 2.dp),
+    ) {
+      Icon(
+        imageVector = Icons.Filled.Star,
+        contentDescription = tr("Избранные аэропорты", "Favorite airports", "Saýlanan aeroportlar"),
+        tint = palette.metarAmber,
+        modifier = Modifier.size(12.dp),
+      )
+      Text(
+        text = tr("Избр.:", "Fav:", "Saýl.:"),
+        color = palette.textSecondary,
+        fontSize = 10.sp,
+        fontWeight = FontWeight.Bold,
+        maxLines = 1,
+      )
+    }
+
+    favoriteIcaos.distinct().forEach { rawIcao ->
+      val icao = rawIcao.trim().uppercase()
+      val isSelected = icao.equals(currentIcao, ignoreCase = true)
+      val cached = cachedWeatherByIcao[icao]
+      val category = cached?.let { com.example.domain.AirportMapProjection.evaluateFlightCategory(it) }
+      val dotColor = when (category) {
+        com.example.domain.FlightCategory.VFR -> palette.headwindPositive
+        com.example.domain.FlightCategory.MVFR -> palette.metarAmber
+        com.example.domain.FlightCategory.IFR -> palette.tailwindNegative
+        else -> palette.textMuted
+      }
+      val windTag = cached?.wind?.let { w ->
+        when {
+          w.isCalm -> "CLM"
+          w.isVariable -> "VRB/${UnitConverter.formatWindSpeedValue(w.speedKt, windUnit)}"
+          w.directionDeg != null -> String.format(
+            Locale.US,
+            "%03d/%s",
+            w.directionDeg,
+            UnitConverter.formatWindSpeedValue(w.speedKt, windUnit),
+          )
+          else -> null
+        }
+      }
+
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        modifier = Modifier
+          .testTag("favorite_airport_chip_$icao")
+          .heightIn(min = if (compactMode) 26.dp else 30.dp)
+          .clip(RoundedCornerShape(4.dp))
+          .background(if (isSelected) palette.buttonActiveBackground else palette.fieldBackground)
+          .border(
+            width = if (isSelected) 1.4.dp else 1.dp,
+            color = if (isSelected) palette.accentCyan else palette.borderStrong,
+            shape = RoundedCornerShape(4.dp),
+          )
+          .clickable { onSelectStation(icao) }
+          .padding(horizontal = 6.dp, vertical = 2.dp),
+      ) {
+        Box(
+          modifier = Modifier
+            .size(7.dp)
+            .clip(RoundedCornerShape(50))
+            .background(dotColor),
+        )
+        Text(
+          text = icao,
+          color = if (isSelected) palette.accentCyan else palette.textPrimary,
+          fontSize = 10.5.sp,
+          fontFamily = FontFamily.Monospace,
+          fontWeight = FontWeight.ExtraBold,
+          maxLines = 1,
+        )
+        if (windTag != null) {
+          Text(
+            text = windTag,
+            color = palette.textSecondary,
+            fontSize = 9.5.sp,
+            fontFamily = FontFamily.Monospace,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+          )
+        }
+      }
+    }
   }
 }
 

@@ -21,11 +21,13 @@ import com.example.data.AirportCatalog
 import com.example.data.AviationWeatherRepository
 import com.example.data.SharedPreferencesFavoriteStorage
 import com.example.data.SharedPreferencesServerConfigStorage
+import com.example.data.SharedPreferencesUnitPreferencesStorage
 import com.example.data.SharedPreferencesWeatherAlertStorage
 import com.example.diagnostics.CrashReporter
 import com.example.domain.WeatherChangeDetector
 import com.example.model.WeatherAlertSeverity
 import com.example.model.WeatherChangeAlert
+import com.example.widget.WidgetSnapshotStore
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.abs
 import kotlinx.coroutines.CoroutineScope
@@ -182,8 +184,10 @@ class FavoriteWeatherJobService : JobService() {
       try {
         val favStorage = SharedPreferencesFavoriteStorage(applicationContext)
         val serverStorage = SharedPreferencesServerConfigStorage(applicationContext)
+        val unitStorage = SharedPreferencesUnitPreferencesStorage(applicationContext)
         val alertStorage = SharedPreferencesWeatherAlertStorage(applicationContext)
         val config = alertStorage.loadConfig()
+        val unitPrefs = unitStorage.loadPreferences()
         val favorites = favStorage.loadFavorites()
         val vfrSelected = config.resolvedVfrMonitoredIcaos(favorites)
         val monitoredIcaos = (favorites + vfrSelected).distinct()
@@ -198,16 +202,18 @@ class FavoriteWeatherJobService : JobService() {
         val notifier = AndroidWeatherNotifier(applicationContext)
         val snapshots = alertStorage.loadSnapshots().toMutableMap()
         val alerts = alertStorage.loadAlerts().toMutableList()
+        val activeWidgetIcao = WidgetSnapshotStore.load(applicationContext)?.icao ?: monitoredIcaos.firstOrNull()
 
         monitoredIcaos.forEach { icao ->
           val station = AirportCatalog.findOrDefault(icao)
-          repository.fetchLiveWeather(station, serverConfig).onSuccess { fetched ->
+          repository.fetchLiveWeather(station, serverConfig, unitPrefs.appLanguage).onSuccess { fetched ->
             val result = WeatherChangeDetector.evaluate(
               station = fetched.resolvedStation,
               previous = snapshots[icao],
               current = fetched.weather,
               config = config,
               isVfrMonitored = icao in vfrSelected,
+              language = unitPrefs.appLanguage,
             )
             result.snapshot?.let { snapshots[icao] = it }
             result.alert?.let { alert ->
@@ -215,6 +221,21 @@ class FavoriteWeatherJobService : JobService() {
                 alerts.add(0, alert)
                 notifier.notify(alert)
               }
+            }
+            if (icao.equals(activeWidgetIcao, ignoreCase = true)) {
+              val hasXwAlert = result.alert?.title?.contains("Crosswind", ignoreCase = true) == true ||
+                result.alert?.title?.contains("Боковой", ignoreCase = true) == true ||
+                result.alert?.title?.contains("Gapdal", ignoreCase = true) == true
+              WidgetSnapshotStore.saveAndRefresh(
+                context = applicationContext,
+                station = fetched.resolvedStation,
+                weather = fetched.weather,
+                windUnit = unitPrefs.windUnit,
+                pressureUnit = unitPrefs.pressureUnit,
+                language = unitPrefs.appLanguage,
+                crosswindAlert = hasXwAlert,
+                themeMode = unitPrefs.resolvedThemeMode(),
+              )
             }
           }
         }

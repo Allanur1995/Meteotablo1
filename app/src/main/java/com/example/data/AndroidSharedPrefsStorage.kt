@@ -268,6 +268,10 @@ class SharedPreferencesUnitPreferencesStorage(
       preferredNightTheme = preferredNight,
       appLanguage = appLanguage,
       autoRefreshIntervalSeconds = resolvedInterval.seconds,
+      autoThemeBySun = prefs.getBoolean(KEY_AUTO_THEME_BY_SUN, false),
+      keepScreenAwake = prefs.getBoolean(KEY_KEEP_SCREEN_AWAKE, false),
+      lastRunwayEndByIcao = decodeIntMap(prefs.getString(KEY_LAST_RUNWAY_BY_ICAO, null)),
+      lastSurfaceByIcao = decodeStringMap(prefs.getString(KEY_LAST_SURFACE_BY_ICAO, null)),
     )
   }
 
@@ -293,7 +297,52 @@ class SharedPreferencesUnitPreferencesStorage(
       .putString(KEY_THEME_MODE, resolvedTheme.id)
       .putString(KEY_PREFERRED_NIGHT_THEME, resolvedNightPref.id)
       .putString(KEY_APP_LANGUAGE, preferences.appLanguage.code)
+      .putBoolean(KEY_AUTO_THEME_BY_SUN, preferences.autoThemeBySun)
+      .putBoolean(KEY_KEEP_SCREEN_AWAKE, preferences.keepScreenAwake)
+      .putString(KEY_LAST_RUNWAY_BY_ICAO, encodeIntMap(preferences.lastRunwayEndByIcao))
+      .putString(KEY_LAST_SURFACE_BY_ICAO, encodeStringMap(preferences.lastSurfaceByIcao))
       .apply()
+  }
+
+  private fun encodeIntMap(map: Map<String, Int>): String {
+    val obj = org.json.JSONObject()
+    map.forEach { (k, v) -> obj.put(k, v) }
+    return obj.toString()
+  }
+
+  private fun decodeIntMap(raw: String?): Map<String, Int> {
+    if (raw.isNullOrBlank()) return emptyMap()
+    return runCatching {
+      val obj = org.json.JSONObject(raw)
+      buildMap {
+        val keys = obj.keys()
+        while (keys.hasNext()) {
+          val k = keys.next().trim().uppercase()
+          if (k.length == 4) put(k, obj.optInt(k, 0).coerceAtLeast(0))
+        }
+      }
+    }.getOrDefault(emptyMap())
+  }
+
+  private fun encodeStringMap(map: Map<String, String>): String {
+    val obj = org.json.JSONObject()
+    map.forEach { (k, v) -> obj.put(k, v) }
+    return obj.toString()
+  }
+
+  private fun decodeStringMap(raw: String?): Map<String, String> {
+    if (raw.isNullOrBlank()) return emptyMap()
+    return runCatching {
+      val obj = org.json.JSONObject(raw)
+      buildMap {
+        val keys = obj.keys()
+        while (keys.hasNext()) {
+          val k = keys.next().trim().uppercase()
+          val v = obj.optString(k, "").trim()
+          if (k.length == 4 && v.isNotEmpty()) put(k, v)
+        }
+      }
+    }.getOrDefault(emptyMap())
   }
 
   private companion object {
@@ -309,6 +358,10 @@ class SharedPreferencesUnitPreferencesStorage(
     const val KEY_THEME_MODE = "cockpit_theme_mode"
     const val KEY_PREFERRED_NIGHT_THEME = "preferred_night_theme_mode"
     const val KEY_APP_LANGUAGE = "app_language_code"
+    const val KEY_AUTO_THEME_BY_SUN = "auto_theme_by_sun"
+    const val KEY_KEEP_SCREEN_AWAKE = "keep_screen_awake"
+    const val KEY_LAST_RUNWAY_BY_ICAO = "last_runway_end_by_icao"
+    const val KEY_LAST_SURFACE_BY_ICAO = "last_surface_by_icao"
   }
 }
 

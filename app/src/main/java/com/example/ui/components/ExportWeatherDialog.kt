@@ -80,7 +80,7 @@ fun ExportWeatherDialog(
     contract = ActivityResultContracts.CreateDocument("application/pdf"),
   ) { uri ->
     if (uri != null) {
-      val result = AndroidWeatherReportExporter.exportPdfToUri(context, uri, payload)
+      val result = AndroidWeatherReportExporter.exportPdfToUri(context, uri, payload, lang)
       result.onSuccess {
         val msg = com.example.domain.LocalizationManager.pick(
           lang,
@@ -109,7 +109,7 @@ fun ExportWeatherDialog(
     contract = ActivityResultContracts.CreateDocument("text/plain"),
   ) { uri ->
     if (uri != null) {
-      val result = AndroidWeatherReportExporter.exportTextToUri(context, uri, payload)
+      val result = AndroidWeatherReportExporter.exportTextToUri(context, uri, payload, lang)
       result.onSuccess {
         val msg = com.example.domain.LocalizationManager.pick(
           lang,
@@ -139,12 +139,20 @@ fun ExportWeatherDialog(
     title = {
       Column {
         Text(
-          text = tr("Экспорт сводки · ${payload.station.icao}", "Export Summary · ${payload.station.icao}"),
+          text = tr(
+            "Экспорт сводки · ${payload.station.icao}",
+            "Export Summary · ${payload.station.icao}",
+            "Hasabat eksporty · ${payload.station.icao}",
+          ),
           fontWeight = FontWeight.Bold,
           fontSize = 17.sp,
         )
         Text(
-          text = tr("Текущая погода, ВПП и тренды 24ч в PDF или TXT", "Current weather, runways & 24h trends in PDF or TXT"),
+          text = tr(
+            "Текущая погода, ВПП и тренды 24ч в PDF или TXT",
+            "Current weather, runways & 24h trends in PDF or TXT",
+            "Häzirki howa, UGZ we 24s trendler PDF ýa-da TXT görnüşinde",
+          ),
           color = palette.textSecondary,
           fontSize = 12.sp,
         )
@@ -204,7 +212,7 @@ fun ExportWeatherDialog(
           ) {
             Icon(
               imageVector = Icons.Filled.PictureAsPdf,
-              contentDescription = tr("Сохранить в PDF", "Save as PDF"),
+              contentDescription = tr("Сохранить в PDF", "Save as PDF", "PDF görnüşinde ýatda sakla"),
               modifier = Modifier.size(16.dp),
             )
             Spacer(modifier = Modifier.width(6.dp))
@@ -225,13 +233,60 @@ fun ExportWeatherDialog(
           ) {
             Icon(
               imageVector = Icons.Filled.Description,
-              contentDescription = tr("Сохранить в TXT", "Save as TXT"),
+              contentDescription = tr("Сохранить в TXT", "Save as TXT", "TXT görnüşinde ýatda sakla"),
               tint = palette.metarAmber,
               modifier = Modifier.size(16.dp),
             )
             Spacer(modifier = Modifier.width(6.dp))
             Text("TXT", fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
           }
+        }
+
+        // One-tap Shift Briefing PDF Share button
+        OutlinedButton(
+          onClick = {
+            AndroidWeatherReportExporter.shareShiftBriefingPdf(context, payload, lang)
+              .onSuccess {
+                val msg = com.example.domain.LocalizationManager.pick(
+                  lang,
+                  "PDF-брифинг смены ${payload.station.icao} готов к отправке",
+                  "PDF shift briefing ${payload.station.icao} ready to share",
+                  "${payload.station.icao} PDF çalşyk brifingi ibermäge taýýar",
+                )
+                statusMessage = msg
+                isErrorStatus = false
+                onExportLogged(msg)
+              }
+              .onFailure { err ->
+                val msg = com.example.domain.LocalizationManager.pick(
+                  lang,
+                  "Ошибка отправки PDF: ${err.message ?: ""}",
+                  "PDF share error: ${err.message ?: ""}",
+                  "PDF paýlaşmak ýalňyşlygy: ${err.message ?: ""}",
+                )
+                statusMessage = msg
+                isErrorStatus = true
+                onExportLogged(msg)
+              }
+          },
+          shape = RoundedCornerShape(4.dp),
+          modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .testTag("export_share_pdf_button"),
+        ) {
+          Icon(
+            imageVector = Icons.Filled.PictureAsPdf,
+            contentDescription = tr("Поделиться PDF-брифингом", "Share PDF Briefing", "PDF brifingini paýlaş"),
+            tint = palette.metarAmber,
+            modifier = Modifier.size(16.dp),
+          )
+          Spacer(modifier = Modifier.width(6.dp))
+          Text(
+            text = tr("Отправить PDF-брифинг смены", "Share Shift Briefing (PDF)", "Çalşyk brifingini ibermek (PDF)"),
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Bold,
+          )
         }
 
         // Quick Copy & Share Actions
@@ -258,11 +313,11 @@ fun ExportWeatherDialog(
           ) {
             Icon(
               imageVector = Icons.Filled.ContentCopy,
-              contentDescription = tr("Копировать сводку", "Copy summary"),
+              contentDescription = tr("Копировать сводку", "Copy summary", "Hasabaty göçür"),
               modifier = Modifier.size(15.dp),
             )
             Spacer(modifier = Modifier.width(5.dp))
-            Text(tr("Копировать", "Copy"), fontSize = 12.sp)
+            Text(tr("Копировать", "Copy", "Göçür"), fontSize = 12.sp)
           }
 
           OutlinedButton(
@@ -302,16 +357,16 @@ fun ExportWeatherDialog(
           ) {
             Icon(
               imageVector = Icons.Filled.Share,
-              contentDescription = tr("Поделиться текстовой сводкой", "Share text summary"),
+              contentDescription = tr("Поделиться текстовой сводкой", "Share text summary", "Tekst hasabatyny paýlaş"),
               modifier = Modifier.size(15.dp),
             )
             Spacer(modifier = Modifier.width(5.dp))
-            Text(tr("Поделиться", "Share"), fontSize = 12.sp)
+            Text(tr("Поделиться", "Share", "Paýlaş"), fontSize = 12.sp)
           }
         }
 
         Text(
-          text = tr("Предпросмотр отчёта:", "Report preview:"),
+          text = tr("Предпросмотр отчёта:", "Report preview:", "Hasabatyň öňünden görnüşi:"),
           color = palette.textSecondary,
           fontSize = 11.5.sp,
           fontWeight = FontWeight.SemiBold,
@@ -342,7 +397,7 @@ fun ExportWeatherDialog(
         onClick = onDismiss,
         modifier = Modifier.testTag("export_close_button"),
       ) {
-        Text(tr("Закрыть", "Close"))
+        Text(tr("Закрыть", "Close", "Ýapmak"))
       }
     },
   )

@@ -30,13 +30,17 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CenterFocusStrong
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudQueue
+import androidx.compose.material.icons.filled.Fullscreen
+import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.filled.Straighten
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -88,6 +92,7 @@ import com.example.data.WeatherRadarRepository
 import com.example.domain.AirportMapProjection
 import com.example.domain.MapLayerStyle
 import com.example.domain.MapRegionPreset
+import com.example.domain.MapRulerHelper
 import com.example.domain.UnitConverter
 import com.example.model.AirportStation
 import com.example.model.AppLanguage
@@ -127,7 +132,12 @@ fun WeatherRadarScreen(
   initialPhenomenaGrid: List<RadarWeatherGridPoint> = emptyList(),
   modifier: Modifier = Modifier,
 ) {
-  BackHandler(onBack = onBack)
+  var isMapFullscreen by remember { mutableStateOf(false) }
+  var rulerEnabled by remember { mutableStateOf(false) }
+  var rulerStartIcao by remember { mutableStateOf<String?>(null) }
+  var rulerEndIcao by remember { mutableStateOf<String?>(null) }
+  BackHandler(enabled = !isMapFullscreen, onBack = onBack)
+  BackHandler(enabled = isMapFullscreen) { isMapFullscreen = false }
 
   val palette = LocalMeteoPalette.current
   val appLanguage = LocalAppLanguage.current
@@ -257,18 +267,19 @@ fun WeatherRadarScreen(
     }
   }
 
-  val safeModifier = if (isFullscreen) Modifier else Modifier.windowInsetsPadding(WindowInsets.safeDrawing)
+  val safeModifier = if (isFullscreen || isMapFullscreen) Modifier else Modifier.windowInsetsPadding(WindowInsets.safeDrawing)
 
   Column(
-    verticalArrangement = Arrangement.spacedBy(6.dp),
+    verticalArrangement = Arrangement.spacedBy(if (isMapFullscreen) 0.dp else 6.dp),
     modifier = modifier
       .fillMaxSize()
       .testTag("weather_radar_screen")
       .background(palette.bezelSurface)
       .then(safeModifier)
-      .padding(horizontal = 8.dp, vertical = 6.dp),
+      .padding(horizontal = if (isMapFullscreen) 0.dp else 8.dp, vertical = if (isMapFullscreen) 0.dp else 6.dp),
   ) {
     // Top Header
+    if (!isMapFullscreen) {
     Row(
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.SpaceBetween,
@@ -371,6 +382,19 @@ fun WeatherRadarScreen(
         }
 
         IconButton(
+          onClick = { isMapFullscreen = !isMapFullscreen },
+          modifier = Modifier
+            .size(48.dp)
+            .testTag("radar_fullscreen_toggle_button"),
+        ) {
+          Icon(
+            imageVector = if (isMapFullscreen) Icons.Filled.FullscreenExit else Icons.Filled.Fullscreen,
+            contentDescription = tr("Полный экран радара", "Fullscreen radar", "Radary doly ekranda gör"),
+            tint = palette.metarAmber,
+          )
+        }
+
+        IconButton(
           onClick = { loadTimeline() },
           modifier = Modifier
             .size(48.dp)
@@ -388,8 +412,10 @@ fun WeatherRadarScreen(
         }
       }
     }
+    }
 
     // Weather Phenomena Filter Bar (All / Precip / Clouds IR / Wind / Storms ⚡ / Press T° / SIGMET)
+    if (!isMapFullscreen) {
     Row(
       horizontalArrangement = Arrangement.spacedBy(6.dp),
       verticalAlignment = Alignment.CenterVertically,
@@ -427,9 +453,10 @@ fun WeatherRadarScreen(
         }
       }
     }
+    }
 
     val notice = timeline?.fallbackNotice
-    if (errorMsg != null) {
+    if (!isMapFullscreen && errorMsg != null) {
       Row(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
@@ -464,7 +491,7 @@ fun WeatherRadarScreen(
             .padding(horizontal = 8.dp, vertical = 4.dp),
         )
       }
-    } else if (!notice.isNullOrBlank()) {
+    } else if (!isMapFullscreen && !notice.isNullOrBlank()) {
       Text(
         text = notice,
         color = palette.metarAmber,
@@ -482,10 +509,17 @@ fun WeatherRadarScreen(
       modifier = Modifier
         .weight(1f)
         .fillMaxWidth()
-        .clip(RoundedCornerShape(4.dp))
-        .clipToBounds()
-        .background(palette.panelSurface)
-        .border(1.dp, palette.border, RoundedCornerShape(4.dp)),
+        .then(
+          if (isMapFullscreen) {
+            Modifier.clipToBounds().background(palette.panelSurface)
+          } else {
+            Modifier
+              .clip(RoundedCornerShape(4.dp))
+              .clipToBounds()
+              .background(palette.panelSurface)
+              .border(1.dp, palette.border, RoundedCornerShape(4.dp))
+          },
+        ),
     ) {
       val widthPx = constraints.maxWidth.toFloat().coerceAtLeast(1f)
       val heightPx = constraints.maxHeight.toFloat().coerceAtLeast(1f)
@@ -939,36 +973,149 @@ fun WeatherRadarScreen(
             textColor = if (isCur) Color(0xFFFFB74D) else Color(0xFFE2E8F0),
           )
         }
+
+        // 7. Distance & Bearing Ruler Overlay
+        if (rulerEnabled && rulerStartIcao != null && rulerEndIcao != null) {
+          val stA = stations.firstOrNull { it.icao == rulerStartIcao }
+          val stB = stations.firstOrNull { it.icao == rulerEndIcao }
+          if (stA != null && stB != null) {
+            val pA = AirportMapProjection.projectMercator(stA.latitude, stA.longitude, camera, size.width, size.height)
+            val pB = AirportMapProjection.projectMercator(stB.latitude, stB.longitude, camera, size.width, size.height)
+            drawLine(
+              color = palette.accentCyan,
+              start = Offset(pA.x, pA.y),
+              end = Offset(pB.x, pB.y),
+              strokeWidth = 4.2f,
+              pathEffect = PathEffect.dashPathEffect(floatArrayOf(14f, 8f), 0f),
+            )
+            drawCircle(color = palette.accentCyan, radius = 14f, center = Offset(pA.x, pA.y), style = Stroke(width = 3f))
+            drawCircle(color = palette.accentCyan, radius = 14f, center = Offset(pB.x, pB.y), style = Stroke(width = 3f))
+            val measurement = MapRulerHelper.measure(stA, stB)
+            drawRadarBadge(
+              textMeasurer = textMeasurer,
+              text = String.format(Locale.US, "%.0f NM · %03d°", measurement.distanceNm, measurement.bearingTrueDeg),
+              center = Offset((pA.x + pB.x) / 2f, (pA.y + pB.y) / 2f - 14f),
+              bgColor = Color(0xE60B192C),
+              textColor = Color(0xFF38BDF8),
+            )
+          }
+        }
       }
 
       // Quick station chips overlay + zoom controls
-      Row(
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+      Column(
+        verticalArrangement = Arrangement.spacedBy(4.dp),
         modifier = Modifier
           .align(Alignment.TopStart)
-          .padding(8.dp)
-          .horizontalScroll(rememberScrollState()),
+          .then(if (isMapFullscreen) Modifier.windowInsetsPadding(WindowInsets.safeDrawing) else Modifier)
+          .padding(8.dp),
       ) {
-        stations.take(8).forEach { st ->
-          val isCur = st.icao == activeStation.icao
-          Box(
-            modifier = Modifier
-              .clip(RoundedCornerShape(4.dp))
-              .background(if (isCur) palette.buttonActiveBackground else palette.panelSurface.copy(alpha = 0.9f))
-              .border(1.dp, if (isCur) palette.metarAmber else palette.border, RoundedCornerShape(4.dp))
-              .clickable {
-                onSelectStationOnBoard(st.icao)
-                camera = camera.copy(centerLat = st.latitude, centerLon = st.longitude)
-              }
-              .padding(horizontal = 8.dp, vertical = 5.dp),
+        if (!isMapFullscreen || rulerEnabled) {
+          Row(
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            modifier = Modifier.horizontalScroll(rememberScrollState()),
           ) {
+            stations.take(10).forEach { st ->
+              val isRulerSelected = rulerEnabled && (st.icao == rulerStartIcao || st.icao == rulerEndIcao)
+              val isCur = st.icao == activeStation.icao
+              Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                  .heightIn(min = 48.dp)
+                  .clip(RoundedCornerShape(4.dp))
+                  .background(
+                    when {
+                      isRulerSelected -> palette.accentCyan.copy(alpha = 0.25f)
+                      isCur -> palette.buttonActiveBackground
+                      else -> palette.panelSurface.copy(alpha = 0.9f)
+                    },
+                  )
+                  .border(
+                    1.dp,
+                    when {
+                      isRulerSelected -> palette.accentCyan
+                      isCur -> palette.metarAmber
+                      else -> palette.border
+                    },
+                    RoundedCornerShape(4.dp),
+                  )
+                  .clickable {
+                    if (rulerEnabled) {
+                      when {
+                        rulerStartIcao == null -> rulerStartIcao = st.icao
+                        rulerEndIcao == null && st.icao != rulerStartIcao -> rulerEndIcao = st.icao
+                        else -> {
+                          rulerStartIcao = st.icao
+                          rulerEndIcao = null
+                        }
+                      }
+                    } else {
+                      onSelectStationOnBoard(st.icao)
+                      camera = camera.copy(centerLat = st.latitude, centerLon = st.longitude)
+                    }
+                  }
+                  .padding(horizontal = 8.dp, vertical = 6.dp),
+              ) {
+                Text(
+                  text = st.icao,
+                  color = when {
+                    isRulerSelected -> palette.accentCyan
+                    isCur -> palette.metarAmber
+                    else -> palette.textPrimary
+                  },
+                  fontSize = 11.sp,
+                  fontFamily = FontFamily.Monospace,
+                  fontWeight = FontWeight.Bold,
+                )
+              }
+            }
+          }
+        }
+
+        if (rulerEnabled) {
+          val stA = rulerStartIcao?.let { code -> stations.firstOrNull { it.icao == code } }
+          val stB = rulerEndIcao?.let { code -> stations.firstOrNull { it.icao == code } }
+          val rulerText = when {
+            stA == null -> tr(
+              "Линейка: выберите 1-й аэродром",
+              "Ruler: select 1st airport",
+              "Çyzgyç: 1-nji aeroporty saýlaň",
+            )
+            stB == null -> tr(
+              "Линейка: от ${stA.icao} → выберите 2-й",
+              "Ruler: from ${stA.icao} → select 2nd",
+              "Çyzgyç: ${stA.icao} → 2-njini saýlaň",
+            )
+            else -> MapRulerHelper.measure(stA, stB).formatCompact()
+          }
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier
+              .testTag("radar_ruler_readout")
+              .clip(RoundedCornerShape(6.dp))
+              .background(palette.panelSurface.copy(alpha = 0.95f))
+              .border(1.3.dp, palette.accentCyan, RoundedCornerShape(6.dp))
+              .padding(start = 10.dp, end = 2.dp),
+          ) {
+            Icon(Icons.Filled.Straighten, contentDescription = null, tint = palette.accentCyan, modifier = Modifier.size(16.dp))
             Text(
-              text = st.icao,
-              color = if (isCur) palette.metarAmber else palette.textPrimary,
+              text = rulerText,
+              color = palette.textPrimary,
               fontSize = 11.sp,
               fontFamily = FontFamily.Monospace,
               fontWeight = FontWeight.Bold,
             )
+            IconButton(
+              onClick = {
+                rulerEnabled = false
+                rulerStartIcao = null
+                rulerEndIcao = null
+              },
+              modifier = Modifier.size(48.dp),
+            ) {
+              Icon(Icons.Filled.Close, contentDescription = tr("Закрыть линейку", "Close ruler", "Çyzgyjy ýap"), tint = palette.textSecondary, modifier = Modifier.size(16.dp))
+            }
           }
         }
       }
@@ -977,8 +1124,54 @@ fun WeatherRadarScreen(
         verticalArrangement = Arrangement.spacedBy(4.dp),
         modifier = Modifier
           .align(Alignment.TopEnd)
+          .then(if (isMapFullscreen) Modifier.windowInsetsPadding(WindowInsets.safeDrawing) else Modifier)
           .padding(8.dp),
       ) {
+        IconButton(
+          onClick = { isMapFullscreen = !isMapFullscreen },
+          modifier = Modifier
+            .size(48.dp)
+            .testTag(if (isMapFullscreen) "radar_fullscreen_exit_button" else "radar_canvas_fullscreen_button")
+            .background(palette.panelSurface.copy(alpha = 0.92f), RoundedCornerShape(4.dp))
+            .border(1.dp, palette.metarAmber, RoundedCornerShape(4.dp)),
+        ) {
+          Icon(
+            imageVector = if (isMapFullscreen) Icons.Filled.FullscreenExit else Icons.Filled.Fullscreen,
+            contentDescription = if (isMapFullscreen) {
+              tr("Выйти из полного экрана", "Exit fullscreen", "Doly ekrandan çyk")
+            } else {
+              tr("Полный экран радара", "Fullscreen radar", "Radary doly ekranda gör")
+            },
+            tint = palette.metarAmber,
+          )
+        }
+        IconButton(
+          onClick = {
+            if (rulerEnabled) {
+              rulerEnabled = false
+              rulerStartIcao = null
+              rulerEndIcao = null
+            } else {
+              rulerEnabled = true
+              rulerStartIcao = activeStation.icao
+              rulerEndIcao = null
+            }
+          },
+          modifier = Modifier
+            .size(48.dp)
+            .testTag("radar_ruler_toggle_button")
+            .background(
+              if (rulerEnabled) palette.accentCyan.copy(alpha = 0.24f) else palette.panelSurface.copy(alpha = 0.92f),
+              RoundedCornerShape(4.dp),
+            )
+            .border(1.dp, if (rulerEnabled) palette.accentCyan else palette.border, RoundedCornerShape(4.dp)),
+        ) {
+          Icon(
+            imageVector = Icons.Filled.Straighten,
+            contentDescription = tr("Линейка расстояний и курса", "Distance & bearing ruler", "Aralyk we ugur çyzgyjy"),
+            tint = if (rulerEnabled) palette.accentCyan else palette.textPrimary,
+          )
+        }
         IconButton(
           onClick = { camera = camera.copy(zoom = (camera.zoom + 0.8).coerceAtMost(10.0)) },
           modifier = Modifier
@@ -1062,9 +1255,50 @@ fun WeatherRadarScreen(
           fontFamily = FontFamily.Monospace,
         )
       }
+
+      // Compact floating play/timestamp pill when in fullscreen
+      if (isMapFullscreen) {
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+          modifier = Modifier
+            .align(Alignment.BottomEnd)
+            .windowInsetsPadding(WindowInsets.safeDrawing)
+            .padding(8.dp)
+            .clip(RoundedCornerShape(6.dp))
+            .background(palette.panelSurface.copy(alpha = 0.92f))
+            .border(1.dp, palette.border, RoundedCornerShape(6.dp))
+            .padding(start = 2.dp, end = 10.dp),
+        ) {
+          IconButton(
+            onClick = { if (frames.size > 1) isPlaying = !isPlaying },
+            modifier = Modifier
+              .size(48.dp)
+              .testTag("radar_fs_play_pause_button"),
+          ) {
+            Icon(
+              imageVector = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+              contentDescription = if (isPlaying) {
+                tr("Пауза анимации радара", "Pause radar animation", "Animasiýany sakla")
+              } else {
+                tr("Запустить анимацию радара", "Play radar animation", "Animasiýany işlet")
+              },
+              tint = palette.metarAmber,
+            )
+          }
+          Text(
+            text = activeFrame?.timeUtcLabel ?: "--:--Z",
+            color = palette.metarAmber,
+            fontSize = 11.5.sp,
+            fontFamily = FontFamily.Monospace,
+            fontWeight = FontWeight.Bold,
+          )
+        }
+      }
     }
 
     // Bottom Playback & UTC Frame Timeline Bar
+    if (!isMapFullscreen) {
     Row(
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1129,6 +1363,7 @@ fun WeatherRadarScreen(
           )
         }
       }
+    }
     }
   }
 

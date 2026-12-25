@@ -65,6 +65,51 @@ enum class AircraftTypePreset(
   }
 }
 
+enum class RunwaySurfaceCondition(
+  val id: String,
+  val factor: Double,
+  val labelRu: String,
+  val labelEn: String,
+  val labelTk: String,
+) {
+  DRY("DRY", 1.00, "Сухая (100%)", "Dry (100%)", "Gury (100%)"),
+  WET("WET", 0.80, "Мокрая (80%)", "Wet (80%)", "Öl (80%)"),
+  SLUSH_SNOW("SLUSH_SNOW", 0.60, "Слякоть/снег (60%)", "Slush/Snow (60%)", "Gar/palçyk (60%)"),
+  ICE("ICE", 0.40, "Лёд (40%)", "Ice (40%)", "Buz (40%)");
+
+  fun localizedLabel(language: AppLanguage): String = when (language) {
+    AppLanguage.RU -> labelRu
+    AppLanguage.EN -> labelEn
+    AppLanguage.TK -> labelTk
+  }
+
+  fun localizedShortLabel(language: AppLanguage): String = when (language) {
+    AppLanguage.RU -> when (this) {
+      DRY -> "Сухая"
+      WET -> "Мокрая"
+      SLUSH_SNOW -> "Снег"
+      ICE -> "Лёд"
+    }
+    AppLanguage.EN -> when (this) {
+      DRY -> "Dry"
+      WET -> "Wet"
+      SLUSH_SNOW -> "Snow"
+      ICE -> "Ice"
+    }
+    AppLanguage.TK -> when (this) {
+      DRY -> "Gury"
+      WET -> "Öl"
+      SLUSH_SNOW -> "Gar"
+      ICE -> "Buz"
+    }
+  }
+
+  companion object {
+    fun fromId(id: String?): RunwaySurfaceCondition =
+      entries.firstOrNull { it.id.equals(id?.trim(), ignoreCase = true) } ?: DRY
+  }
+}
+
 data class WeatherAlertConfig(
   val enabled: Boolean = true,
   val windChangeThresholdKt: Int = 8,
@@ -84,9 +129,11 @@ data class WeatherAlertConfig(
   val aircraftTypeId: String = AircraftTypePreset.ATR_72.id,
   val customAircraftName: String = "Мой самолёт",
   val maxCrosswindKt: Int = AircraftTypePreset.ATR_72.defaultMaxCrosswindKt,
+  val runwaySurfaceConditionId: String = RunwaySurfaceCondition.DRY.id,
   val rvrAlertMeters: Int = 550,
   val minRwyccAlert: Int = 3,
   val snowtamAlertsEnabled: Boolean = true,
+  val alertSoundEnabled: Boolean = false,
 ) {
   fun resolvedVfrMonitoredIcaos(favoriteIcaos: List<String>): List<String> {
     val source = if (vfrMonitorAllFavorites) favoriteIcaos else vfrMonitoredIcaos
@@ -111,9 +158,15 @@ data class WeatherAlertConfig(
     }
   }
 
+  fun resolvedSurfaceCondition(): RunwaySurfaceCondition =
+    RunwaySurfaceCondition.fromId(runwaySurfaceConditionId)
+
+  fun effectiveMaxCrosswindKt(): Double =
+    (maxCrosswindKt.toDouble() * resolvedSurfaceCondition().factor).coerceAtLeast(1.0)
+
   fun isCrosswindExceeded(crosswindKt: Double, gustCrosswindKt: Double? = null): Boolean {
     if (!crosswindWarningEnabled) return false
-    val limit = maxCrosswindKt.toDouble() + 0.05
+    val limit = effectiveMaxCrosswindKt() + 0.05
     return crosswindKt > limit || (gustCrosswindKt != null && gustCrosswindKt > limit)
   }
 }

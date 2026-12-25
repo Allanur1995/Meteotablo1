@@ -68,6 +68,106 @@ object SolarCalculator {
     )
   }
 
+  fun isDaytimeUtc(
+    latitude: Double,
+    longitude: Double,
+    nowMillis: Long = System.currentTimeMillis(),
+  ): Boolean {
+    val utcCal = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {
+      timeInMillis = nowMillis
+    }
+    val dayOfYear = dayOfYear(
+      utcCal.get(Calendar.YEAR),
+      utcCal.get(Calendar.MONTH) + 1,
+      utcCal.get(Calendar.DAY_OF_MONTH),
+    )
+    val sunriseUtcMin = calcEventMinutes(dayOfYear, latitude, longitude, 0, isSunrise = true, zenith = 90.833)
+    val sunsetUtcMin = calcEventMinutes(dayOfYear, latitude, longitude, 0, isSunrise = false, zenith = 90.833)
+    if (sunriseUtcMin == null || sunsetUtcMin == null) {
+      val month = utcCal.get(Calendar.MONTH) + 1
+      val isNorthernSummer = month in 4..9
+      return if (latitude >= 0.0) isNorthernSummer else !isNorthernSummer
+    }
+    val nowMin = utcCal.get(Calendar.HOUR_OF_DAY) * 60 + utcCal.get(Calendar.MINUTE)
+    return if (sunriseUtcMin <= sunsetUtcMin) {
+      nowMin in sunriseUtcMin until sunsetUtcMin
+    } else {
+      // Sunset wraps past midnight UTC (e.g., Americas)
+      nowMin >= sunriseUtcMin || nowMin < sunsetUtcMin
+    }
+  }
+
+  data class DaylightProgress(
+    val progress: Float,
+    val isDaytime: Boolean,
+    val sunriseUtc: String,
+    val sunsetUtc: String,
+    val remainingMinutes: Int,
+    val totalMinutes: Int,
+  ) {
+    fun remainingFormatted(): String {
+      val clamped = remainingMinutes.coerceAtLeast(0)
+      val h = clamped / 60
+      val m = clamped % 60
+      return if (h > 0) "${h}h ${m}m" else "${m}m"
+    }
+  }
+
+  fun computeDaylightProgress(
+    latitude: Double,
+    longitude: Double,
+    nowMillis: Long = System.currentTimeMillis(),
+  ): DaylightProgress {
+    val utcCal = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {
+      timeInMillis = nowMillis
+    }
+    val dayOfYear = dayOfYear(
+      utcCal.get(Calendar.YEAR),
+      utcCal.get(Calendar.MONTH) + 1,
+      utcCal.get(Calendar.DAY_OF_MONTH),
+    )
+    val sunriseUtcMin = calcEventMinutes(dayOfYear, latitude, longitude, 0, isSunrise = true, zenith = 90.833)
+    val sunsetUtcMin = calcEventMinutes(dayOfYear, latitude, longitude, 0, isSunrise = false, zenith = 90.833)
+    if (sunriseUtcMin == null || sunsetUtcMin == null) {
+      val month = utcCal.get(Calendar.MONTH) + 1
+      val isNorthernSummer = month in 4..9
+      val polarDay = if (latitude >= 0.0) isNorthernSummer else !isNorthernSummer
+      return DaylightProgress(
+        progress = if (polarDay) 0.5f else 0f,
+        isDaytime = polarDay,
+        sunriseUtc = if (polarDay) "00:00Z" else "--:--Z",
+        sunsetUtc = if (polarDay) "24:00Z" else "--:--Z",
+        remainingMinutes = if (polarDay) 1440 else 0,
+        totalMinutes = if (polarDay) 1440 else 0,
+      )
+    }
+    val nowMin = utcCal.get(Calendar.HOUR_OF_DAY) * 60 + utcCal.get(Calendar.MINUTE)
+    val dayLength = ((sunsetUtcMin - sunriseUtcMin) + 1440) % 1440
+    val nightLength = 1440 - dayLength
+    val elapsedSinceSunrise = ((nowMin - sunriseUtcMin) + 1440) % 1440
+    val isDaytime = elapsedSinceSunrise < dayLength
+    val progress = if (isDaytime && dayLength > 0) {
+      (elapsedSinceSunrise.toFloat() / dayLength.toFloat()).coerceIn(0f, 1f)
+    } else if (!isDaytime && nightLength > 0) {
+      ((elapsedSinceSunrise - dayLength).toFloat() / nightLength.toFloat()).coerceIn(0f, 1f)
+    } else {
+      0f
+    }
+    val remaining = if (isDaytime) {
+      (dayLength - elapsedSinceSunrise).coerceAtLeast(0)
+    } else {
+      (1440 - elapsedSinceSunrise).coerceAtLeast(0)
+    }
+    return DaylightProgress(
+      progress = progress,
+      isDaytime = isDaytime,
+      sunriseUtc = "${formatMinutes(sunriseUtcMin)}Z",
+      sunsetUtc = "${formatMinutes(sunsetUtcMin)}Z",
+      remainingMinutes = remaining,
+      totalMinutes = if (isDaytime) dayLength else nightLength,
+    )
+  }
+
   private fun dayOfYear(year: Int, month: Int, day: Int): Int {
     val n1 = floor(275.0 * month / 9.0).toInt()
     val n2 = floor((month + 9.0) / 12.0).toInt()
