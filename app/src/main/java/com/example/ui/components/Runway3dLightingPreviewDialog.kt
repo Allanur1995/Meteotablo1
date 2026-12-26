@@ -10,8 +10,9 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,6 +28,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ShowChart
 import androidx.compose.material.icons.filled.Air
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.FlightLand
@@ -34,6 +36,7 @@ import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.NightsStay
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.ViewInAr
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.filled.WbTwilight
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -67,7 +70,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.example.domain.ApproachCategoryMinimum
+import com.example.domain.Runway3dApproachAnalyzer
 import com.example.domain.UnitConverter
+import com.example.domain.WindShearRiskLevel
 import com.example.model.AircraftTypePreset
 import com.example.model.AirportStation
 import com.example.model.DecodedWeather
@@ -264,6 +270,8 @@ fun Runway3dLightingPreviewDialog(
   var distanceM by remember { mutableFloatStateOf(Runway3dCameraPreset.FINAL_APPROACH.distanceMeters) }
   var showDriftVectors by remember { mutableStateOf(true) }
   var animateApproach by remember { mutableStateOf(true) }
+  var selectedCat by remember { mutableStateOf(ApproachCategoryMinimum.CAT_I) }
+  var showSideProfile by remember { mutableStateOf(true) }
 
   val activeSurface = alertConfig.resolvedSurfaceCondition()
   // Map camera pitch roughly into glideslope angle when looking down final
@@ -275,6 +283,12 @@ fun Runway3dLightingPreviewDialog(
       alertConfig = alertConfig,
       glideAngleDeg = displayGlideAngle,
     )
+  }
+  val catEval = remember(selectedCat, weather) {
+    Runway3dApproachAnalyzer.evaluateCatMinimums(selectedCat, weather)
+  }
+  val shearEval = remember(weather) {
+    Runway3dApproachAnalyzer.evaluateWindShear(weather)
   }
 
   val infinite = rememberInfiniteTransition(label = "rwy3dAnim")
@@ -314,7 +328,8 @@ fun Runway3dLightingPreviewDialog(
         .widthIn(max = 860.dp)
         .clip(RoundedCornerShape(10.dp))
         .background(palette.panelSurface)
-        .border(1.4.dp, if (metrics.isLimitExceeded) palette.tailwindNegative else palette.borderStrong, RoundedCornerShape(10.dp))
+        .border(1.4.dp, if (metrics.isLimitExceeded || shearEval.level == WindShearRiskLevel.SEVERE) palette.tailwindNegative else palette.borderStrong, RoundedCornerShape(10.dp))
+        .verticalScroll(rememberScrollState())
         .padding(10.dp)
         .testTag("runway_3d_preview_dialog"),
     ) {
@@ -350,9 +365,9 @@ fun Runway3dLightingPreviewDialog(
             )
             Text(
               text = tr(
-                "Перетаскивайте экран для поворота камеры · PAPI реагирует на угол глиссады",
-                "Drag preview to orbit & tilt · PAPI reacts to camera glide angle",
-                "Kamerany aýlamak üçin süýräň · PAPI glissada burçuna görä işleýär",
+                "Сведение пальцев: масштаб · Перетаскивание: обзор · PAPI реагирует на глиссаду",
+                "Pinch to zoom · Drag to orbit & tilt · PAPI reacts to camera glide angle",
+                "Çümmükle: ýakynlaşdyr · Süýre: kamerany aýla · PAPI glissada görä işleýär",
               ),
               color = palette.textSecondary,
               fontSize = 10.sp,
@@ -462,6 +477,58 @@ fun Runway3dLightingPreviewDialog(
           )
         }
 
+        // CAT I / II / IIIA approach minimums selector
+        ApproachCategoryMinimum.entries.forEach { cat ->
+          val active = selectedCat == cat
+          val catEvalChip = Runway3dApproachAnalyzer.evaluateCatMinimums(cat, weather)
+          val chipColor = when {
+            active && catEvalChip.isAboveMinimums -> palette.headwindPositive
+            active && !catEvalChip.isAboveMinimums -> palette.tailwindNegative
+            else -> palette.textPrimary
+          }
+          Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+              .heightIn(min = 48.dp)
+              .testTag("runway_3d_cat_${cat.name}")
+              .clip(RoundedCornerShape(4.dp))
+              .background(if (active) palette.buttonActiveBackground else palette.secondaryFieldBackground)
+              .border(1.dp, if (active) chipColor else palette.border, RoundedCornerShape(4.dp))
+              .clickable { selectedCat = cat }
+              .padding(horizontal = 8.dp, vertical = 6.dp),
+          ) {
+            Text(
+              text = cat.label,
+              color = chipColor,
+              fontSize = 10.5.sp,
+              fontFamily = FontFamily.Monospace,
+              fontWeight = if (active) FontWeight.ExtraBold else FontWeight.SemiBold,
+            )
+          }
+        }
+
+        // Side-profile glideslope view toggle
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(3.dp),
+          modifier = Modifier
+            .heightIn(min = 48.dp)
+            .testTag("runway_3d_profile_toggle")
+            .clip(RoundedCornerShape(4.dp))
+            .background(if (showSideProfile) palette.buttonActiveBackground else palette.secondaryFieldBackground)
+            .border(1.dp, if (showSideProfile) palette.accentCyan else palette.border, RoundedCornerShape(4.dp))
+            .clickable { showSideProfile = !showSideProfile }
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        ) {
+          Icon(Icons.AutoMirrored.Filled.ShowChart, contentDescription = null, tint = if (showSideProfile) palette.accentCyan else palette.textSecondary, modifier = Modifier.size(14.dp))
+          Text(
+            text = tr("Профиль", "Profile", "Profil"),
+            color = if (showSideProfile) palette.accentCyan else palette.textPrimary,
+            fontSize = 10.5.sp,
+            fontWeight = FontWeight.Bold,
+          )
+        }
+
         // Cycle surface condition right inside 3D preview
         Box(
           contentAlignment = Alignment.Center,
@@ -526,15 +593,17 @@ fun Runway3dLightingPreviewDialog(
       Box(
         modifier = Modifier
           .fillMaxWidth()
-          .height(275.dp)
+          .height(if (showSideProfile) 235.dp else 275.dp)
           .clip(RoundedCornerShape(8.dp))
           .clipToBounds()
           .border(1.dp, palette.borderStrong, RoundedCornerShape(8.dp))
           .pointerInput(Unit) {
-            detectDragGestures { change, dragAmount ->
-              change.consume()
-              yawDeg = (yawDeg + dragAmount.x * 0.22f).coerceIn(-48f, 48f)
-              pitchDeg = (pitchDeg + dragAmount.y * 0.14f).coerceIn(3f, 42f)
+            detectTransformGestures { _, pan, zoom, _ ->
+              yawDeg = (yawDeg + pan.x * 0.22f).coerceIn(-48f, 48f)
+              pitchDeg = (pitchDeg + pan.y * 0.14f).coerceIn(3f, 42f)
+              if (zoom != 1f) {
+                distanceM = (distanceM / zoom).coerceIn(220f, 1400f)
+              }
             }
           }
           .testTag("runway_3d_canvas_container"),
@@ -779,17 +848,24 @@ fun Runway3dLightingPreviewDialog(
 
           // 10. 3D Crosswind Drift Vector, Wind Ribbons, Track vs Heading & Approach Aircraft
           if (showDriftVectors) {
-            // Animated crosswind stream ribbons blowing across the TDZ
+            // Animated crosswind stream ribbons blowing across the TDZ (pulsed by gusts)
             val xwSigned = metrics.signedCrosswindKt.toFloat()
             val windNormDir = if (abs(xwSigned) < 0.5f) 0f else if (xwSigned > 0f) -1f else 1f
+            val gustSpread = shearEval.gustSpreadKt.toFloat()
+            val gustPulseBoost = if (gustSpread > 0f) {
+              gustSpread * (0.55f + 0.45f * sin(windFlowPhase * 2f * PI.toFloat()))
+            } else {
+              0f
+            }
             // Note: Wind FROM right (+signedCrosswind) blows TO the left (-X)!
             if (windNormDir != 0f) {
-              val ribbonColor = statusColor.copy(alpha = 0.72f)
+              val baseRibbonColor = if (shearEval.level == WindShearRiskLevel.SEVERE) Color(0xFFFF3B30) else statusColor
+              val ribbonColor = baseRibbonColor.copy(alpha = (0.68f + (if (gustSpread >= 10f) 0.24f * abs(sin(windFlowPhase * 2f * PI.toFloat())) else 0f)).coerceAtMost(0.95f))
               for (i in 0..5) {
                 val zPos = 40f + i * 145f
                 val progress = ((windFlowPhase + i * 0.17f) % 1f)
                 val startX = (-windNormDir * 68f) + windNormDir * progress * 136f
-                val endX = startX + windNormDir * (20f + abs(xwSigned).coerceAtMost(35f))
+                val endX = startX + windNormDir * (20f + (abs(xwSigned) + gustPulseBoost * 0.6f).coerceAtMost(48f))
                 val rp1 = proj(startX, 14f, zPos)
                 val rp2 = proj(endX, 14f, zPos)
                 if (rp1 != null && rp2 != null) {
@@ -797,10 +873,10 @@ fun Runway3dLightingPreviewDialog(
                     color = ribbonColor,
                     start = Offset(rp1.x, rp1.y),
                     end = Offset(rp2.x, rp2.y),
-                    strokeWidth = 2.4f,
+                    strokeWidth = if (gustSpread >= 12f) 3.1f else 2.4f,
                     cap = StrokeCap.Round,
                   )
-                  drawCircle(color = ribbonColor, radius = 3.2f, center = Offset(rp2.x, rp2.y))
+                  drawCircle(color = ribbonColor, radius = if (gustSpread >= 12f) 3.8f else 3.2f, center = Offset(rp2.x, rp2.y))
                 }
               }
             }
@@ -862,6 +938,92 @@ fun Runway3dLightingPreviewDialog(
             }
           }
 
+          // 10b. 3D CAT I / II / IIIA Decision Height (DH) Gate Arch
+          val gateZ = when (selectedCat) {
+            ApproachCategoryMinimum.CAT_I -> -400f
+            ApproachCategoryMinimum.CAT_II -> -235f
+            ApproachCategoryMinimum.CAT_III -> -95f
+          }
+          val gateHeightM = when (selectedCat) {
+            ApproachCategoryMinimum.CAT_I -> 36f
+            ApproachCategoryMinimum.CAT_II -> 22f
+            ApproachCategoryMinimum.CAT_III -> 13f
+          }
+          val gateHalfW = 30f
+          val gateColor = when {
+            !catEval.isAboveMinimums -> Color(0xFFFF3B30)
+            selectedCat == ApproachCategoryMinimum.CAT_I -> Color(0xFFFFB74D)
+            else -> Color(0xFF00E676)
+          }
+          val gBotL = proj(-gateHalfW, 0.5f, gateZ)
+          val gBotR = proj(gateHalfW, 0.5f, gateZ)
+          val gTopL = proj(-gateHalfW, gateHeightM, gateZ)
+          val gTopR = proj(gateHalfW, gateHeightM, gateZ)
+          if (gBotL != null && gBotR != null && gTopL != null && gTopR != null) {
+            val gateVeil = Path().apply {
+              moveTo(gBotL.x, gBotL.y)
+              lineTo(gTopL.x, gTopL.y)
+              lineTo(gTopR.x, gTopR.y)
+              lineTo(gBotR.x, gBotR.y)
+              close()
+            }
+            drawPath(gateVeil, color = gateColor.copy(alpha = if (catEval.isAboveMinimums) 0.08f else 0.16f))
+            drawLine(gateColor.copy(alpha = 0.9f), Offset(gBotL.x, gBotL.y), Offset(gTopL.x, gTopL.y), strokeWidth = 2.4f)
+            drawLine(gateColor.copy(alpha = 0.9f), Offset(gBotR.x, gBotR.y), Offset(gTopR.x, gTopR.y), strokeWidth = 2.4f)
+            drawLine(
+              color = gateColor,
+              start = Offset(gTopL.x, gTopL.y),
+              end = Offset(gTopR.x, gTopR.y),
+              strokeWidth = 2.8f,
+              pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 6f), 0f),
+            )
+            drawCircle(gateColor, radius = 3.8f, center = Offset(gTopL.x, gTopL.y))
+            drawCircle(gateColor, radius = 3.8f, center = Offset(gTopR.x, gTopR.y))
+            val dhTxt = textMeasurer.measure(
+              "${selectedCat.label} DH ${selectedCat.dhFeet}'",
+              TextStyle(color = gateColor, fontSize = 9.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.ExtraBold),
+            )
+            drawText(
+              dhTxt,
+              topLeft = Offset(
+                ((gTopL.x + gTopR.x) * 0.5f - dhTxt.size.width * 0.5f).coerceIn(4f, w - dhTxt.size.width - 4f),
+                (minOf(gTopL.y, gTopR.y) - dhTxt.size.height - 2f).coerceAtLeast(2f),
+              ),
+            )
+          }
+
+          // 10c. Wind Shear & Turbulence Vortex Overlay above Threshold / TDZ
+          if (shearEval.isActive) {
+            val shearColor = if (shearEval.level == WindShearRiskLevel.SEVERE) Color(0xFFFF3B30) else Color(0xFFFFB74D)
+            val pulseAlpha = 0.35f + 0.35f * abs(sin(windFlowPhase * 2f * PI.toFloat()))
+            listOf(-150f, 70f, 300f).forEachIndexed { idx, sz ->
+              val phaseShift = (windFlowPhase + idx * 0.31f) * 2f * PI.toFloat()
+              val vortexPath = Path()
+              var started = false
+              for (step in 0..16) {
+                val frac = step / 16f
+                val vx = -52f + frac * 104f
+                val vy = 22f + sin(frac * 4f * PI.toFloat() + phaseShift) * (if (shearEval.level == WindShearRiskLevel.SEVERE) 11f else 7f)
+                val vp = proj(vx, vy, sz)
+                if (vp != null) {
+                  if (!started) {
+                    vortexPath.moveTo(vp.x, vp.y)
+                    started = true
+                  } else {
+                    vortexPath.lineTo(vp.x, vp.y)
+                  }
+                }
+              }
+              if (started) {
+                drawPath(
+                  vortexPath,
+                  color = shearColor.copy(alpha = pulseAlpha),
+                  style = Stroke(width = if (shearEval.level == WindShearRiskLevel.SEVERE) 2.5f else 1.8f, cap = StrokeCap.Round),
+                )
+              }
+            }
+          }
+
           // 11. METAR Visibility Fog / Mist Veil
           if (fogAlpha > 0f) {
             val fogBase = if (envMode == Runway3dEnvironmentMode.NIGHT) Color(0xFF1C2733) else Color(0xFFDDE6EE)
@@ -876,7 +1038,7 @@ fun Runway3dLightingPreviewDialog(
           }
         }
 
-        // Top-left live camera & PAPI badge overlay
+        // Top-left live camera, zoom distance & PAPI badge overlay
         Row(
           horizontalArrangement = Arrangement.spacedBy(6.dp),
           verticalAlignment = Alignment.CenterVertically,
@@ -889,9 +1051,9 @@ fun Runway3dLightingPreviewDialog(
             .padding(horizontal = 8.dp, vertical = 4.dp),
         ) {
           Text(
-            text = String.format(Locale.US, "GS %.1f° · YAW %+.0f°", displayGlideAngle, yawDeg),
+            text = String.format(Locale.US, "GS %.1f° · YAW %+.0f° · %dm", displayGlideAngle, yawDeg, distanceM.roundToInt()),
             color = Color(0xFFE2E8F0),
-            fontSize = 10.sp,
+            fontSize = 9.5.sp,
             fontFamily = FontFamily.Monospace,
             fontWeight = FontWeight.Bold,
           )
@@ -908,28 +1070,96 @@ fun Runway3dLightingPreviewDialog(
           }
         }
 
-        // Top-right Exceedance / Safe badge overlay
-        Box(
+        // Top-right Exceedance & CAT Minimums badge overlays
+        Column(
+          horizontalAlignment = Alignment.End,
+          verticalArrangement = Arrangement.spacedBy(4.dp),
           modifier = Modifier
             .align(Alignment.TopEnd)
-            .padding(8.dp)
-            .clip(RoundedCornerShape(4.dp))
-            .background(statusColor.copy(alpha = 0.22f))
-            .border(1.dp, statusColor, RoundedCornerShape(4.dp))
-            .padding(horizontal = 8.dp, vertical = 4.dp),
+            .padding(8.dp),
         ) {
-          Text(
-            text = if (metrics.isLimitExceeded) {
-              tr("ПРЕВЫШЕНИЕ БОК.", "XW EXCEEDED", "GAP. ÇÄKDEN GEÇDI")
-            } else {
-              tr("В ДОПУСКЕ", "WITHIN LIMIT", "ÇÄGIŇ IÇINDE")
-            },
-            color = statusColor,
-            fontSize = 10.sp,
-            fontFamily = FontFamily.Monospace,
-            fontWeight = FontWeight.ExtraBold,
-          )
+          Box(
+            modifier = Modifier
+              .clip(RoundedCornerShape(4.dp))
+              .background(statusColor.copy(alpha = 0.22f))
+              .border(1.dp, statusColor, RoundedCornerShape(4.dp))
+              .padding(horizontal = 8.dp, vertical = 3.dp),
+          ) {
+            Text(
+              text = if (metrics.isLimitExceeded) {
+                tr("ПРЕВЫШЕНИЕ БОК.", "XW EXCEEDED", "GAP. ÇÄKDEN GEÇDI")
+              } else {
+                tr("В ДОПУСКЕ", "WITHIN LIMIT", "ÇÄGIŇ IÇINDE")
+              },
+              color = statusColor,
+              fontSize = 9.5.sp,
+              fontFamily = FontFamily.Monospace,
+              fontWeight = FontWeight.ExtraBold,
+            )
+          }
+
+          val catBadgeColor = if (catEval.isAboveMinimums) Color(0xFF00E676) else Color(0xFFFF3B30)
+          Box(
+            modifier = Modifier
+              .testTag("runway_3d_cat_status_badge")
+              .clip(RoundedCornerShape(4.dp))
+              .background(Color(0xCC0A111A))
+              .border(1.dp, catBadgeColor, RoundedCornerShape(4.dp))
+              .padding(horizontal = 7.dp, vertical = 2.dp),
+          ) {
+            Text(
+              text = if (catEval.isAboveMinimums) {
+                "${selectedCat.label}: ${tr("ВЫШЕ МИН.", "ABOVE MIN", "MIN. ÝOKARDA")}"
+              } else {
+                "${selectedCat.label}: ${tr("НИЖЕ МИН.", "BELOW MIN", "MIN. AŞAKDA")}"
+              },
+              color = catBadgeColor,
+              fontSize = 9.sp,
+              fontFamily = FontFamily.Monospace,
+              fontWeight = FontWeight.ExtraBold,
+            )
+          }
         }
+
+        // Bottom-left active wind shear warning pill
+        if (shearEval.isActive) {
+          val shearColor = if (shearEval.level == WindShearRiskLevel.SEVERE) Color(0xFFFF3B30) else Color(0xFFFFB74D)
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            modifier = Modifier
+              .align(Alignment.BottomStart)
+              .padding(8.dp)
+              .testTag("runway_3d_shear_badge")
+              .clip(RoundedCornerShape(4.dp))
+              .background(Color(0xDD1A0909))
+              .border(1.dp, shearColor, RoundedCornerShape(4.dp))
+              .padding(horizontal = 7.dp, vertical = 3.dp),
+          ) {
+            Icon(Icons.Filled.Warning, contentDescription = null, tint = shearColor, modifier = Modifier.size(12.dp))
+            Text(
+              text = shearEval.localizedSummary(lang),
+              color = shearColor,
+              fontSize = 9.sp,
+              fontFamily = FontFamily.Monospace,
+              fontWeight = FontWeight.ExtraBold,
+            )
+          }
+        }
+      }
+
+      // Live Side-Profile Glideslope View
+      if (showSideProfile) {
+        RunwayGlideslopeProfileView(
+          runwayDesignator = runwayDesignator,
+          glideAngleDeg = displayGlideAngle,
+          approachSpeedKt = metrics.approachSpeedKt,
+          headwindKt = metrics.headwindKt,
+          approachPhase = if (animateApproach) approachPhase else 0.45f,
+          windFlowPhase = windFlowPhase,
+          catEval = catEval,
+          shearEval = shearEval,
+        )
       }
 
       // Live Telemetry HUD Strip
@@ -986,6 +1216,18 @@ fun Runway3dLightingPreviewDialog(
           value = visText,
           color = palette.textPrimary,
         )
+        HudMetricCell(
+          label = "${selectedCat.label} MIN",
+          value = "DH ${selectedCat.dhFeet}' / ${selectedCat.minVisibilityMeters}m",
+          color = if (catEval.isAboveMinimums) palette.headwindPositive else palette.tailwindNegative,
+        )
+        if (shearEval.isActive) {
+          HudMetricCell(
+            label = tr("СДВИГ", "SHEAR", "SÜÝŞME"),
+            value = if (shearEval.hasRawWsToken) "WS" else "+${shearEval.gustSpreadKt} kt",
+            color = if (shearEval.level == WindShearRiskLevel.SEVERE) palette.tailwindNegative else palette.metarAmber,
+          )
+        }
       }
     }
   }

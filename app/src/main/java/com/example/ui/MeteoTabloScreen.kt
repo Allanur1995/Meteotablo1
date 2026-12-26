@@ -590,8 +590,24 @@ fun MeteoTabloContent(
       onToggleAutoRefresh = onToggleAutoRefresh,
       onSelectAutoRefreshInterval = onSelectAutoRefreshInterval,
       onRefreshNow = onRefresh,
+      onOpen3dPreview = { showRunway3dPreview = true },
       modifier = modifier,
     )
+    if (showRunway3dPreview) {
+      com.example.ui.components.Runway3dLightingPreviewDialog(
+        station = uiState.station,
+        weather = uiState.weather,
+        runwayDesignator = uiState.primaryRunwayCalc.designator,
+        runwayHeadingDeg = uiState.primaryRunwayCalc.headingDeg,
+        alertConfig = uiState.alertConfig,
+        windUnit = uiState.windUnit,
+        isNightMode = uiState.isNightMode,
+        onSelectSurfaceCondition = { surface ->
+          onUpdateAlertConfig(uiState.alertConfig.copy(runwaySurfaceConditionId = surface.id))
+        },
+        onDismiss = { showRunway3dPreview = false },
+      )
+    }
     if (showStationDialog) {
       StationAndMetarDialog(
         currentStation = uiState.station,
@@ -1757,6 +1773,7 @@ fun MeteoTabloContent(
               onToggleUnit = onToggleWindUnit,
               alertConfig = uiState.alertConfig,
               metarFetchSeq = uiState.metarFetchSeq,
+              onOpen3dPreview = { showRunway3dPreview = true },
             )
           }
 

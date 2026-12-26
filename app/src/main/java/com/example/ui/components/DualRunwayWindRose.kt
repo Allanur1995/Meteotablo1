@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.FlightLand
+import androidx.compose.material.icons.filled.ViewInAr
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -88,6 +89,7 @@ fun DualRunwayWindRosePanel(
   onToggleUnit: () -> Unit,
   alertConfig: WeatherAlertConfig = WeatherAlertConfig(),
   metarFetchSeq: Long = 0L,
+  onOpen3dPreview: (() -> Unit)? = null,
   modifier: Modifier = Modifier,
 ) {
   val palette = LocalMeteoPalette.current
@@ -151,23 +153,56 @@ fun DualRunwayWindRosePanel(
         }
       }
 
-      Box(
-        contentAlignment = Alignment.Center,
-        modifier = Modifier
-          .minimumInteractiveComponentSize()
-          .testTag("dual_rwy_unit_toggle")
-          .clip(RoundedCornerShape(4.dp))
-          .background(palette.buttonBackground)
-          .border(1.dp, palette.borderStrong, RoundedCornerShape(4.dp))
-          .clickable(onClick = onToggleUnit)
-          .padding(horizontal = 10.dp, vertical = 6.dp),
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
       ) {
-        Text(
-          text = windUnit.label,
-          color = palette.metarAmber,
-          fontSize = 11.5.sp,
-          fontWeight = FontWeight.Bold,
-        )
+        if (onOpen3dPreview != null) {
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            modifier = Modifier
+              .minimumInteractiveComponentSize()
+              .testTag("dual_rwy_3d_preview_button")
+              .clip(RoundedCornerShape(4.dp))
+              .background(palette.buttonActiveBackground)
+              .border(1.dp, palette.accentCyan, RoundedCornerShape(4.dp))
+              .clickable(onClick = onOpen3dPreview)
+              .padding(horizontal = 8.dp, vertical = 6.dp),
+          ) {
+            Icon(
+              imageVector = Icons.Filled.ViewInAr,
+              contentDescription = tr("3D обзор ВПП", "3D Runway Preview", "3D UGZ synlamasy"),
+              tint = palette.accentCyan,
+              modifier = Modifier.size(14.dp),
+            )
+            Text(
+              text = "3D",
+              color = palette.accentCyan,
+              fontSize = 11.sp,
+              fontFamily = FontFamily.Monospace,
+              fontWeight = FontWeight.ExtraBold,
+            )
+          }
+        }
+        Box(
+          contentAlignment = Alignment.Center,
+          modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .testTag("dual_rwy_unit_toggle")
+            .clip(RoundedCornerShape(4.dp))
+            .background(palette.buttonBackground)
+            .border(1.dp, palette.borderStrong, RoundedCornerShape(4.dp))
+            .clickable(onClick = onToggleUnit)
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        ) {
+          Text(
+            text = windUnit.label,
+            color = palette.metarAmber,
+            fontSize = 11.5.sp,
+            fontWeight = FontWeight.Bold,
+          )
+        }
       }
     }
 

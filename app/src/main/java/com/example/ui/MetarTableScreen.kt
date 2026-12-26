@@ -143,6 +143,7 @@ fun MetarTableScreen(
   onToggleActiveRunwayFavorite: () -> Unit = {},
   onAddFavoriteRunway: (String, String, Int, String) -> Unit = { _, _, _, _ -> },
   onRemoveFavoriteRunway: (String) -> Unit = {},
+  onOpen3dPreview: (() -> Unit)? = null,
 ) {
   BackHandler(onBack = onBack)
 
@@ -921,7 +922,9 @@ fun MetarTableScreen(
         windUnit = windUnit,
         onSelectRunwayPair = onSelectRunwayPair,
         onToggleUnit = onToggleWindUnit,
+        alertConfig = alertConfig,
         metarFetchSeq = metarFetchSeq,
+        onOpen3dPreview = onOpen3dPreview,
       )
 
       // Compact 24h QNH Trend Chart when available

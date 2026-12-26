@@ -1,5 +1,6 @@
 package com.example
 
+import com.example.data.AirportCatalog
 import com.example.data.BackupManager
 import com.example.data.InMemorySavedRoutesStorage
 import com.example.data.InMemoryUnitPreferencesStorage
@@ -13,6 +14,10 @@ import com.example.model.WeatherChangeAlert
 import com.example.model.WindData
 import com.example.notifications.AlertSpeechFormatter
 import com.example.notifications.formatBackgroundCheckAgo
+import com.example.domain.ApproachCategoryMinimum
+import com.example.domain.AviationWeatherParser
+import com.example.domain.Runway3dApproachAnalyzer
+import com.example.domain.WindShearRiskLevel
 import com.example.ui.components.Runway3dMath
 import com.example.viewmodel.MeteoViewModel
 import org.junit.Assert.assertEquals
@@ -153,5 +158,51 @@ class RouteTasAnd3dPreviewTest {
     assertTrue(proj != null)
     assertEquals(400f, proj!!.x, 1.0f)
     assertTrue(proj.y in 0f..400f)
+  }
+
+  @Test
+  fun runway3dApproachAnalyzerEvaluatesCatMinimumsShearAndGlideslope() {
+    val utaa = AirportCatalog.findOrDefault("UTAA")
+    fun parseTestMetar(raw: String) = AviationWeatherParser.parse(
+      rawMetarInput = raw,
+      rawTafInput = "",
+      station = utaa,
+      sourceLabel = "TEST",
+    )
+
+    val visLow = parseTestMetar("UTAA 251200Z 21010KT 0350 FG OVC001 05/05 Q1013")
+    val cat1 = Runway3dApproachAnalyzer.evaluateCatMinimums(ApproachCategoryMinimum.CAT_I, visLow)
+    val cat2 = Runway3dApproachAnalyzer.evaluateCatMinimums(ApproachCategoryMinimum.CAT_II, visLow)
+    val cat3 = Runway3dApproachAnalyzer.evaluateCatMinimums(ApproachCategoryMinimum.CAT_III, visLow)
+    assertFalse(cat1.isAboveMinimums)
+    assertTrue(cat2.isVisibilityOk)
+    assertTrue(cat2.isCeilingOk)
+    assertTrue(cat2.isAboveMinimums)
+    assertTrue(cat3.isAboveMinimums)
+
+    val wsMetar = parseTestMetar("UTAA 251200Z 21014KT 9999 FEW040 15/06 Q1012 WS ALL RWY")
+    val wsEval = Runway3dApproachAnalyzer.evaluateWindShear(wsMetar)
+    assertEquals(WindShearRiskLevel.SEVERE, wsEval.level)
+    assertTrue(wsEval.hasRawWsToken)
+    assertTrue(wsEval.isActive)
+
+    val gustSevere = parseTestMetar("UTAA 251200Z 21014G30KT 9999 FEW040 15/06 Q1012")
+    val gustSevereEval = Runway3dApproachAnalyzer.evaluateWindShear(gustSevere)
+    assertEquals(WindShearRiskLevel.SEVERE, gustSevereEval.level)
+    assertEquals(16, gustSevereEval.gustSpreadKt)
+
+    val gustMod = parseTestMetar("UTAA 251200Z 21014G24KT 9999 FEW040 15/06 Q1012")
+    val gustModEval = Runway3dApproachAnalyzer.evaluateWindShear(gustMod)
+    assertEquals(WindShearRiskLevel.MODERATE, gustModEval.level)
+    assertEquals(10, gustModEval.gustSpreadKt)
+
+    val calm = parseTestMetar("UTAA 251200Z 00000KT CAVOK 20/10 Q1018")
+    assertEquals(WindShearRiskLevel.NONE, Runway3dApproachAnalyzer.evaluateWindShear(calm).level)
+
+    val vs3deg = Runway3dApproachAnalyzer.computeGlidepathVerticalSpeedFpm(140.0, 3.0f)
+    assertTrue(vs3deg in -780..-700)
+    assertEquals(0, Runway3dApproachAnalyzer.classifyGlideDeviation(3.0f))
+    assertEquals(1, Runway3dApproachAnalyzer.classifyGlideDeviation(3.5f))
+    assertEquals(-1, Runway3dApproachAnalyzer.classifyGlideDeviation(2.4f))
   }
 }

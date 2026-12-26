@@ -43,6 +43,7 @@ import com.example.model.DecodedWeather
 import com.example.model.PressureUnit
 import com.example.model.RunwayCalculation
 import com.example.model.WindSpeedUnit
+import com.example.notifications.AlertSpeechFormatter
 import com.example.ui.theme.LocalAppLanguage
 import com.example.ui.theme.LocalMeteoPalette
 import java.util.Locale
@@ -63,6 +64,7 @@ fun AudioAtisCard(
 
   var infoLetter by remember { mutableStateOf('A') }
   var showIcaoScript by remember { mutableStateOf(false) }
+  var speechRate by remember { mutableFloatStateOf(1.0f) }
   var isSpeaking by remember { mutableStateOf(false) }
   var ttsReady by remember { mutableStateOf(false) }
   var ttsError by remember { mutableStateOf<String?>(null) }
@@ -121,6 +123,25 @@ fun AudioAtisCard(
       }
     }
     instance
+  }
+
+  LaunchedEffect(lang, showIcaoScript, ttsReady) {
+    if (!ttsReady) return@LaunchedEffect
+    runCatching {
+      val preferred = if (showIcaoScript) Locale.US else AlertSpeechFormatter.preferredLocaleFor(lang)
+      var res = ttsEngine.setLanguage(preferred)
+      if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
+        res = ttsEngine.setLanguage(Locale.US)
+      }
+      if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
+        ttsEngine.language = Locale.getDefault()
+      }
+    }
+  }
+
+  LaunchedEffect(speechRate, ttsReady) {
+    if (!ttsReady) return@LaunchedEffect
+    runCatching { ttsEngine.setSpeechRate(speechRate) }
   }
 
   DisposableEffect(Unit) {
@@ -216,8 +237,20 @@ fun AudioAtisCard(
             } else {
               if (ttsReady) {
                 ttsError = null
+                val preferred = if (showIcaoScript) Locale.US else AlertSpeechFormatter.preferredLocaleFor(lang)
+                runCatching {
+                  var res = ttsEngine.setLanguage(preferred)
+                  if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
+                    res = ttsEngine.setLanguage(Locale.US)
+                  }
+                  if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
+                    ttsEngine.language = Locale.getDefault()
+                  }
+                  ttsEngine.setSpeechRate(speechRate)
+                }
+                val speechText = if (showIcaoScript) broadcast.icaoSpeechText else broadcast.localizedDisplayText
                 val rc = ttsEngine.speak(
-                  broadcast.icaoSpeechText,
+                  speechText,
                   TextToSpeech.QUEUE_FLUSH,
                   null,
                   "atis_${station.icao}_${broadcast.infoLetter}",
@@ -282,7 +315,10 @@ fun AudioAtisCard(
             onClick = {
               infoLetter = if (infoLetter == 'A') 'Z' else (infoLetter.code - 1).toChar()
             },
-            modifier = Modifier.size(34.dp).testTag("atis_prev_letter_button"),
+            modifier = Modifier
+              .minimumInteractiveComponentSize()
+              .size(48.dp)
+              .testTag("atis_prev_letter_button"),
           ) {
             Icon(Icons.Filled.ChevronLeft, contentDescription = "Prev", tint = palette.textPrimary)
           }
@@ -292,7 +328,8 @@ fun AudioAtisCard(
             Box(
               contentAlignment = Alignment.Center,
               modifier = Modifier
-                .size(30.dp)
+                .minimumInteractiveComponentSize()
+                .size(32.dp)
                 .clip(CircleShape)
                 .background(if (sel) palette.metarAmber else palette.secondaryFieldBackground)
                 .border(1.dp, if (sel) palette.metarAmber else palette.border, CircleShape)
@@ -312,7 +349,10 @@ fun AudioAtisCard(
             onClick = {
               infoLetter = if (infoLetter == 'Z') 'A' else (infoLetter.code + 1).toChar()
             },
-            modifier = Modifier.size(34.dp).testTag("atis_next_letter_button"),
+            modifier = Modifier
+              .minimumInteractiveComponentSize()
+              .size(48.dp)
+              .testTag("atis_next_letter_button"),
           ) {
             Icon(Icons.Filled.ChevronRight, contentDescription = "Next", tint = palette.textPrimary)
           }
@@ -328,8 +368,48 @@ fun AudioAtisCard(
               fontFamily = FontFamily.Monospace,
             )
           },
-          modifier = Modifier.height(30.dp).testTag("atis_script_toggle"),
+          modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .testTag("atis_script_toggle"),
         )
+      }
+
+      // Speech speed control row (0.75x / 1.0x / 1.25x)
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        modifier = Modifier
+          .fillMaxWidth()
+          .horizontalScroll(rememberScrollState()),
+      ) {
+        Text(
+          text = LocalizationManager.pick(lang, "Скорость речи:", "Speech speed:", "Ses tizligi:"),
+          color = palette.textSecondary,
+          fontSize = 11.sp,
+          fontWeight = FontWeight.Medium,
+        )
+        listOf(0.75f to "0.75x", 1.0f to "1.0x", 1.25f to "1.25x").forEach { (rate, label) ->
+          val active = speechRate == rate
+          Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+              .minimumInteractiveComponentSize()
+              .testTag("atis_speed_$rate")
+              .clip(RoundedCornerShape(8.dp))
+              .background(if (active) palette.buttonActiveBackground else palette.secondaryFieldBackground)
+              .border(1.dp, if (active) palette.metarAmber else palette.border, RoundedCornerShape(8.dp))
+              .clickable { speechRate = rate }
+              .padding(horizontal = 10.dp, vertical = 6.dp),
+          ) {
+            Text(
+              text = label,
+              color = if (active) palette.metarAmber else palette.textPrimary,
+              fontSize = 11.sp,
+              fontFamily = FontFamily.Monospace,
+              fontWeight = if (active) FontWeight.ExtraBold else FontWeight.SemiBold,
+            )
+          }
+        }
       }
 
       // ATIS Transcript Box
